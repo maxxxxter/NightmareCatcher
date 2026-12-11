@@ -673,11 +673,17 @@ async def mail_report_loop() -> None:
         if now - last < interval:
             continue
         since = last if last else now - interval
-        events = db.events_since(since)
+        # Nach Speicher-Reihenfolge (id) statt Zeitstempel auswählen, damit auch
+        # nachgelieferte Agent-Meldungen mit älterem Zeitstempel im Bericht landen.
+        last_id = db.get_setting("mail_last_report_event_id")
+        max_id = db.max_event_id()
+        events = db.events_since(since) if last_id is None else db.events_after_id(int(last_id))
+        events = [e for e in events if e["id"] <= max_id]
         subject, body = mailer.build_report(events, since_ts=since, now_ts=now)
         try:
             await asyncio.to_thread(mailer.send_mail, s, subject, body)
             db.set_setting("mail_last_report_ts", now)
+            db.set_setting("mail_last_report_event_id", max_id)
             log.info("Mail-Bericht an %s versendet (%d Ereignisse)", s["mail_to"], len(events))
         except Exception as e:
             log.warning("Mail-Versand fehlgeschlagen: %s", e)
@@ -686,21 +692,26 @@ async def mail_report_loop() -> None:
 async def instant_alert_loop() -> None:
     """Schickt bei neuen kritischen Ereignissen sofort eine Mail (zusätzlich zum
     Intervall-Bericht), mit Cooldown gegen Mail-Fluten. Abschaltbar."""
-    last_seen = time.time()
+    # Nach Speicher-Reihenfolge (id) statt Zeitstempel: nachgelieferte Agent-
+    # Meldungen (z. B. der Verbindungsabbruch selbst) tragen einen älteren
+    # Zeitstempel und würden sonst nie einen Sofort-Alarm auslösen.
+    last_id = db.max_event_id()
     while True:
         await asyncio.sleep(20)
         s = settings.get_all(mask_secrets=False)
         now = time.time()
         if not (s["mail_instant_alerts"] and s["mail_enabled"] and s["mail_smtp_host"] and s["mail_to"]):
-            last_seen = now
+            last_id = db.max_event_id()
             continue
         cooldown = max(1, s["mail_instant_cooldown_minutes"]) * 60
         last_sent = db.get_setting("mail_last_instant_ts", 0) or 0
+        new_events = db.events_after_id(last_id)
+        if new_events:
+            last_id = max(e["id"] for e in new_events)
         new_criticals = [
-            e for e in db.events_since(last_seen)
+            e for e in new_events
             if e["severity"] == "critical" and e["category"] != "user_marker"
         ]
-        last_seen = now
         if not new_criticals or now - last_sent < cooldown:
             continue
         lines = [f"{time.strftime('%H:%M:%S', time.localtime(e['ts']))}  {e['message']}"

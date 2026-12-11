@@ -342,3 +342,33 @@ def test_wan_rates_from_health(fresh, monkeypatch):
     assert main._wan_rates_from_health([{"subsystem": "wan"}]) is None
     devices = [{"type": "usw"}, {"type": "udm", "wan1": {"rx_bytes-r": 10, "tx_bytes-r": 5}}]
     assert main._wan_rates_from_devices(devices) == (10.0, 5.0)
+
+
+def test_instant_alert_includes_backfilled_agent_events(fresh, monkeypatch):
+    """Nachgelieferte Agent-Meldungen tragen einen alten Zeitstempel, sind aber
+    neu - der Sofort-Alarm muss sie trotzdem melden (z. B. den Verbindungsabbruch)."""
+    import asyncio
+    import time as time_mod
+    db, settings = fresh
+    main = _load_main(fresh, monkeypatch)
+    settings.update({"mail_enabled": True, "mail_instant_alerts": True,
+                     "mail_smtp_host": "smtp.example.invalid"})
+    sent: list[str] = []
+    monkeypatch.setattr(main.mailer, "send_mail", lambda s, subject, body: sent.append(body))
+
+    calls = {"n": 0}
+
+    async def fake_sleep(_seconds):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # Während der ersten Pause trifft eine nachgelieferte Meldung ein,
+            # deren Zeitstempel 10 Minuten zurückliegt.
+            db.insert_event(time_mod.time() - 600, "agent", "critical", "disconnect",
+                            "Notebook", None, "Diagnose-Server 120 s nicht erreichbar", None)
+        elif calls["n"] > 2:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(main.asyncio, "sleep", fake_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(main.instant_alert_loop())
+    assert len(sent) == 1 and "nicht erreichbar" in sent[0]

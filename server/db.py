@@ -361,6 +361,30 @@ def events_since(ts: float) -> list[dict]:
     ]
 
 
+def events_after_id(last_id: int) -> list[dict]:
+    """Ereignisse, die nach `last_id` gespeichert wurden - unabhängig von ihrem
+    Zeitstempel. Wichtig für nachgelieferte Agent-Meldungen: deren Zeitstempel
+    liegt in der Vergangenheit, sie sind aber trotzdem neu."""
+    with _lock:
+        rows = _conn.execute(
+            "SELECT * FROM events WHERE id > ? ORDER BY ts ASC", (last_id,)
+        ).fetchall()
+    return [
+        {
+            "id": r["id"], "ts": r["ts"], "source": r["source"], "severity": r["severity"],
+            "category": r["category"], "device_name": r["device_name"], "floor": r["floor"],
+            "message": r["message"],
+        }
+        for r in rows
+    ]
+
+
+def max_event_id() -> int:
+    with _lock:
+        row = _conn.execute("SELECT MAX(id) FROM events").fetchone()
+    return row[0] or 0
+
+
 # --- Einstellungen (persistent, per GUI editierbar) ---------------------
 
 def get_setting(key: str, default=None):
