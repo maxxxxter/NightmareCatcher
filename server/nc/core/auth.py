@@ -4,6 +4,9 @@ Admin-Bereich (Einstellungen, Export, Verbindungstests):
 - Vom Server-PC selbst (127.0.0.1/::1) immer erlaubt - aber nur, wenn die
   Anfrage nicht über einen Reverse-Proxy kommt (Forwarded-/X-Forwarded-For-/
   X-Real-IP-Header). Sonst wäre über einen lokalen Proxy jeder "lokal".
+  Zusätzlich muss der Host-Header localhost/127.0.0.1/[::1] sein (beliebiger
+  Port): Schutz gegen DNS-Rebinding, bei dem eine fremde Webseite im Browser
+  am Server-PC unter ihrem eigenen Namen auf 127.0.0.1 zugreift.
 - Von anderen Geräten nur mit Admin-Passwort (Header X-Admin-Password,
   URL-kodiert). Ohne Passwort ist der Bereich nur am Server-PC erreichbar.
 - Nach 5 falschen Passwörtern in 5 Minuten wird die Adresse für den Rest des
@@ -75,10 +78,24 @@ def client_host(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
+def host_name(host_header: str) -> str:
+    """Hostname aus einem Host-Header ohne Port: 'localhost:8000' -> 'localhost',
+    '[::1]:8000' -> '::1'."""
+    h = (host_header or "").strip().lower()
+    if h.startswith("["):
+        end = h.find("]")
+        return h[1:end] if end > 0 else ""
+    if h.count(":") == 1:
+        h = h.split(":", 1)[0]
+    return h
+
+
 def is_local(request: Request) -> bool:
     if client_host(request) not in LOCAL_HOSTS:
         return False
-    return not any(h in request.headers for h in PROXY_HEADERS)
+    if any(h in request.headers for h in PROXY_HEADERS):
+        return False
+    return host_name(request.headers.get("host", "")) in LOCAL_HOSTS
 
 
 def _prune_failures(host: str, now: float) -> deque:

@@ -46,7 +46,9 @@ def nc_app(nc_db):
 
 @pytest.fixture()
 def clients(nc_app):
-    """(remote, local): Anfragen von einem anderen Gerät bzw. vom Server-PC selbst."""
+    """(remote, local): Anfragen von einem anderen Gerät bzw. vom Server-PC selbst.
+    Der lokale Client ruft wie der Browser am Server-PC http://127.0.0.1 auf (Host-Header
+    zählt für die Lokal-Ausnahme, siehe core.auth.is_local)."""
     from fastapi.testclient import TestClient
     return (TestClient(nc_app, client=("192.168.1.50", 50000)),
-            TestClient(nc_app, client=("127.0.0.1", 50000)))
+            TestClient(nc_app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000)))

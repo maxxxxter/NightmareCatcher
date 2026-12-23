@@ -28,6 +28,7 @@ from nc import db
 from nc.core import maintenance  # noqa: F401 - registriert Basis-Loops
 from nc.core.config import Config, load_config
 from nc.core.registry import REGISTRY, supervise
+from nc.core.security import SecurityMiddleware
 from nc.settings import store as settings
 
 log = logging.getLogger("nc.app")
@@ -118,6 +119,7 @@ def create_app(cfg: Optional[Config] = None, start_loops: Optional[bool] = None,
                     log.exception("Shutdown-Hook fehlgeschlagen")
 
     app = FastAPI(title="NightmareCatcher", version=APP_VERSION, lifespan=lifespan)
+    app.add_middleware(SecurityMiddleware)  # Origin-Prüfung, Clickjacking-Header, Größenlimit
     for key in sorted(REGISTRY.routers):
         app.include_router(REGISTRY.routers[key])
     _add_contract_stubs(app)
