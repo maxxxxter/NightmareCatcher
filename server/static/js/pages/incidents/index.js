@@ -71,14 +71,18 @@ export default {
     }
   },
 
-  unmount() { s = null; },
+  unmount() { s = null; },   // Titel setzt die Hülle beim nächsten Seitenaufbau
 };
 
 function viewKey(ctx) { const q = ctx.route.query; return [detailId(ctx), q.status, q.sev, q.cat, q.dev, q.floor, q.tab].join('|'); }
 
+const TITLE_SUFFIX = ' · NightmareCatcher';
+
 function build(ctx) {
   s.viewKey = viewKey(ctx);
   s.el.replaceChildren();
+  // Titel bei jedem Wechsel zurücksetzen; die Detailansicht setzt ihn nach dem Laden.
+  document.title = (detailId(ctx) ? `Störung ${detailId(ctx)}` : 'Störungen') + TITLE_SUFFIX;
   if (detailId(ctx)) buildDetail(ctx); else buildList(ctx);
   if (!detailId(ctx) && ctx.route.query.tab === 'events') requestAnimationFrame(() => s && s.evCard && s.evCard.el.scrollIntoView({ block: 'start' }));
 }
@@ -208,12 +212,13 @@ function renderDetail(inc, err) {
     || (err && err.notImplemented ? createEmpty({ icon: 'soon', title: 'Störungsfälle folgen', text: 'Die Detailansicht füllt sich, sobald die Diagnose-Engine Störungen anlegt.' }).el : null)
     || (err ? createEmpty({ icon: 'error', title: 'Störung konnte nicht geladen werden', text: err.message }).el : null);
   if (msg || !inc) {
+    document.title = (err && err.status === 404 ? 'Störung nicht gefunden' : 'Störungen') + TITLE_SUFFIX;
     s.detailMain.hidden = true;
     replace(s.detailMsg, msg || createEmpty({ icon: 'empty', title: 'Keine Daten' }).el);
     return;
   }
   s.detailMain.hidden = false; s.detailMsg.replaceChildren();
-  document.title = `${inc.title} · NightmareCatcher`;
+  document.title = `${inc.title}${TITLE_SUFFIX}`;
 
   const lvl = incidentLevel(inc);
   const dur = incidentDuration(inc);

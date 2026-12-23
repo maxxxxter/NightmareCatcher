@@ -607,6 +607,7 @@ function buildDetail(mac) {
   function showError(e) {
     destroyCharts();
     built = null; D.sigs = {};
+    document.title = 'Gerät nicht gefunden · Geräte · NightmareCatcher';
     replace(content, h('div', { class: 'grid' },
       h('div', { class: 'span-12' }, createCard({ title: mac, status: { level: 'unknown', label: levelLabel('unknown') }, body: e.el }).el)));
   }
@@ -655,9 +656,10 @@ function render() {
   if (S.detail) { S.detail.destroy(); S.detail = null; }
   const v = viewOf(S.ctx);
   S.view = v.view; S.mac = v.mac; S.floor = floorOf(S.ctx);
+  // Titel bei jedem Wechsel zurücksetzen; die Detailansicht setzt den Gerätenamen nach dem Laden.
+  document.title = 'Geräte · NightmareCatcher';
   if (v.view === 'detail') { S.detail = buildDetail(v.mac); replace(S.el, S.detail.el); } else {
     S.list = buildList(); replace(S.el, S.list.el);
-    document.title = 'Geräte · NightmareCatcher';
   }
   window.scrollTo(0, 0);
 }
