@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Traceroute-Attrappe für die Gesamtprobe (kein Netzverkehr).
+
+Gibt für ``traceroute -n -m <hops> [-w s] <ziel>`` eine feste Route aus:
+Hop 1 = Gateway (192.168.1.1), Hop 2 ohne Antwort, Hop 3 = Provider,
+Hop 4 = Ziel. Ziele aus NC_FAKE_PING_FILE mit "loss" >= 100 enden mit ``* * *``.
+"""
+import json
+import os
+import sys
+
+args = [a for a in sys.argv[1:]]
+target = next((a for a in reversed(args) if not a.startswith("-")), None)
+if not target:
+    sys.exit(2)
+spec = {}
+path = os.environ.get("NC_FAKE_PING_FILE")
+if path and os.path.exists(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            spec = (json.load(f).get("hosts") or {}).get(target) or {}
+    except (OSError, ValueError):
+        spec = {}
+print(f"traceroute to {target} ({target}), 20 hops max, 60 byte packets")
+print(" 1  192.168.1.1  0.412 ms  0.380 ms  0.395 ms")
+print(" 2  * * *")
+print(" 3  203.0.113.1  8.912 ms  9.104 ms  8.877 ms")
+if float(spec.get("loss", 0)) >= 100:
+    print(" 4  * * *")
+else:
+    rtt = float(spec.get("rtt", 12.0))
+    print(f" 4  {target}  {rtt:.3f} ms  {rtt + 0.4:.3f} ms  {rtt - 0.3:.3f} ms")
