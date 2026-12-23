@@ -1,6 +1,10 @@
-"""Lesende Endpunkte der Basis: Status, Ereignisse, Gesundheit, Verlauf, Meta.
+"""Lesende Endpunkte der Basis: Gesundheit, Ereignisse, Meta, Marker.
 
-Die v1-Pfade bleiben erhalten, bis die neue Oberfläche (P6-P8) sie ablöst.
+Von den v1-Pfaden bleiben nur die, die noch jemand nutzt:
+- ``/api/ping`` und ``/api/version``: Verbindungstest der Agenten (auch v1.4), Update-Hinweis der Oberfläche
+- ``/api/mark``: Rückfall des Agenten und der Übersicht, wenn ``/api/v2/mark`` fehlt
+- ``/api/health-summary``: Ampel der Übersicht
+Die übrigen v1-Pfade brauchte nur die alte Übersicht (legacy.html), sie sind mit ihr entfallen.
 """
 from __future__ import annotations
 
@@ -11,14 +15,13 @@ from ncommon.categories import AREAS, CATEGORIES, CATEGORY_TOGGLE, SEVERITY_LABE
 from ncommon.floors import FLOOR_LABELS
 from ncommon.version import APP_VERSION, version_tuple
 
-from nc.api.models import (CategoriesOut, EventWithRelatedOut, HealthSummaryOut, HeatmapOut, UnifiDeviceOut,
-                           VersionOut)
+from nc.api.models import CategoriesOut, EventWithRelatedOut, HealthSummaryOut, UiMetaOut, UnifiDeviceOut, VersionOut
 from nc.collectors.ping import check_targets
 from nc.core import state
 from nc.core.events import emit
 from nc.core.grading import LEVEL_ORDER, grade
 from nc.core.registry import register_router
-from nc.db import repo_events, repo_measurements, repo_ping, repo_speedtest, repo_unifi
+from nc.db import repo_events, repo_measurements, repo_unifi
 from nc.settings import store as settings
 
 router = APIRouter(tags=["dashboard"])
@@ -36,30 +39,6 @@ def _agent_status(s: dict) -> list[dict]:
 @router.get("/api/ping")
 def ping() -> dict:
     return {"status": "ok", "ts": time.time()}
-
-
-@router.get("/api/status")
-def status() -> list[dict]:
-    return _agent_status(settings.get_all(mask_secrets=False))
-
-
-@router.get("/api/events", response_model=list[EventWithRelatedOut])
-def events(limit: int = 100) -> list[dict]:
-    limit = max(1, min(limit, 1000))
-    return repo_events.with_correlation(limit=limit, window_seconds=settings.get("correlation_window_seconds"))
-
-
-@router.get("/api/unifi/devices", response_model=list[UnifiDeviceOut])
-@router.get("/api/v2/unifi/devices", response_model=list[UnifiDeviceOut])
-def unifi_devices() -> list[dict]:
-    return repo_unifi.latest_devices()
-
-
-@router.get("/api/gateway/health")
-def gateway_health() -> dict:
-    if not state.gateway_health:
-        return {"available": False}
-    return {"available": True, **state.gateway_health}
 
 
 def compute_health_summary() -> dict:
@@ -130,69 +109,6 @@ def health_summary() -> dict:
     return compute_health_summary()
 
 
-@router.get("/api/server-pings")
-def server_pings() -> list[dict]:
-    s = settings.get_all(mask_secrets=False)
-    result = []
-    for t in check_targets(s):
-        buf = state.ping_samples.get(t["label"])
-        samples = buf.items() if buf else []
-        rtts = [x["rtt"] for x in samples if x["rtt"] is not None]
-        losses = sum(1 for x in samples if x["rtt"] is None)
-        current = samples[-1]["rtt"] if samples else None
-        level = "critical" if (samples and current is None) else grade(current, t["warn"], t["crit"])
-        result.append({
-            "label": t["label"], "ip": f"{t['host']}:{t['port']}" if t["port"] else t["host"],
-            "samples": samples,
-            "current_ms": round(current, 1) if current is not None else None,
-            "avg_ms": round(sum(rtts) / len(rtts), 1) if rtts else None,
-            "max_ms": round(max(rtts), 1) if rtts else None,
-            "loss_percent": round(losses / len(samples) * 100, 1) if samples else None,
-            "level": level, "warn_ms": t["warn"], "crit_ms": t["crit"],
-        })
-    return result
-
-
-@router.get("/api/history")
-def history(minutes: int = 1440) -> dict:
-    s = settings.get_all(mask_secrets=False)
-    minutes = max(1, min(minutes, 30 * 1440))
-    since_ts = time.time() - minutes * 60
-    return {"minutes": minutes,
-            "targets": {t["label"]: repo_ping.history(t["label"], since_ts) for t in check_targets(s)}}
-
-
-@router.get("/api/speedtest")
-def speedtest_results(days: int = 7) -> dict:
-    """Nur noch Altdaten (Speedtest liegt ab 2.0 beim Speed-Monitor)."""
-    return {"results": repo_speedtest.history(time.time() - days * 86400), "removed": True,
-            "wan_max_mbps": None, "interval_hours": 0}
-
-
-@router.get("/api/unifi/throughput")
-def throughput_removed() -> dict:
-    """Speedmeter entfernt (liegt beim Speed-Monitor). Bleibt als leere Antwort, bis die alte Oberfläche weg ist."""
-    return {"down_mbps": None, "up_mbps": None, "ts": None, "wan_max_mbps": None, "removed": True}
-
-
-def heatmap_cells(days: int) -> dict:
-    since_ts = time.time() - days * 86400
-    cells = [[0] * 24 for _ in range(7)]
-    total = 0
-    for e in repo_events.since(since_ts):
-        if e["severity"] not in ("warning", "critical"):
-            continue
-        lt = time.localtime(e["ts"])
-        cells[lt.tm_wday][lt.tm_hour] += 1
-        total += 1
-    return {"days": days, "cells": cells, "total": total, "max": max((v for row in cells for v in row), default=0)}
-
-
-@router.get("/api/heatmap", response_model=HeatmapOut)
-def heatmap(days: int = 30) -> dict:
-    return heatmap_cells(max(1, min(days, 90)))
-
-
 @router.post("/api/mark")
 def mark_moment(payload: dict = Body(default={})) -> dict:
     """v1-Marker ('Jetzt ruckelt es!'). Der 2.0-Marker mit Analyse ist POST /api/v2/mark (P3)."""
@@ -205,7 +121,6 @@ def mark_moment(payload: dict = Body(default={})) -> dict:
     return {"status": "ok", "ts": now, "event_id": event_id, "context_count": len(context)}
 
 
-@router.get("/api/floors")
 @router.get("/api/v2/meta/floors")
 def floors() -> list[str]:
     return FLOOR_LABELS
@@ -219,9 +134,20 @@ def version_info() -> VersionOut:
                       release_url=state.latest_release.get("url"))
 
 
+@router.get("/api/v2/unifi/devices", response_model=list[UnifiDeviceOut])
+def unifi_devices() -> list[dict]:
+    return repo_unifi.latest_devices()
+
+
 @router.get("/api/v2/meta/categories", response_model=CategoriesOut)
 def categories() -> dict:
     return {"categories": CATEGORIES, "severities": SEVERITY_LABELS, "areas": AREAS, "sources": SOURCES}
+
+
+@router.get("/api/v2/meta/ui", response_model=UiMetaOut)
+def ui_meta() -> UiMetaOut:
+    """Farbschema aus den Einstellungen: Standard für Browser ohne eigene Wahl (offen, nur lesend)."""
+    return UiMetaOut(theme=settings.get("theme"))
 
 
 @router.get("/api/v2/events", response_model=list[EventWithRelatedOut])

@@ -26,10 +26,11 @@ def test_page_files_exist():
     assert "export default" in src and "placeholderPage" not in src
 
 
-def test_old_settings_page_replaced_by_redirect():
-    html = (STATIC / "settings.html").read_text(encoding="utf-8")
-    assert "/#/settings" in html
-    assert "<form" not in html and "fetch(" not in html
+def test_old_settings_page_replaced_by_redirect(clients):
+    assert not (STATIC / "settings.html").exists()
+    remote, _ = clients
+    r = remote.get("/settings", follow_redirects=False)
+    assert r.headers["location"] == "/#/settings"
 
 
 def test_no_innerhtml_in_page():

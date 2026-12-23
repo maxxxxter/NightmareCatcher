@@ -70,9 +70,38 @@ def test_index_references_exist():
     assert 'type="module" src="/static/js/app.js"' in html
 
 
-def test_legacy_views_kept():
-    assert (STATIC / "settings.html").is_file()
-    assert (STATIC / "legacy.html").is_file()
+def test_legacy_views_removed():
+    """Alte Übersicht und alte Einstellungsseite sind entfernt, das Menü verweist nicht mehr darauf."""
+    assert not (STATIC / "settings.html").exists()
+    assert not (STATIC / "legacy.html").exists()
+    app_js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
+    assert "legacy.html" not in app_js and "Alte Einstellungen" not in app_js
+
+
+def test_settings_redirects_to_new_page(clients):
+    remote, _ = clients
+    r = remote.get("/settings", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"] == "/#/settings"
+
+
+def test_logo_and_favicon_are_app_icon(clients):
+    icon = (STATIC.parents[1] / "assets" / "icon" / "nightmarecatcher.svg").read_bytes()
+    assert (STATIC / "design" / "logo.svg").read_bytes() == icon
+    png = (STATIC.parents[1] / "assets" / "icon" / "png" / "nightmarecatcher-32.png").read_bytes()
+    assert (STATIC / "favicon-32.png").read_bytes() == png
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'rel="icon" href="/static/favicon-32.png"' in html
+    remote, _ = clients
+    r = remote.get("/favicon.ico")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+
+
+def test_ui_meta_theme_follows_setting(clients):
+    from nc.settings import store
+    remote, _ = clients
+    assert remote.get("/api/v2/meta/ui").json() == {"theme": "unifi"}
+    store.update({"theme": "radler"})
+    assert remote.get("/api/v2/meta/ui").json()["theme"] == "radler"
 
 
 @pytest.mark.parametrize("page", PAGES)

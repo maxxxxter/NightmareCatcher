@@ -453,6 +453,11 @@ class CategoriesOut(_Model):
     sources: dict[str, str]
 
 
+class UiMetaOut(_Model):
+    """GET /api/v2/meta/ui - offene Vorgaben für die Oberfläche (keine Geheimnisse)."""
+    theme: str
+
+
 class VersionOut(_Model):
     current: str
     latest: Optional[str] = None
