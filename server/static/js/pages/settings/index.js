@@ -11,7 +11,8 @@
 // erhalten (nur in diesem Tab).
 import { h, replace } from '../../core/dom.js';
 import { pageHeader } from '../../core/page.js';
-import { previewTheme, setServerTheme } from '../../core/theme.js';
+import { previewTheme, applyServerUi } from '../../core/theme.js';
+import { api } from '../../core/api.js';
 import { createCard, createChip, createEmpty, createGauge } from '../../components/index.js';
 import { admin, getPassword, setPassword } from './admin-api.js';
 import { createForm, pairLabel } from './form.js';
@@ -430,7 +431,11 @@ function build(ctx, schema, values, status) {
       }
       for (const x of extras) await x.save();
       keptDraft = null;
-      if (themeChanged) { setServerTheme(form.saved('theme')); previewTheme(null); }
+      if (themeChanged) {
+        previewTheme(null);
+        // Ob die Vorgabe jetzt „ausdrücklich“ ist, weiß nur der Server (Empfehlung = Systemschema).
+        api.get('/api/v2/meta/ui').then(applyServerUi).catch(() => applyServerUi({ theme: form.saved('theme'), explicit: true }));
+      }
       toast('ok', 'Gespeichert. Die Werte gelten sofort.');
     } catch (e) {
       if (e.status === 422 && e.body && e.body.errors) { form.setServerErrors(e.body.errors); toast('error', 'Nicht gespeichert: Bitte die markierten Felder prüfen.'); scrollToError(); }

@@ -3,8 +3,9 @@
 // Reihenfolge, welches Theme gilt:
 //   1. Vorschau (previewTheme, z. B. in den Einstellungen vor dem Speichern, nicht gespeichert)
 //   2. eigene Wahl dieses Browsers (Menü oben links, localStorage „nc-theme“)
-//   3. Server-Einstellung „theme“ (GET /api/v2/meta/ui, zwischengespeichert in „nc-theme-server“,
-//      damit index.html sie schon vor dem ersten Zeichnen setzen kann)
+//   3. Server-Einstellung „theme“, aber nur wenn dort ausdrücklich gesetzt (GET /api/v2/meta/ui,
+//      explicit: true; zwischengespeichert in „nc-theme-server“, damit index.html sie schon vor
+//      dem ersten Zeichnen setzen kann)
 //   4. ohne alles: Systemschema hell → „hell“ (per CSS), sonst „unifi“
 // Das aktive Theme steht als data-theme auf <html>. Änderungen lösen das Ereignis
 // 'nc-theme' auf window aus (Diagramme zeichnen neu).
@@ -60,6 +61,16 @@ export function setServerTheme(id) {
   if (next === getServerTheme()) return;
   write(SERVER_KEY, next);
   applyTheme();
+}
+
+/**
+ * Antwort von GET /api/v2/meta/ui übernehmen: Die Server-Vorgabe gilt nur, wenn sie dort
+ * ausdrücklich gesetzt ist (explicit). Sonst folgt die Oberfläche dem Systemschema.
+ * Ältere Server ohne „explicit“ gelten als ausdrücklich (bisheriges Verhalten).
+ */
+export function applyServerUi(ui) {
+  if (!ui || !ui.theme) return;
+  setServerTheme(ui.explicit === false ? null : ui.theme);
 }
 
 /** Vorschau ohne zu speichern; null beendet die Vorschau. */

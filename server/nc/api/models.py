@@ -473,6 +473,8 @@ class CategoriesOut(_Model):
 class UiMetaOut(_Model):
     """GET /api/v2/meta/ui - offene Vorgaben für die Oberfläche (keine Geheimnisse)."""
     theme: str
+    explicit: bool = Field(default=False, description="true = Farbschema ausdrücklich gesetzt (weicht von der "
+                           "Empfehlung ab); false = Browser folgt dem Systemschema hell/dunkel")
 
 
 class VersionOut(_Model):

@@ -100,9 +100,11 @@ def test_logo_and_favicon_are_app_icon(clients):
 def test_ui_meta_theme_follows_setting(clients):
     from nc.settings import store
     remote, _ = clients
-    assert remote.get("/api/v2/meta/ui").json() == {"theme": "unifi"}
+    assert remote.get("/api/v2/meta/ui").json() == {"theme": "unifi", "explicit": False}
     store.update({"theme": "radler"})
-    assert remote.get("/api/v2/meta/ui").json()["theme"] == "radler"
+    assert remote.get("/api/v2/meta/ui").json() == {"theme": "radler", "explicit": True}
+    store.update({"theme": "unifi"})      # zurück zur Empfehlung → wieder Systemschema
+    assert remote.get("/api/v2/meta/ui").json() == {"theme": "unifi", "explicit": False}
 
 
 @pytest.mark.parametrize("page", PAGES)
