@@ -1,21 +1,28 @@
-"""Einstellungs-Speicher des Agenten - im Stil des Servers.
+"""Einstellungs-Speicher des Agenten.
 
 Alle Einstellungen liegen in einer SQLite-Datenbank (agent.db) neben dem
-Programm, nicht mehr in einer config.yaml. Eine vorhandene config.yaml wird
-beim ersten Start einmalig importiert und danach als .imported.bak gesichert.
+Programm. Eine vorhandene config.yaml wird beim ersten Start einmalig
+importiert und danach als .imported.bak gesichert.
 
-Wie beim Server gilt: Werte, die nie manuell geändert wurden, folgen bei
-App-Updates automatisch der aktuellen Empfehlung; manuell geänderte Werte
-bleiben dauerhaft erhalten. Leere Eingaben können sinnvolle Voreinstellungen
-nicht überschreiben.
+Die Regeln teilt sich der Agent seit 2.0 mit dem Server (ncommon.settings_store):
+Werte, die nie manuell geändert wurden, folgen bei Updates automatisch der
+aktuellen Empfehlung; manuell geänderte Werte bleiben erhalten; leere Eingaben
+überschreiben keine sinnvolle Voreinstellung. Ein leeres Token-Feld behält das
+gespeicherte Token (Löschen über ``clear_token``).
 """
 from __future__ import annotations
 
-import json
+import _paths  # noqa: F401  - macht ncommon importierbar
+
 import socket
 import sqlite3
 import sys
+import threading
 from pathlib import Path
+from typing import Optional
+
+from ncommon import settings_store
+from ncommon.floors import FLOOR_LABELS
 
 if getattr(sys, "frozen", False):
     BASE_DIR = Path(sys.executable).parent  # neben der EXE
@@ -24,6 +31,9 @@ else:
 
 DB_PATH = BASE_DIR / "agent.db"
 YAML_PATH = BASE_DIR / "config.yaml"
+
+THEMES = ("unifi", "hell", "radler")
+FLOORS = list(FLOOR_LABELS)
 
 DEFAULTS: dict = {
     "device_name": socket.gethostname(),
@@ -37,53 +47,50 @@ DEFAULTS: dict = {
     "loss_percent_trigger": 1.0,
     "jitter_ms_trigger": 10.0,
     "traceroute_on_anomaly": True,
+    # neu in 2.0
+    "agent_token": "",
+    "theme": "unifi",
 }
+SECRET_KEYS = ("agent_token",)
+_MODIFIED_KEY = settings_store.MODIFIED_KEY  # Kompatibilität
 
-_MODIFIED_KEY = "_user_modified_keys"
-_conn: sqlite3.Connection | None = None
+_conn: Optional[sqlite3.Connection] = None
+_kv: Optional[settings_store.SQLiteKV] = None
+_lock = threading.Lock()
 
 
-def _connect() -> sqlite3.Connection:
-    global _conn
-    if _conn is None:
+def _store() -> settings_store.SQLiteKV:
+    global _conn, _kv
+    if _kv is None or _conn is None:
         _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-        _conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        _conn.commit()
-    return _conn
+        _kv = settings_store.SQLiteKV(_conn, _lock)
+    return _kv
 
 
-def _get(key: str, default=None):
-    row = _connect().execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-    return json.loads(row[0]) if row else default
+def _reset_connection() -> None:
+    """Für Tests: nächste Abfrage öffnet DB_PATH neu."""
+    global _conn, _kv
+    if _conn is not None:
+        try:
+            _conn.close()
+        except Exception:
+            pass
+    _conn = None
+    _kv = None
 
 
-def _set(key: str, value) -> None:
-    conn = _connect()
-    conn.execute(
-        "INSERT INTO settings (key, value) VALUES (?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (key, json.dumps(value)),
-    )
-    conn.commit()
-
-
-def _has(key: str) -> bool:
-    return _connect().execute("SELECT 1 FROM settings WHERE key = ?", (key,)).fetchone() is not None
-
-
-def _import_yaml_once() -> bool:
-    """Importiert eine vorhandene config.yaml einmalig in die Datenbank."""
+def _read_yaml() -> dict:
+    """Werte aus einer alten config.yaml (leer, wenn keine da ist)."""
     if not YAML_PATH.exists():
-        return False
+        return {}
     try:
         import yaml
         raw = yaml.safe_load(YAML_PATH.read_text(encoding="utf-8")) or {}
     except Exception:
-        return False
-
-    agent = raw.get("agent", {})
-    targets = raw.get("targets", {})
-    anomaly = raw.get("anomaly", {})
+        return {}
+    agent = raw.get("agent", {}) or {}
+    targets = raw.get("targets", {}) or {}
+    anomaly = raw.get("anomaly", {}) or {}
     internet = targets.get("internet")
     imported = {
         "device_name": agent.get("device_name"),
@@ -91,6 +98,7 @@ def _import_yaml_once() -> bool:
         "server_url": agent.get("server_url"),
         "report_interval_seconds": agent.get("report_interval_seconds"),
         "ping_count": agent.get("ping_count"),
+        "agent_token": agent.get("agent_token"),
         "gateway": targets.get("gateway"),
         "floor_switch": targets.get("floor_switch"),
         "internet": ", ".join(internet) if isinstance(internet, list) else internet,
@@ -98,66 +106,51 @@ def _import_yaml_once() -> bool:
         "jitter_ms_trigger": anomaly.get("jitter_ms_trigger"),
         "traceroute_on_anomaly": anomaly.get("traceroute_on_anomaly"),
     }
-    for key, value in imported.items():
-        if value is not None:
-            _set(key, value)
-    try:
-        YAML_PATH.rename(YAML_PATH.with_suffix(".yaml.imported.bak"))
-    except OSError:
-        pass
-    return True
+    return {k: v for k, v in imported.items() if v is not None}
 
 
 def init() -> None:
-    """Beim Programmstart aufrufen: legt fehlende Werte an, importiert eine
-    alte config.yaml und gleicht nicht manuell geänderte Werte mit der
-    aktuellen Empfehlung ab."""
-    first_run = not _has(_MODIFIED_KEY)
-
-    if first_run:
-        _import_yaml_once()
-
-    for key, default in DEFAULTS.items():
-        if not _has(key):
-            _set(key, default)
-
-    if first_run:
-        # Alles, was jetzt (z.B. durch den YAML-Import) von der Empfehlung
-        # abweicht, gilt als bewusst gesetzt und wird geschützt.
-        modified = {key for key, default in DEFAULTS.items() if _get(key, default) != default}
-        _set(_MODIFIED_KEY, sorted(modified))
-
-    modified = set(_get(_MODIFIED_KEY, []))
-    for key, default in DEFAULTS.items():
-        if key not in modified and _get(key, default) != default:
-            _set(key, default)
+    """Beim Programmstart aufrufen: legt fehlende Werte an, importiert beim
+    allerersten Start eine alte config.yaml und gleicht nicht manuell
+    geänderte Werte mit der aktuellen Empfehlung ab."""
+    kv = _store()
+    seed: dict = {}
+    if not kv.has(settings_store.MODIFIED_KEY):
+        seed = _read_yaml()
+        if seed:
+            try:
+                YAML_PATH.rename(YAML_PATH.with_suffix(".yaml.imported.bak"))
+            except OSError:
+                pass
+    settings_store.bootstrap(kv, DEFAULTS, seed=seed)
 
 
 def load() -> dict:
-    return {key: _get(key, default) for key, default in DEFAULTS.items()}
+    kv = _store()
+    s = {key: kv.get(key, default) for key, default in DEFAULTS.items()}
+    if s.get("theme") not in THEMES:
+        s["theme"] = DEFAULTS["theme"]
+    return s
 
 
-def save(partial: dict) -> None:
-    modified = set(_get(_MODIFIED_KEY, []))
-    for key, value in partial.items():
-        if key not in DEFAULTS:
-            continue
-        default = DEFAULTS[key]
-        # Leere/ungültige Eingaben überschreiben keine sinnvolle Voreinstellung
-        if value is None and not isinstance(default, str):
-            continue
-        if value == "" and default != "":
-            continue
-        _set(key, value)
-        if value == default:
-            modified.discard(key)
-        else:
-            modified.add(key)
-    _set(_MODIFIED_KEY, sorted(modified))
+def save(partial: dict) -> list[str]:
+    """Übernimmt geänderte Werte; gibt die gespeicherten Schlüssel zurück."""
+    clean = dict(partial)
+    if "theme" in clean and clean["theme"] not in THEMES:
+        clean.pop("theme")
+    return settings_store.apply_update(_store(), DEFAULTS, clean, secret_keys=SECRET_KEYS)
+
+
+def clear_token() -> None:
+    kv = _store()
+    kv.set("agent_token", "")
+    modified = settings_store.get_modified(kv)
+    modified.discard("agent_token")
+    settings_store.save_modified(kv, modified)
 
 
 def to_agent_cfg(s: dict) -> dict:
-    """Baut die vom Mess-Loop (agent.run_cycle) erwartete Struktur."""
+    """Baut die vom Messkern (agent.AgentCore) erwartete Struktur."""
     internet = [ip.strip() for ip in str(s["internet"]).split(",") if ip.strip()]
     return {
         "agent": {
@@ -166,6 +159,7 @@ def to_agent_cfg(s: dict) -> dict:
             "server_url": str(s["server_url"]).rstrip("/"),
             "report_interval_seconds": int(s["report_interval_seconds"]),
             "ping_count": int(s["ping_count"]),
+            "agent_token": str(s.get("agent_token") or ""),
         },
         "targets": {
             "gateway": s["gateway"],

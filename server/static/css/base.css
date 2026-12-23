@@ -1,0 +1,61 @@
+/* Grundstil (B2): Reset, Schrift, Fokus, Hilfsklassen. Nutzt nur Tokens. */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--c-background);
+  color: var(--c-text);
+  font-family: var(--font-family);
+  font-size: var(--fs-base);
+  line-height: 1.4;
+  min-height: 100vh;
+}
+h1, h2, h3, h4 { margin: 0; font-weight: 700; }
+h1 { font-size: 14pt; }
+h2 { font-size: var(--fs-card-title); }
+h3 { font-size: var(--fs-base); }
+p { margin: 0 0 8px; }
+a { color: var(--c-accent); }
+a:hover { text-decoration-thickness: 2px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+code, kbd, pre { font-family: var(--font-mono); font-size: 0.95em; }
+hr { border: 0; border-top: 1px solid var(--c-border); margin: 12px 0; }
+img, svg, canvas { display: block; max-width: 100%; }
+[hidden] { display: none !important; }
+
+/* Sichtbarer Tastatur-Fokus überall, nur bei Tastaturbedienung */
+:focus { outline: none; }
+:focus-visible {
+  outline: var(--focus-w) solid var(--c-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
+.mono { font-family: var(--font-mono); font-size: 0.95em; letter-spacing: 0; }
+.muted { color: var(--c-muted); }
+.num { font-variant-numeric: tabular-nums; }
+.nowrap { white-space: nowrap; }
+.sr-only {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.skip-link { position: absolute; left: -9999px; top: 0; z-index: 100; background: var(--c-card); padding: 8px 12px; }
+.skip-link:focus { left: 8px; top: 8px; }
+
+/* Flache Knöpfe (wie Zeitraum-Knöpfe des Speed-Monitors) */
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: transparent; border: 1px solid var(--c-border); color: var(--c-text);
+  border-radius: var(--radius-control); padding: 5px 10px; min-height: 30px;
+}
+.btn:hover { background: var(--c-hover); }
+.btn:active { background: var(--c-active); }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
+.btn--primary { background: var(--c-accent); border-color: var(--c-accent); color: var(--c-card); font-weight: 700; }
+.btn--primary:hover { background: color-mix(in srgb, var(--c-accent) 85%, var(--c-text)); }
+.btn--flat { border-color: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

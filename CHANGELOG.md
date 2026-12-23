@@ -1,0 +1,74 @@
+# Changelog
+
+## v2.0.0 (unveröffentlicht, Entwurf)
+
+NightmareCatcher 2.0 ist ein Neubau mit geschärftem Profil: **Ursachensuche im
+Heimnetz**. Die Internetleitung gehört dem udm-wan-speed-monitor, beide Apps
+tauschen Daten aus. Update-Hinweise: [docs/migration-1.4-nach-2.0.md](docs/migration-1.4-nach-2.0.md).
+
+### Neu
+- **Diagnose in einem Satz** auf der Übersicht, mit Konfidenz und Belegen.
+- **Störungsfälle**: zusammengehörende Ereignisse werden gruppiert, mit
+  Schweregrad, Zeitachse, betroffenen Geräten und Traceroutes.
+- **Marker „Jetzt ruckelt es“** mit Analyse-Schnappschuss; der Server lässt die
+  Agenten dabei sofort eine Traceroute messen.
+- **Agent 2.0**: WLAN-Werte je Messung (Signal, Kanal, Band, BSSID,
+  Übertragungsrate), Traceroute bei Auffälligkeit und auf Befehl, Befehlskanal
+  vom Server, eigenes Statusfenster in der neuen Optik, optionales Agent-Token.
+- **UniFi-Hybrid**: Nur-Lese-Konto als Hauptquelle, API-Key (Integration API) als
+  Rückfall. Clients mit Anschluss (AP/Port), Netzplan, Erkennung neuer Geräte,
+  Roaming mit AP-Namen, eigene Meldung „Link-Geschwindigkeit gefallen“.
+- **Tachos für den internen Verkehr** (Uplinks und Ports von Switches und APs)
+  mit Warnung ab 70 % und kritisch ab 90 %; Netzplan färbt Verbindungen nach
+  Auslastung.
+- **Neue Oberfläche** mit den Seiten Übersicht, Störungen, Geräte (Latenz-
+  Verteilung p50/p95/p99), Netz, Muster (Heatmap, Wiederkehr-Muster) und
+  Einstellungen; Optik wie der Speed-Monitor, drei Farbschemata, handytauglich.
+- **Speed-Monitor-Brücke**: liest dessen Prometheus-Werte, empfängt seinen
+  Webhook, liefert ihm die Ampel `GET /api/v2/home-health` (nur Heimnetz).
+- **Benachrichtigungen**: ntfy, Telegram, Gotify, Webhook, Mail, MQTT mit
+  Home-Assistant-Discovery; Ruhezeit (Kritisches darf durch), Bündelung, Link
+  zur Störung.
+- **Eigene Kategorien** für den Internet-Ping (färbt jetzt den Bereich Internet
+  statt LAN) und für sinkende Link-Geschwindigkeit.
+- **Windows-Build in der CI**, Release-Workflow legt nur Entwurfs-Releases an,
+  neues App-Icon (Tray, Fenster, Web).
+- Geheimnisse (z. B. Agent-Token, API-Key) lassen sich in den Einstellungen
+  wieder entfernen; der UniFi-Test prüft Login und API-Key getrennt.
+- Sicherheit: Schutz gegen DNS-Rebinding und fremde Webseiten (Host- und
+  Origin-Prüfung, Clickjacking-Schutz), Größenlimits, Rate-Limit auch für das
+  Agent-Token, Zertifikatsprüfung beim Mailversand, Agent-Aufträge nur als Admin.
+- Die Datenbank wird vor einer Migration automatisch gesichert
+  (`netdiag.db.v0-backup` beim Update von 1.x).
+- API v2 unter `/api/v2/…`, beschrieben in `docs/api-v2.md`.
+
+### Entfernt
+- Speedtest-Automatik, Speedmeter (WAN-Tachos) und Speedtest-Verlauf. Das macht
+  der Speed-Monitor. Alte Speedtest-Daten bleiben in der Datenbank, bis die
+  Aufbewahrung sie löscht.
+- Alte Übersicht (`legacy.html`) und alte Einstellungen-Seite; `/settings` leitet
+  auf die neue Seite weiter.
+- v1-Lesepfade der alten Übersicht (`/api/status`, `/api/events`, `/api/heatmap`,
+  `/api/history`, `/api/server-pings`, `/api/gateway/health`, `/api/unifi/devices`,
+  `/api/floors`, `/api/speedtest`, `/api/unifi/throughput`) und die v1-Admin-Pfade
+  (`/api/settings…`, `/api/admin/…`, `/api/autostart`, `/api/unifi/floor-map`).
+
+### Bleibt kompatibel
+- v1.4-Agenten melden weiter über `/api/report` und `/api/ping`.
+- `/api/mark`, `/api/version` und `/api/health-summary` bleiben.
+
+## v1.4.0 (12.12.2026)
+- Zugangsschutz mit Admin-Passwort, Agent-Zwischenspeicher bei Serverausfall,
+  parallele Messung ohne Konsolenfenster, schlankere Datenbank (WAL),
+  sparsameres Speedmeter.
+
+## v1.3.1
+- Review-Funde behoben.
+
+## v1.3.0
+- Geräte-Wächter, WLAN-Roaming-Erkennung, Störungs-Heatmap, Speedtest-Automatik,
+  Update-Hinweis, Sicherung der Einstellungen.
+
+## v1.2.x
+- Verlaufs-Diagramme, Marker-Knopf, Sofort-Alarm, Autostart, Filter, Tests;
+  Schutz vor Rate-Limits des Controllers.

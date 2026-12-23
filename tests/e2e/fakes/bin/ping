@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Ping-Attrappe für die Gesamtprobe (im Container gibt es kein ICMP/ping).
+
+Versteht die Aufrufe von ncommon/ping.py und agent/ping_utils.py (v1.4):
+``ping -c <n> -W <s> <ziel>`` und gibt Linux-iputils-Ausgabe zurück.
+Kein Netzverkehr: Antworten kommen aus der Steuerdatei NC_FAKE_PING_FILE (JSON):
+
+    {"hosts": {"198.51.100.10": {"rtt": 80, "jitter": 30, "loss": 40}}}
+
+Ohne Eintrag: 127.0.0.0/8 antwortet (0,3 ms), alles andere antwortet nicht.
+"""
+import json
+import os
+import sys
+import time
+
+args = sys.argv[1:]
+count, target = 1, None
+i = 0
+while i < len(args):
+    a = args[i]
+    if a in ("-c", "-n", "-W", "-w", "-i", "-s", "-t"):
+        if a in ("-c", "-n"):
+            count = int(args[i + 1])
+        i += 2
+        continue
+    if not a.startswith("-"):
+        target = a
+    i += 1
+if not target:
+    print("ping: usage error: Destination address required", file=sys.stderr)
+    sys.exit(2)
+
+spec = None
+path = os.environ.get("NC_FAKE_PING_FILE")
+if path and os.path.exists(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            spec = (json.load(f).get("hosts") or {}).get(target)
+    except (OSError, ValueError):
+        spec = None
+if spec is None and target.startswith("127."):
+    spec = {"rtt": 0.3, "jitter": 0.05, "loss": 0}
+
+print(f"PING {target} ({target}) 56(84) bytes of data.")
+rtts = []
+if spec is not None:
+    lost = round(count * float(spec.get("loss", 0)) / 100)
+    base, jit = float(spec.get("rtt", 1.0)), float(spec.get("jitter", 0.0))
+    for seq in range(1, count + 1):
+        if seq <= lost:
+            continue  # die ersten n gehen verloren (deterministisch)
+        rtt = max(0.05, base + (jit if seq % 2 else -jit))
+        rtts.append(rtt)
+        print(f"64 bytes from {target}: icmp_seq={seq} ttl=64 time={rtt:.3f} ms")
+time.sleep(0.05)
+recv = len(rtts)
+loss_pct = 0 if count == 0 else round((count - recv) / count * 100)
+print()
+print(f"--- {target} ping statistics ---")
+print(f"{count} packets transmitted, {recv} received, {loss_pct}% packet loss, time {count * 10}ms")
+if rtts:
+    avg = sum(rtts) / len(rtts)
+    print(f"rtt min/avg/max/mdev = {min(rtts):.3f}/{avg:.3f}/{max(rtts):.3f}/{(max(rtts) - min(rtts)) / 2:.3f} ms")
+sys.exit(0 if recv else 1)

@@ -1,0 +1,53 @@
+/* Seite „Störungen“ (P6). Nur Tokens, Präfix .pg-incidents-. Diagnose-Bausteine (.pg-p6-) liegen in overview/overview.css. */
+
+.pg-incidents .grid { align-items: stretch; }
+.pg-incidents-col > .card { height: 100%; }
+.pg-incidents-title b { font-weight: 700; }
+
+/* Filter */
+.pg-incidents-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.pg-incidents-filter select { padding: 5px 8px; border: 1px solid var(--c-border); border-radius: var(--radius-control);
+  background: var(--c-graph-bg); color: var(--c-text); font: inherit; max-width: 220px; }
+
+/* Detail-Kopf */
+.pg-incidents-top { margin: 2px 4px 0; }
+.pg-incidents-back { color: var(--c-muted); text-decoration: none; }
+.pg-incidents-back:hover { color: var(--c-text); }
+.pg-incidents-headrow { align-items: center; }
+.pg-incidents-facts { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+
+/* Zeitleiste */
+.pg-incidents-strip { position: relative; height: 26px; margin: 6px 8px 0; }
+.pg-incidents-strip__bar { position: absolute; left: 0; right: 0; top: 11px; height: 4px; border-radius: 2px; background: var(--c-grid); }
+.pg-incidents-strip__bar.is-open { background: linear-gradient(90deg, var(--c-grid) 85%, color-mix(in srgb, var(--c-warning) 60%, var(--c-grid))); }
+.pg-incidents-strip__dot { position: absolute; top: 6px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%;
+  background: var(--c-muted); border: 2px solid var(--c-card); }
+.pg-incidents-strip__dot--warning { background: var(--c-warning); }
+.pg-incidents-strip__dot--error { background: var(--c-error); }
+.pg-incidents-strip__dot--info { background: var(--c-accent); }
+.pg-incidents-strip__dot.is-tr { border-radius: 3px; }
+.pg-incidents-axis { display: flex; justify-content: space-between; color: var(--c-muted); font-size: var(--fs-axis); margin: 2px 8px 10px; }
+
+.pg-incidents-tl { list-style: none; margin: 0; padding: 0; }
+.pg-incidents-tl__item { display: grid; grid-template-columns: 72px 18px 1fr; gap: 0 8px; align-items: start; }
+.pg-incidents-tl__time { color: var(--c-muted); font-variant-numeric: tabular-nums; text-align: right; padding-top: 6px; font-size: var(--fs-range); }
+.pg-incidents-tl__date { display: block; font-weight: 600; color: var(--c-text); }
+.pg-incidents-tl__mark { position: relative; align-self: stretch; }
+.pg-incidents-tl__mark::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 0; width: 2px; background: var(--c-grid); }
+.pg-incidents-tl__item:first-child .pg-incidents-tl__mark::before { top: 10px; }
+.pg-incidents-tl__item:last-child .pg-incidents-tl__mark::before { bottom: calc(100% - 10px); }
+.pg-incidents-tl__mark::after { content: ""; position: absolute; left: 3px; top: 8px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--c-muted); border: 2px solid var(--c-card); }
+.pg-incidents-tl__item--warning .pg-incidents-tl__mark::after { background: var(--c-warning); }
+.pg-incidents-tl__item--error .pg-incidents-tl__mark::after { background: var(--c-error); }
+.pg-incidents-tl__item--ok .pg-incidents-tl__mark::after { background: var(--c-ok); }
+.pg-incidents-tl__item--info .pg-incidents-tl__mark::after { background: var(--c-accent); border-radius: 3px; }
+.pg-incidents-tl__body { padding: 4px 0 10px; min-width: 0; }
+.pg-incidents-tl__title { font-weight: 700; }
+.pg-incidents-tl__text { overflow-wrap: anywhere; }
+.pg-incidents-tl__meta { color: var(--c-muted); font-size: var(--fs-range); }
+
+/* Traceroutes */
+.pg-incidents-tr { display: flex; flex-direction: column; gap: 6px; }
+.pg-incidents-tr__head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.pg-incidents-where { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 2px; font-weight: 600; overflow-wrap: anywhere; }

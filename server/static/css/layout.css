@@ -1,0 +1,76 @@
+/* Seitengerüst (B2): Navigationsleiste oben, Inhalt, Statuszeile, Raster.
+ * Breakpoints: mobil < 640px, Tablet < 1024px, breit >= 1400px. */
+.app { min-height: 100vh; display: flex; flex-direction: column; }
+
+/* Navigationsleiste: schmal, title_bar, keine Seitenleiste */
+.nav {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; gap: 4px;
+  min-height: var(--nav-h); padding: 0 var(--sp-window);
+  background: var(--c-title-bar); border-bottom: 1px solid var(--c-border);
+}
+.nav__brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: var(--fs-card-title); margin-right: 12px; white-space: nowrap; }
+.nav__logo { width: 20px; height: 20px; flex: none; }
+.nav__pages { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; min-width: 0; }
+.nav__pages::-webkit-scrollbar { display: none; }
+/* Verlaufsrand als Hinweis, dass die Leiste waagerecht weitergeht (Klassen setzt app.js). */
+.nav__pages.has-more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.nav__pages.has-more-left { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+.nav__pages.has-more-left.has-more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+.nav__link, .flat-btn {
+  border: 0; background: transparent; color: var(--c-muted);
+  padding: 6px 10px; border-radius: var(--radius-control);
+  text-decoration: none; white-space: nowrap;
+}
+.nav__link:hover, .flat-btn:hover { background: var(--c-hover); color: var(--c-text); }
+.nav__link[aria-current="page"] { color: var(--c-text); font-weight: 700; box-shadow: inset 0 -2px 0 var(--c-accent); border-radius: 0; }
+.nav__right { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+.nav__menu-btn { font-size: 14pt; line-height: 1; padding: 4px 8px; }
+
+/* Ausklappmenü links (Theme, alte Ansichten) */
+.menu { position: absolute; top: calc(var(--nav-h) - 4px); left: var(--sp-window); z-index: 30;
+  background: var(--c-card); border: 1px solid var(--c-border); border-radius: var(--radius-card);
+  min-width: 220px; padding: 6px; }
+.menu[hidden] { display: none; }
+.menu__label { color: var(--c-muted); font-size: var(--fs-range); padding: 6px 8px 2px; }
+.menu__item { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; border: 0; background: transparent;
+  color: var(--c-text); padding: 6px 8px; border-radius: var(--radius-control); text-decoration: none; }
+.menu__item:hover { background: var(--c-hover); }
+.menu__item[aria-checked="true"]::after { content: "✓"; margin-left: auto; color: var(--c-accent); }
+
+/* Inhalt */
+.main { flex: 1 1 auto; padding: var(--sp-window); width: 100%; max-width: 1680px; margin: 0 auto; }
+.page-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 4px 4px 8px; }
+.page-head__sub { color: var(--c-muted); }
+
+/* Statuszeile unten */
+.statusbar { display: flex; gap: 12px; flex-wrap: wrap; padding: 4px var(--sp-window) 8px; color: var(--c-muted); font-size: var(--fs-range); }
+.statusbar__right { margin-left: auto; }
+
+/* Fehlerbanner des Pollers */
+.banner { display: flex; align-items: center; gap: 8px; margin: 0 0 var(--sp-gap); padding: 8px var(--sp-pad);
+  border: 1px solid var(--c-error); background: var(--c-error-bg); border-radius: var(--radius-card); }
+.banner[hidden] { display: none; }
+.banner--info { border-color: var(--c-accent); background: var(--c-accent-bg); }
+.banner--warning { border-color: var(--c-warning); background: var(--c-warning-bg); }
+
+/* Raster: Karten mit 4 px Abstand */
+.grid { display: grid; gap: var(--sp-gap); grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: start; }
+.grid + .grid { margin-top: var(--sp-gap); }
+.grid--auto { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.span-12 { grid-column: span 12; } .span-8 { grid-column: span 8; } .span-6 { grid-column: span 6; }
+.span-4 { grid-column: span 4; } .span-3 { grid-column: span 3; }
+.stack { display: flex; flex-direction: column; gap: var(--sp-gap); }
+.row { display: flex; gap: var(--sp-col); align-items: center; flex-wrap: wrap; }
+
+@media (max-width: 1023px) {
+  .span-8, .span-6 { grid-column: span 12; }
+  .span-4, .span-3 { grid-column: span 6; }
+}
+@media (max-width: 639px) {
+  .span-4, .span-3 { grid-column: span 12; }
+  .nav { flex-wrap: wrap; padding-top: 4px; }
+  .nav__brand { margin-right: auto; }
+  .nav__pages { order: 3; flex-basis: 100%; }
+  .main { padding: 4px; }
+}
