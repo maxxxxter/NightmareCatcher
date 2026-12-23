@@ -225,6 +225,60 @@ def _target_level(row: dict, kind: str, s: dict) -> str:
     return worst([loss_lvl, jitter_lvl, lat_lvl])
 
 
+WAN_DOWN_CATEGORIES = ("bridge_alert", "wan_status")
+
+
+def _wan_ctx_up_ts(sources: tuple[str, ...]) -> float:
+    """Zeitpunkt der letzten Meldung "Internet wieder da" (wan_context up=true) der Quellen, sonst 0."""
+    best = 0.0
+    for src in sources:
+        w = repo_wan_context.latest(src)
+        if w and w.get("up") is True:
+            best = max(best, float(w["ts"] or 0))
+    return best
+
+
+def recovered_wan_event_ids(events: list[dict]) -> set[int]:
+    """Ausfall-Ereignisse einer WAN, die ein späteres Ende bereits aufgehoben hat.
+
+    - Speed-Monitor (bridge_alert): Ein späteres Ende-Ereignis derselben WAN („WAN1 wieder online“,
+      erkannt wie im Webhook) hebt frühere Warnungen/Ausfälle dieser WAN auf; ein Ende ohne WAN-Namen
+      hebt alle auf. Ausfälle ohne WAN-Namen hebt zusätzlich ein späteres wan_context up=true des
+      Speed-Monitors bzw. Webhooks auf. (Benannte WANs nicht: Bei Dual-WAN meldet der Speed-Monitor
+      „up“, sobald irgendeine WAN läuft.)
+    - Gateway (wan_status): ein späteres wan_context up=true des Gateways hebt sie auf.
+    ``events`` aufsteigend nach Zeit.
+    """
+    from nc.bridge.webhook import detect_up      # spät importieren: bridge ist optionaler Teil
+    cleared: set[int] = set()
+    down: dict[str, list[dict]] = {}
+    gateway_down: list[dict] = []
+    for e in events:
+        cat = e.get("category")
+        if cat not in WAN_DOWN_CATEGORIES:
+            continue
+        if cat == "wan_status":
+            if e["severity"] in ("warning", "critical"):
+                gateway_down.append(e)
+            continue
+        d = e.get("detail") or {}
+        wan = str(d.get("wan") or "")
+        up = detect_up(str(d.get("title") or ""), str(d.get("message") or e.get("message") or ""),
+                       d.get("content"))
+        if up is True:
+            for key in ([wan, ""] if wan else list(down)):
+                cleared.update(x["id"] for x in down.pop(key, []))
+        elif e["severity"] in ("warning", "critical"):
+            down.setdefault(wan, []).append(e)
+    if down.get(""):
+        up_ts = _wan_ctx_up_ts(("speed_monitor", "webhook"))
+        cleared.update(e["id"] for e in down[""] if up_ts > e["ts"])
+    if gateway_down:
+        up_ts = _wan_ctx_up_ts(("unifi_gateway",))
+        cleared.update(e["id"] for e in gateway_down if up_ts > e["ts"])
+    return cleared
+
+
 def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot:
     now = now or time.time()
     s = settings.get_all(mask_secrets=False)
@@ -241,6 +295,8 @@ def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot
     # Ereignisse im Fenster (mit detail, aufsteigend)
     events = list(reversed(repo_events.search(since_ts, until_ts=now, limit=2000)))
     events = [e for e in events if e["category"] not in DERIVED_CATEGORIES]
+    cleared = recovered_wan_event_ids(events)
+    events = [e for e in events if e["id"] not in cleared]
 
     snap = Snapshot(now=now, settings=s, agents={}, events=events, devices=devices, parents=parents, ports=ports,
                     uplinks=[], gateway=dict(state.gateway_health), server_pings={}, wan=None)

@@ -1,0 +1,56 @@
+"""Paket p10-d1: verifizierte Funde in Diagnose, Benachrichtigung und Heimnetz-Ampel."""
+import time
+
+import pytest
+
+from tests.diagnosis.test_diagnosis import measure
+
+
+@pytest.fixture()
+def diag(nc_db):
+    from nc.diagnosis import engine
+    engine.reset()
+    yield engine
+    engine.reset()
+
+
+def _area(ov, key):
+    return next(a for a in ov["areas"] if a["area"] == key)
+
+
+# --------------------------------------------------------------------------- 1. Internet-Ampel
+
+def test_wan_recovery_event_clears_earlier_outage(diag):
+    from nc.bridge import webhook
+    now = time.time()
+    measure("PC-A")
+    webhook.handle({"title": "WAN1 ausgefallen", "wan": "WAN1", "level": "critical"}, ts=now - 120)
+    ov = diag.overview()
+    assert _area(ov, "internet")["level"] == "critical"
+    webhook.handle({"title": "WAN1 wieder online", "wan": "WAN1", "level": "info"}, ts=now - 30)
+    ov = diag.overview()
+    assert _area(ov, "internet")["level"] != "critical", _area(ov, "internet")
+
+
+def test_wan_recovery_of_other_wan_keeps_outage(diag):
+    from nc.bridge import webhook
+    now = time.time()
+    measure("PC-A")
+    webhook.handle({"title": "WAN1 ausgefallen", "wan": "WAN1", "level": "critical"}, ts=now - 120)
+    webhook.handle({"title": "WAN2 wieder online", "wan": "WAN2", "level": "info"}, ts=now - 30)
+    from nc.db import repo_wan_context
+    repo_wan_context.insert("webhook", ts=now - 130, up=False)      # Kontext älter, ohne Aussage zu WAN1
+    ov = diag.overview()
+    assert _area(ov, "internet")["level"] == "critical"
+
+
+def test_gateway_wan_status_cleared_by_later_context_up(diag):
+    from nc.core.events import emit
+    from nc.db import repo_wan_context
+    now = time.time()
+    measure("PC-A")
+    emit("unifi", "critical", "wan_status", "WAN-Subsystem meldet Status 'error'", device_name="Gateway",
+         ts=now - 100)
+    assert _area(diag.overview(), "internet")["level"] == "critical"
+    repo_wan_context.insert("unifi_gateway", ts=now - 20, up=True)
+    assert _area(diag.overview(), "internet")["level"] != "critical"
