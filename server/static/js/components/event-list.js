@@ -1,4 +1,4 @@
-import { h } from '../core/dom.js';
+import { h, keepFocus } from '../core/dom.js';
 import { fmtDateTime, fmtRelative, categoryLabel, severityLevel, severityLabel, sourceLabel } from '../core/format.js';
 import { createChip } from './chip.js';
 import { createEmpty } from './empty.js';
@@ -16,7 +16,8 @@ export function createEventList(props = {}) {
   const list = h('ul', { class: 'events', 'aria-label': 'Ereignisse' });
   const el = h('div', null, list);
 
-  function render() {
+  function render() { keepFocus(list, draw); }
+  function draw() {
     list.style.maxHeight = p.maxHeight ? `${p.maxHeight}px` : '';
     const events = (p.events || []).slice(0, p.limit);
     if (!events.length) { list.replaceChildren(h('li', null, createEmpty({ ...p.empty, compact: true }).el)); return; }

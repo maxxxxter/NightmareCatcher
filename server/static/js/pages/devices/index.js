@@ -214,16 +214,11 @@ function buildList() {
   }
 
   function renderRows() {
-    const focusedKey = document.activeElement && document.activeElement.closest && document.activeElement.closest('tr[data-key]')
-      ? document.activeElement.closest('tr[data-key]').dataset.key : null;
+    // Den Fokus hält die Tabelle selbst (keepFocus über data-key).
     const rows = filtered().sort((a, b) => displayName(a).localeCompare(displayName(b), 'de', { numeric: true }));
     table.update({ rows });
     live.textContent = L.items ? `${rows.length} von ${L.items.length} Geräten angezeigt` : '';
     listCard.update({ subtitle: L.items ? `${rows.length} von ${L.items.length}` : '' });
-    if (focusedKey) {
-      const tr = table.el.querySelector(`tr[data-key="${CSS.escape(focusedKey)}"]`);
-      if (tr) tr.focus();
-    }
   }
 
   function setItems(items) {
@@ -270,7 +265,11 @@ function buildList() {
       table.el.hidden = false; toolbar.hidden = false;
       table.update({ empty: 'Keine Geräte passen zu Filter und Suche.' });
       const items = Array.isArray(res.items) ? res.items : (Array.isArray(res) ? res : []);
-      // Jede Runde neu zeichnen (zuletzt gesehen ändert sich), Fokus bleibt erhalten.
+      // Nur neu zeichnen, wenn sich die Daten geändert haben; einmal je Minute trotzdem,
+      // damit „zuletzt gesehen“ (relativ) mitläuft. Der Fokus bleibt so beim Poll stehen.
+      const sig = `${Math.floor(Date.now() / 60000)}|${JSON.stringify(items)}`;
+      if (sig === L.sig) return;
+      L.sig = sig;
       setItems(items);
     },
     destroy() {},

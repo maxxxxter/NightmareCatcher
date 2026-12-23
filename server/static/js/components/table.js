@@ -1,4 +1,4 @@
-import { h, append } from '../core/dom.js';
+import { h, append, keepFocus } from '../core/dom.js';
 import { DASH } from '../core/format.js';
 
 /**
@@ -30,11 +30,12 @@ export function createTable(props = {}) {
     });
   }
 
-  function render() {
+  function render() { keepFocus(table, draw); }
+  function draw() {
     el.style.maxHeight = p.maxHeight ? `${p.maxHeight}px` : '';
     const thead = h('thead', null, h('tr', null, ...p.columns.map((c) => {
       const isNum = c.align === 'right';
-      const th = h('th', { scope: 'col', class: isNum ? 'is-num' : null, style: c.width ? { width: c.width } : null });
+      const th = h('th', { scope: 'col', 'data-focus-key': `th:${c.key}`, class: isNum ? 'is-num' : null, style: c.width ? { width: c.width } : null });
       if (c.sortable === false) th.textContent = c.label;
       else {
         th.setAttribute('aria-sort', sort && sort.key === c.key ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none');
