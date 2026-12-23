@@ -20,7 +20,8 @@ common/ncommon/               gemeinsam für Server und Agent (Agent stellt in P
 
 server/
   run.py                      Start (Tray, Browser, uvicorn)
-  static/                     Oberfläche (index.html, settings.html bis P8; B2 baut css/, js/)
+  static/                     Oberfläche: index.html (2.0, css/, js/), legacy.html (alte v1.4-Übersicht),
+                              settings.html (nur noch Weiterleitung auf /#/settings)
   nc/
     __init__.py               hängt common/ in sys.path ein
     app.py                    App-Fabrik: Modul-Discovery, Router, Loops, 501-Platzhalter – kein Paket ändert sie
@@ -39,11 +40,44 @@ server/
       models.py               Pydantic-Modelle des Vertrags
       _contract.py            Liste der 501-Platzhalter
       ingest.py, dashboard.py, admin.py   Basis (B1)
-    collectors/               Hintergrund-Abfragen (P2): ping.py, unifi_poll.py (Loop) und je Thema ein Modul (siehe __init__.py)
-    unifi/                    UniFi-Client (client.py) und gemeinsame Sitzung (session.py); P2 baut den Hybrid-Adapter
-    diagnosis/                Diagnose-Engine und Störungsfälle (P3), heute leer
-    bridge/                   Brücke zum Speed-Monitor (P4), heute leer
-    notify/                   Benachrichtigungen (P5); heute mailer.py, mail_legacy.py
+      diagnosis.py (P3), lan.py (P2), bridge.py (P4), notify.py (P5), clients.py, topology.py (P7)
+    collectors/               Hintergrund-Abfragen (Basis + P2)
+      ping.py                 Loop server_ping: Dauerping Gateway/Internet und Geräte-Wächter (Ping/TCP)
+      unifi_poll.py           Loop unifi_poll: ein Abruf über den Hybrid-Adapter, dann alle Detektoren
+      unifi_devices.py        Inventar, Umbenennung, Etagen-Automatik, offline
+      unifi_ports.py          Port-Fehler/-Drops, Link getrennt, Link-Geschwindigkeit gefallen
+      unifi_wifi.py           Funk-Zufriedenheit, Kanalauslastung, Roaming
+      ap_names.py             AP-Name zu Geräte-MAC oder BSSID (für Roaming-Texte)
+      unifi_gateway.py        Gateway-Last (schreibt state.gateway_health), WAN-Grundabfrage → wan_context
+      unifi_clients.py        Clients je AP/Port, WLAN-Werte je Client, Netzplan (topology_links), neue Geräte
+      controller_log.py       Controller-Log und Alarme (nur alte API)
+      lan_throughput.py       interner Durchsatz für die Tachos → lan_throughput (Bit/s)
+      _util.py                kleine Helfer
+    unifi/                    UniFi-Anbindung (P2)
+      client.py               alte API (Login mit Nutzer/Passwort, stat/device, stat/sta, …)
+      integration.py          IntegrationClient: Integration API mit API-Key (X-API-KEY)
+      adapter.py              Hybrid-Adapter: holt in einem Abruf alles für die Collectors
+      normalize.py            übersetzt Integration-API-Antworten ins Format der alten API
+      session.py              gemeinsame Clients, neu angelegt bei geänderten Zugangsdaten
+    diagnosis/                Diagnose (P3)
+      engine.py               Loop diagnosis: Befunde → Diagnose-Satz, Störungsfälle, Marker, IncidentSummary.level
+      rules.py                Regelwerk (Befunde mit Konfidenz, Ort, Belegen)
+      snapshot.py             Momentaufnahme aller Daten für die Regeln (nur lesend)
+      health.py               Ampel je Bereich, Etagen-Kacheln
+      latency.py              Latenz-Verteilung p50/p95/p99
+      patterns.py             Heatmap und Wiederkehr-Muster
+    bridge/                   Brücke zum Speed-Monitor (P4)
+      prometheus.py           Loop bridge_prometheus: Werte vom Prometheus-Endpunkt → wan_context
+      webhook.py              eingehender Webhook → Ereignis bridge_alert, ggf. wan_context (source webhook)
+      context.py              bester verfügbarer Internet-Kontext mit Rückfall
+      home_health.py          Ampel „Heimnetz“ für GET /api/v2/home-health
+    notify/                   Benachrichtigungen (P5)
+      dispatcher.py           Loop notify_dispatch: Filter, Bündelung, Störungsfälle, Ruhezeit, Versand
+      channels.py             Kanäle ntfy, Telegram, Gotify, Webhook, Mail (Sofort), MQTT
+      policy.py               Mindest-Schwere, Ruhezeit, Kategorie-Schalter
+      mqtt.py                 Loop notify_mqtt: Zustand + Home-Assistant-Discovery (eigener Mini-Client)
+      mail_report.py          Loop mail_report: periodischer Mail-Bericht
+      mailer.py               SMTP-Versand und Berichtstext
 
 tests/
   conftest.py                 gemeinsame Fixtures (Basis)
@@ -232,7 +266,9 @@ Der Prune-Lauf verdichtet `lan_throughput` vorher auf 5-Minuten-Buckets
 - **`schema.py`**: Liste `SETTINGS` aus `Setting(key, type, default, group, label,
   secret, threshold, advanced, choices, min, max, unit, help)`. Typen: `bool`, `int`,
   `float`, `str`, `list`, `dict`.
-  - `secret`: in Antworten nur `true/false`, leere Eingabe behält den Wert.
+  - `secret`: in Antworten nur `true/false`, leere Eingabe behält den Wert. Leeren nur
+    ausdrücklich über `PUT …/settings` mit `{"_clear": ["agent_token", …]}`
+    (`store.clear_secrets`).
   - `threshold`: Schwellwert; folgt bei Bestands-DBs beim ersten Start weiter der Empfehlung.
   - `choices`: erlaubte Werte (str); `min`/`max`: Grenzen (int/float); `advanced`: unter „Erweitert“.
   - Abgeleitet: `BY_KEY`, `DEFAULTS`, `SECRET_KEYS`, `THRESHOLD_KEYS`; entfernte
@@ -242,7 +278,8 @@ Der Prune-Lauf verdichtet `lan_throughput` vorher auf 5-Minuten-Buckets
 - **`store.py`**: `get(key)` (unmaskiert), `get_all(mask_secrets=True)`,
   `get_recommended()`, `validate(partial)`, `update(partial)` (alles oder nichts, wirft
   `SettingsError` mit `.errors = {key: Meldung}`, gibt geänderte Schlüssel zurück),
-  `invalidate_cache()`, `seed_from_bootstrap(cfg)`. Werte werden gecacht.
+  `invalidate_cache()`, `seed_from_bootstrap(cfg)`, `validate_clear(keys, partial)` und
+  `clear_secrets(keys)` (Geheimnisse leeren, nur `SECRET_KEYS`). Werte werden gecacht.
   Nicht manuell geänderte Werte folgen bei Updates der Empfehlung; `None`/`""` bedeutet
   „nicht ändern“.
 
@@ -257,14 +294,14 @@ Switches · `gateway` Gateway · `bridge` Speed-Monitor · `notify` Benachrichti
 
 | Gruppe | Schlüssel |
 |---|---|
-| general | `theme` (`unifi` \| `hell` \| `radler`), `event_cooldown_seconds` |
+| general | `theme` (`unifi` \| `hell` \| `radler`), `event_cooldown_seconds`, `diagnosis_min_confidence` (0,4), `incident_close_after_seconds` (600) |
 | unifi | `unifi_api_key` (secret) |
 | monitor | `monitor_lan_throughput` |
 | agents | `wifi_rssi_warn_dbm`, `wifi_rssi_crit_dbm`, `traceroute_auto` |
 | lan | `lan_util_warn_pct` (70), `lan_util_crit_pct` (90) |
 | bridge | `bridge_enabled`, `bridge_prom_url`, `bridge_poll_seconds`, `bridge_webhook_token` (secret) |
-| notify | `notify_min_severity`, `notify_bundle_minutes`, `notify_quiet_hours_start`, `notify_quiet_hours_end`, `notify_ntfy_enabled/_url/_topic/_token`, `notify_telegram_enabled/_bot_token/_chat_id`, `notify_gotify_enabled/_url/_token`, `notify_webhook_enabled/_url` |
-| mqtt | `mqtt_enabled`, `mqtt_host`, `mqtt_port`, `mqtt_username`, `mqtt_password` (secret), `mqtt_topic_prefix`, `mqtt_ha_discovery` |
+| notify | `notify_min_severity`, `notify_bundle_minutes`, `notify_quiet_hours_start`, `notify_quiet_hours_end`, `notify_quiet_critical` (true), `notify_dashboard_url`, `notify_ntfy_enabled/_url/_topic/_token`, `notify_telegram_enabled/_bot_token/_chat_id`, `notify_gotify_enabled/_url/_token`, `notify_webhook_enabled/_url` |
+| mqtt | `mqtt_enabled`, `mqtt_host`, `mqtt_port`, `mqtt_username`, `mqtt_password` (secret), `mqtt_topic_prefix`, `mqtt_ha_discovery`, `mqtt_interval_seconds` (60) |
 | security | `agent_token` (secret) |
 
 Entfallen (`REMOVED_KEYS`): `wan_max_mbps`, `throughput_poll_seconds`,
@@ -276,7 +313,7 @@ Entfallen (`REMOVED_KEYS`): `wan_max_mbps`, `throughput_poll_seconds`,
 
 Nur im Speicher; alles, was einen Neustart überleben muss, gehört in die DB.
 
-| Name | Inhalt | Schreiber heute |
+| Name | Inhalt | Schreiber |
 |---|---|---|
 | `gateway_health: dict` | cpu, mem, temp, uptime, wan_latency_ms, wan_status, www_status, `levels{cpu, mem, temp, wan_latency}` | `collectors/unifi_gateway.py` |
 | `ping_samples: dict[str, RingBuffer]` | je Ziel-Label `{"ts", "rtt"}` (`rtt` None = Timeout); anlegen über `ping_buffer(label, maxlen=150)` | `collectors/ping.py` |
@@ -334,13 +371,14 @@ Frontend-Pakete dürfen Beispieldaten in `static/dev/fixtures/<paket>.json` able
 
 ## 9. Was aus v1.4 noch als „legacy“ läuft
 
-| Teil | Heute | Löst ab |
+| Teil | Heute | Wie es weitergeht |
 |---|---|---|
-| `server/nc/notify/mail_legacy.py` (Loops `mail_report`, `mail_instant`) mit `mailer.py` | Mail-Bericht und Sofort-Alarm aus v1.4, Protokoll in `notify_log`, Zeitmarken in `settings` (`mail_last_report_ts`, `mail_last_report_event_id`, `mail_last_instant_ts`) | **P5** |
-| Alte Admin-Pfade `/api/settings`, `/api/settings/defaults`, `/api/settings/export`, `/api/settings/import`, `/api/unifi/floor-map`, `/api/autostart`, `/api/admin/status`, `/api/admin/password`, `/api/settings/mail/test`, `/api/settings/unifi/test` und `static/settings.html` | Aliase der `/api/v2/admin/*`-Endpunkte für die alte Oberfläche | **P8** (neue Einstellungen-Seite; danach können Aliase und `settings.html` entfallen) |
-| `/api/speedtest` | liefert nur Altdaten aus `speedtest_history` mit `"removed": true` | entfällt mit der alten Oberfläche (Speedtest liegt beim Speed-Monitor) |
-| `/api/unifi/throughput` | leere Antwort mit `"removed": true` | entfällt mit der alten Oberfläche; interner Durchsatz kommt über `/api/v2/lan/throughput` (P2) |
-| `/api/mark`, `/api/heatmap`, `/api/events`, `/api/status`, `/api/server-pings`, `/api/history`, `/api/health-summary`, `/api/gateway/health` | v1-Lesepfade der alten Oberfläche (`static/index.html`) | bleiben, bis die neue Oberfläche (P6–P8) sie ablöst; 2.0-Gegenstücke: `/api/v2/mark`, `/api/v2/patterns`, `/api/v2/events`, `/api/v2/overview` |
+| ~~`server/nc/collectors/unifi_legacy.py`~~ | **entfernt**; die v1.4-UniFi-Abfrage ist auf die P2-Module verteilt (Abschnitt 1), Tests setzen den Zustand über `nc.collectors.reset_all()` zurück | – |
+| ~~`server/nc/notify/mail_legacy.py`~~ | **entfernt** (P5). Periodischer Bericht: `notify/mail_report.py` (Loop `mail_report`); Sofort-Alarm per Mail läuft über den Dispatcher (Kanal `mail`, Schalter `mail_instant_alerts`, Cooldown `mail_instant_cooldown_minutes`, Zeitmarke `mail_last_instant_ts`) | – |
+| ~~`static/settings.html`~~ (alte Einstellungen) | ersetzt durch die P8-Seite `/#/settings`; die Datei leitet nur noch dorthin weiter | Weiterleitung kann bleiben |
+| Alte Admin-Pfade `/api/settings`, `/api/settings/defaults`, `/api/settings/export`, `/api/settings/import`, `/api/unifi/floor-map`, `/api/autostart`, `/api/admin/status`, `/api/admin/password`, `/api/settings/mail/test`, `/api/settings/unifi/test` | Aliase der `/api/v2/admin/*`-Endpunkte (gleiche Funktion, nicht im OpenAPI-Schema); die neue Oberfläche nutzt sie nicht mehr | können entfallen (Änderungswunsch Basis), sobald keine Fremd-Skripte sie mehr brauchen |
+| `static/legacy.html` (alte v1.4-Übersicht, Menü „Alte Übersicht (v1.4)“) mit `/api/status`, `/api/events`, `/api/heatmap`, `/api/server-pings`, `/api/history`, `/api/health-summary`, `/api/gateway/health`, `/api/mark`, `/api/unifi/devices`, `/api/version` | v1-Lesepfade; einige nutzt auch die neue Oberfläche weiter (`/api/health-summary`, `/api/mark` als Rückfall) | bleiben, solange `legacy.html` angeboten wird; 2.0-Gegenstücke: `/api/v2/overview`, `/api/v2/events`, `/api/v2/patterns`, `/api/v2/mark` |
+| `/api/speedtest`, `/api/unifi/throughput` | nur Altdaten bzw. leer, `"removed": true` (Speedtest/WAN liegen beim Speed-Monitor, interner Durchsatz unter `/api/v2/lan/throughput`) | entfallen mit `legacy.html` |
 
 ---
 
