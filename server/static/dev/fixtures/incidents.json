@@ -1,0 +1,676 @@
+{
+ "/api/v2/incidents": {
+  "items": [
+   {
+    "id": 31,
+    "opened_ts": 1766498960,
+    "closed_ts": null,
+    "status": "open",
+    "title": "WLAN 1.OG ausgelastet",
+    "cause_rule": "wifi_congestion_ap",
+    "confidence": 0.78,
+    "scope": {
+     "floor": "1.OG",
+     "aps": [
+      "aa:bb:cc:dd:ee:01"
+     ],
+     "devices": [
+      "Notebook-Marc",
+      "TV-Box"
+     ]
+    },
+    "event_count": 6
+   },
+   {
+    "id": 30,
+    "opened_ts": 1766417300,
+    "closed_ts": 1766418200,
+    "status": "closed",
+    "title": "Uplink Switch Keller ausgelastet",
+    "cause_rule": "lan_uplink_saturation",
+    "confidence": 0.84,
+    "scope": {
+     "floor": "Keller",
+     "devices": [
+      "PC-Wohnzimmer"
+     ]
+    },
+    "event_count": 3
+   },
+   {
+    "id": 29,
+    "opened_ts": 1766327900,
+    "closed_ts": 1766328800,
+    "status": "closed",
+    "title": "Paketverlust ins Internet",
+    "cause_rule": "wan_outside",
+    "confidence": 0.46,
+    "scope": {
+     "floor": "EG",
+     "devices": [
+      "PC-Wohnzimmer"
+     ]
+    },
+    "event_count": 2
+   }
+  ],
+  "total": 3
+ },
+ "/api/v2/incidents/31": {
+  "id": 31,
+  "opened_ts": 1766498960,
+  "closed_ts": null,
+  "status": "open",
+  "title": "WLAN 1.OG ausgelastet",
+  "cause_rule": "wifi_congestion_ap",
+  "confidence": 0.78,
+  "scope": {
+   "floor": "1.OG",
+   "aps": [
+    "aa:bb:cc:dd:ee:01"
+   ],
+   "devices": [
+    "Notebook-Marc",
+    "TV-Box"
+   ]
+  },
+  "event_count": 6,
+  "diagnosis": {
+   "level": "warning",
+   "text": "Wahrscheinlich: AP 1.OG, Kanal 6 zu 78 % ausgelastet. Betroffen: Notebook-Marc, TV-Box.",
+   "cause_rule": "wifi_congestion_ap",
+   "confidence": 0.78,
+   "since_ts": 1766498960,
+   "affected": [
+    "AP 1.OG",
+    "Notebook-Marc",
+    "TV-Box"
+   ],
+   "evidence": [
+    {
+     "kind": "metric",
+     "text": "Kanalauslastung 2,4 GHz, Kanal 6",
+     "event_id": null,
+     "ts": 1766500040,
+     "value": 78.0,
+     "unit": "%"
+    },
+    {
+     "kind": "event",
+     "text": "Paketverlust bei TV-Box zum Gateway",
+     "event_id": 812,
+     "ts": 1766499200,
+     "value": 12.0,
+     "unit": "%"
+    },
+    {
+     "kind": "event",
+     "text": "Jitter bei Notebook-Marc zum Gateway",
+     "event_id": 811,
+     "ts": 1766499080,
+     "value": 48.0,
+     "unit": "ms"
+    },
+    {
+     "kind": "rule",
+     "text": "Beide Geräte hängen an AP 1.OG, Geräte an anderen APs sind unauffällig",
+     "event_id": null,
+     "ts": null,
+     "value": null,
+     "unit": null
+    },
+    {
+     "kind": "traceroute",
+     "text": "Traceroute Notebook-Marc: Verzögerung schon am ersten Sprung (Gateway)",
+     "event_id": null,
+     "ts": 1766499810,
+     "value": 41.0,
+     "unit": "ms"
+    }
+   ],
+   "incident_id": 31
+  },
+  "events": [
+   {
+    "id": 810,
+    "ts": 1766498960,
+    "source": "unifi",
+    "severity": "warning",
+    "category": "wifi_congestion",
+    "device_name": "AP 1.OG",
+    "floor": "1.OG",
+    "message": "Kanalauslastung 2,4 GHz (Kanal 6) 78 %",
+    "detail": {
+     "channel": 6,
+     "band": "2.4"
+    }
+   },
+   {
+    "id": 811,
+    "ts": 1766499080,
+    "source": "agent",
+    "severity": "warning",
+    "category": "jitter",
+    "device_name": "Notebook-Marc",
+    "floor": "1.OG",
+    "message": "Jitter 48 ms zum Gateway",
+    "detail": {
+     "target": "Gateway"
+    }
+   },
+   {
+    "id": 812,
+    "ts": 1766499200,
+    "source": "agent",
+    "severity": "critical",
+    "category": "packet_loss",
+    "device_name": "TV-Box",
+    "floor": "1.OG",
+    "message": "12 % Paketverlust zum Gateway",
+    "detail": {
+     "target": "Gateway"
+    }
+   },
+   {
+    "id": 813,
+    "ts": 1766499490,
+    "source": "unifi",
+    "severity": "info",
+    "category": "wifi_roaming",
+    "device_name": "Notebook-Marc",
+    "floor": "1.OG",
+    "message": "Wechsel AP 1.OG → AP EG und zurück binnen 40 s",
+    "detail": null
+   },
+   {
+    "id": 814,
+    "ts": 1766499800,
+    "source": "user",
+    "severity": "info",
+    "category": "user_marker",
+    "device_name": "Notebook-Marc",
+    "floor": "1.OG",
+    "message": "Marker: Videocall hängt",
+    "detail": null
+   },
+   {
+    "id": 815,
+    "ts": 1766499980,
+    "source": "unifi",
+    "severity": "warning",
+    "category": "wifi_quality",
+    "device_name": "AP 1.OG",
+    "floor": "1.OG",
+    "message": "WLAN-Zufriedenheit 2,4 GHz 61 %",
+    "detail": null
+   }
+  ],
+  "traceroutes": [
+   {
+    "id": 42,
+    "ts": 1766499810,
+    "device_name": "Notebook-Marc",
+    "target": "1.1.1.1",
+    "trigger": "command",
+    "hops": [
+     {
+      "hop": 1,
+      "ip": "192.168.1.1",
+      "host": "udm.local",
+      "rtt_ms": [
+       38.2,
+       44.9,
+       41.0
+      ]
+     },
+     {
+      "hop": 2,
+      "ip": "100.64.0.1",
+      "host": null,
+      "rtt_ms": [
+       47.5,
+       52.1,
+       49.0
+      ]
+     },
+     {
+      "hop": 3,
+      "ip": "62.155.243.10",
+      "host": "f-ed1-i.F.DE.NET.DTAG.DE",
+      "rtt_ms": [
+       51.0,
+       55.3,
+       null
+      ]
+     },
+     {
+      "hop": 4,
+      "ip": "1.1.1.1",
+      "host": "one.one.one.one",
+      "rtt_ms": [
+       53.1,
+       52.8,
+       54.0
+      ]
+     }
+    ]
+   },
+   {
+    "id": 43,
+    "ts": 1766499820,
+    "device_name": "PC-Wohnzimmer",
+    "target": "1.1.1.1",
+    "trigger": "command",
+    "hops": [
+     {
+      "hop": 1,
+      "ip": "192.168.1.1",
+      "host": "udm.local",
+      "rtt_ms": [
+       0.6,
+       0.5,
+       0.7
+      ]
+     },
+     {
+      "hop": 2,
+      "ip": "100.64.0.1",
+      "host": null,
+      "rtt_ms": [
+       7.9,
+       8.3,
+       8.1
+      ]
+     },
+     {
+      "hop": 3,
+      "ip": "62.155.243.10",
+      "host": "f-ed1-i.F.DE.NET.DTAG.DE",
+      "rtt_ms": [
+       9.8,
+       10.1,
+       9.9
+      ]
+     },
+     {
+      "hop": 4,
+      "ip": "1.1.1.1",
+      "host": "one.one.one.one",
+      "rtt_ms": [
+       11.2,
+       11.0,
+       11.4
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "/api/v2/incidents/30": {
+  "id": 30,
+  "opened_ts": 1766417300,
+  "closed_ts": 1766418200,
+  "status": "closed",
+  "title": "Uplink Switch Keller ausgelastet",
+  "cause_rule": "lan_uplink_saturation",
+  "confidence": 0.84,
+  "scope": {
+   "floor": "Keller",
+   "devices": [
+    "PC-Wohnzimmer"
+   ]
+  },
+  "event_count": 3,
+  "diagnosis": {
+   "level": "warning",
+   "text": "Wahrscheinlich: Uplink Switch Keller zu 93 % ausgelastet (Backup NAS). Betroffen: PC-Wohnzimmer.",
+   "cause_rule": "lan_uplink_saturation",
+   "confidence": 0.84,
+   "since_ts": 1766417300,
+   "affected": [
+    "Switch Keller",
+    "PC-Wohnzimmer"
+   ],
+   "evidence": [
+    {
+     "kind": "metric",
+     "text": "Uplink Switch Keller",
+     "event_id": 790,
+     "ts": 1766417300,
+     "value": 93.0,
+     "unit": "%"
+    },
+    {
+     "kind": "event",
+     "text": "Latenz PC-Wohnzimmer zum NAS",
+     "event_id": 791,
+     "ts": 1766417400,
+     "value": 38.0,
+     "unit": "ms"
+    },
+    {
+     "kind": "rule",
+     "text": "PC-Wohnzimmer hängt hinter diesem Uplink",
+     "event_id": null,
+     "ts": null,
+     "value": null,
+     "unit": null
+    }
+   ],
+   "incident_id": 30
+  },
+  "events": [
+   {
+    "id": 790,
+    "ts": 1766417300,
+    "source": "unifi",
+    "severity": "warning",
+    "category": "lan_saturation",
+    "device_name": "Switch Keller",
+    "floor": "Keller",
+    "message": "Uplink 93 % ausgelastet (Backup NAS)",
+    "detail": null
+   },
+   {
+    "id": 791,
+    "ts": 1766417400,
+    "source": "agent",
+    "severity": "warning",
+    "category": "ping_latency",
+    "device_name": "PC-Wohnzimmer",
+    "floor": "EG",
+    "message": "Latenz zum NAS 38 ms (sonst 1 ms)",
+    "detail": null
+   },
+   {
+    "id": 792,
+    "ts": 1766418200,
+    "source": "agent",
+    "severity": "info",
+    "category": "ping_latency",
+    "device_name": "PC-Wohnzimmer",
+    "floor": "EG",
+    "message": "Latenz wieder normal",
+    "detail": null
+   }
+  ],
+  "traceroutes": []
+ },
+ "/api/v2/incidents/29": {
+  "id": 29,
+  "opened_ts": 1766327900,
+  "closed_ts": 1766328800,
+  "status": "closed",
+  "title": "Paketverlust ins Internet",
+  "cause_rule": "wan_outside",
+  "confidence": 0.46,
+  "scope": {
+   "floor": "EG",
+   "devices": [
+    "PC-Wohnzimmer"
+   ]
+  },
+  "event_count": 2,
+  "diagnosis": {
+   "level": "warning",
+   "text": "Vermutlich draußen: Verlust ab dem ersten Sprung beim Provider, das Heimnetz ist unauffällig.",
+   "cause_rule": "wan_outside",
+   "confidence": 0.46,
+   "since_ts": 1766327900,
+   "affected": [
+    "PC-Wohnzimmer"
+   ],
+   "evidence": [
+    {
+     "kind": "traceroute",
+     "text": "Traceroute PC-Wohnzimmer: Gateway antwortet in 0,6 ms, danach Ausfälle",
+     "event_id": null,
+     "ts": 1766328000,
+     "value": null,
+     "unit": null
+    },
+    {
+     "kind": "event",
+     "text": "Speed-Monitor meldet WAN langsam",
+     "event_id": 771,
+     "ts": 1766327940,
+     "value": null,
+     "unit": null
+    }
+   ],
+   "incident_id": 29
+  },
+  "events": [
+   {
+    "id": 770,
+    "ts": 1766327900,
+    "source": "agent",
+    "severity": "critical",
+    "category": "packet_loss",
+    "device_name": "PC-Wohnzimmer",
+    "floor": "EG",
+    "message": "30 % Paketverlust zu Internet",
+    "detail": {
+     "target": "Internet"
+    }
+   },
+   {
+    "id": 771,
+    "ts": 1766327940,
+    "source": "bridge",
+    "severity": "warning",
+    "category": "wan_status",
+    "device_name": "UDM Pro",
+    "floor": "Keller",
+    "message": "Speed-Monitor meldet WAN langsam",
+    "detail": null
+   }
+  ],
+  "traceroutes": [
+   {
+    "id": 38,
+    "ts": 1766328000,
+    "device_name": "PC-Wohnzimmer",
+    "target": "1.1.1.1",
+    "trigger": "anomaly",
+    "hops": [
+     {
+      "hop": 1,
+      "ip": "192.168.1.1",
+      "host": "udm.local",
+      "rtt_ms": [
+       0.6,
+       0.5,
+       0.7
+      ]
+     },
+     {
+      "hop": 2,
+      "ip": "100.64.0.1",
+      "host": null,
+      "rtt_ms": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "hop": 3,
+      "ip": "62.155.243.10",
+      "host": null,
+      "rtt_ms": [
+       88.0,
+       null,
+       96.5
+      ]
+     },
+     {
+      "hop": 4,
+      "ip": "1.1.1.1",
+      "host": "one.one.one.one",
+      "rtt_ms": [
+       91.0,
+       null,
+       null
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "/api/v2/events": [
+  {
+   "id": 815,
+   "ts": 1766499980,
+   "source": "unifi",
+   "severity": "warning",
+   "category": "wifi_quality",
+   "device_name": "AP 1.OG",
+   "floor": "1.OG",
+   "message": "WLAN-Zufriedenheit 2,4 GHz 61 %",
+   "detail": null,
+   "related": []
+  },
+  {
+   "id": 814,
+   "ts": 1766499800,
+   "source": "user",
+   "severity": "info",
+   "category": "user_marker",
+   "device_name": "Notebook-Marc",
+   "floor": "1.OG",
+   "message": "Marker: Videocall hängt",
+   "detail": null,
+   "related": []
+  },
+  {
+   "id": 813,
+   "ts": 1766499490,
+   "source": "unifi",
+   "severity": "info",
+   "category": "wifi_roaming",
+   "device_name": "Notebook-Marc",
+   "floor": "1.OG",
+   "message": "Wechsel AP 1.OG → AP EG und zurück binnen 40 s",
+   "detail": null,
+   "related": []
+  },
+  {
+   "id": 812,
+   "ts": 1766499200,
+   "source": "agent",
+   "severity": "critical",
+   "category": "packet_loss",
+   "device_name": "TV-Box",
+   "floor": "1.OG",
+   "message": "12 % Paketverlust zum Gateway",
+   "detail": {
+    "target": "Gateway"
+   },
+   "related": []
+  },
+  {
+   "id": 811,
+   "ts": 1766499080,
+   "source": "agent",
+   "severity": "warning",
+   "category": "jitter",
+   "device_name": "Notebook-Marc",
+   "floor": "1.OG",
+   "message": "Jitter 48 ms zum Gateway",
+   "detail": {
+    "target": "Gateway"
+   },
+   "related": []
+  },
+  {
+   "id": 810,
+   "ts": 1766498960,
+   "source": "unifi",
+   "severity": "warning",
+   "category": "wifi_congestion",
+   "device_name": "AP 1.OG",
+   "floor": "1.OG",
+   "message": "Kanalauslastung 2,4 GHz (Kanal 6) 78 %",
+   "detail": {
+    "channel": 6,
+    "band": "2.4"
+   },
+   "related": []
+  },
+  {
+   "id": 805,
+   "ts": 1766494700,
+   "source": "unifi",
+   "severity": "warning",
+   "category": "gateway_load",
+   "device_name": "UDM Pro",
+   "floor": "Keller",
+   "message": "CPU 86 % für 3 min",
+   "detail": null,
+   "related": []
+  },
+  {
+   "id": 792,
+   "ts": 1766418200,
+   "source": "agent",
+   "severity": "info",
+   "category": "ping_latency",
+   "device_name": "PC-Wohnzimmer",
+   "floor": "EG",
+   "message": "Latenz wieder normal",
+   "detail": null,
+   "related": []
+  },
+  {
+   "id": 791,
+   "ts": 1766417400,
+   "source": "agent",
+   "severity": "warning",
+   "category": "ping_latency",
+   "device_name": "PC-Wohnzimmer",
+   "floor": "EG",
+   "message": "Latenz zum NAS 38 ms (sonst 1 ms)",
+   "detail": null,
+   "related": []
+  },
+  {
+   "id": 790,
+   "ts": 1766417300,
+   "source": "unifi",
+   "severity": "warning",
+   "category": "lan_saturation",
+   "device_name": "Switch Keller",
+   "floor": "Keller",
+   "message": "Uplink 93 % ausgelastet (Backup NAS)",
+   "detail": null,
+   "related": []
+  },
+  {
+   "id": 771,
+   "ts": 1766327940,
+   "source": "bridge",
+   "severity": "warning",
+   "category": "wan_status",
+   "device_name": "UDM Pro",
+   "floor": "Keller",
+   "message": "Speed-Monitor meldet WAN langsam",
+   "detail": null,
+   "related": []
+  },
+  {
+   "id": 770,
+   "ts": 1766327900,
+   "source": "agent",
+   "severity": "critical",
+   "category": "packet_loss",
+   "device_name": "PC-Wohnzimmer",
+   "floor": "EG",
+   "message": "30 % Paketverlust zu Internet",
+   "detail": {
+    "target": "Internet"
+   },
+   "related": []
+  }
+ ]
+}
