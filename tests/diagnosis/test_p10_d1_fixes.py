@@ -109,3 +109,59 @@ def test_mark_attaches_only_related_events(diag):
     assert own in ids and path in ids
     assert foreign not in ids
     assert res["context_count"] == 2
+
+
+# --------------------------------------------------------------------------- 4. rule_wan_outside
+
+def _server_pings(inet, gw=None, now=None):
+    """inet/gw: Liste von RTTs (None = Timeout), jüngster zuletzt, im Abstand von 2 s."""
+    from nc.core import state
+    now = now or time.time()
+    for label, rtts in (("Internet", inet), ("Gateway", gw if gw is not None else [1.0] * len(inet))):
+        for i, rtt in enumerate(rtts):
+            state.ping_buffer(label).append({"ts": now - 2 * (len(rtts) - i), "rtt": rtt})
+
+
+def test_single_lost_server_ping_opens_no_incident(diag):
+    from nc.diagnosis.snapshot import build
+    rtts = [15.0] * 60
+    rtts[30] = None
+    _server_pings(rtts)
+    snap = build()
+    assert snap.server_pings["Internet"]["level"] == "ok"
+    assert diag.run_cycle()["opened"] == []
+
+
+def test_three_lost_server_pings_count(diag):
+    from nc.diagnosis.snapshot import build
+    rtts = [15.0] * 60
+    for i in (5, 20, 40):
+        rtts[i] = None
+    _server_pings(rtts)
+    assert build().server_pings["Internet"]["level"] == "warning"
+
+
+def test_server_ping_alone_is_not_a_confident_wan_case(diag):
+    from nc.diagnosis.rules import evaluate
+    from nc.diagnosis.snapshot import build
+    rtts = [15.0] * 50 + [None, 15.0, None, 15.0, None, 15.0] + [15.0] * 4
+    _server_pings(rtts)
+    f = next(x for x in evaluate(build()) if x.cause_rule == "wan_outside")
+    assert f.confidence < 0.4
+    assert diag.run_cycle()["opened"] == []
+
+
+def test_wan_outside_title_does_not_claim_home_ok_when_home_is_bad(diag):
+    from nc.core import state
+    from nc.diagnosis.rules import evaluate
+    from nc.diagnosis.snapshot import build
+    measure("PC-A", loss_inet=20)
+    measure("PC-B", loss_inet=15, floor="1.OG")
+    f = next(x for x in evaluate(build()) if x.cause_rule == "wan_outside")
+    assert f.title == "Internetleitung (draußen), Heimnetz unauffällig"
+    # Router überlastet -> Heimnetz ist nicht unauffällig
+    state.gateway_health.update({"cpu": 99, "levels": {"cpu": "critical"}})
+    findings = evaluate(build())
+    f = next(x for x in findings if x.cause_rule == "wan_outside")
+    assert "Heimnetz unauffällig" not in f.title
+    assert any("Heimnetz ebenfalls auffällig" in e.text for e in f.evidence)

@@ -31,6 +31,10 @@ from nc.settings import store as settings
 WINDOW_SECONDS = 600
 # Durchsatz-Werte, die älter sind, gelten als veraltet.
 LAN_MAX_AGE = 180
+# Dauerping des Servers: Verlust zählt erst ab so vielen verlorenen Pings im Fenster (1 von 60 = 1,7 %
+# läge sonst schon über loss_percent_warn), kritisch erst ab so vielen Timeouts in Folge.
+SERVER_PING_MIN_LOST = 3
+SERVER_PING_CRIT_TIMEOUTS = 3
 # Kategorien, die die Diagnose selbst erzeugt oder die nur Kontext sind.
 DERIVED_CATEGORIES = {"diagnosis", "user_marker", "traceroute", "device_renamed", "notify_failed", "system"}
 AGENT_PROBLEM_CATEGORIES = {"packet_loss", "jitter", "disconnect", "wifi_signal"}
@@ -355,14 +359,23 @@ def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot
         if t and not s.get(t["monitor_key"], True):
             continue
         loss = round(lost / len(recent) * 100, 1)
-        if last["rtt"] is None:
-            level = "critical"
-        elif t:
-            level = worst([grade(last["rtt"], t["warn"], t["crit"]),
-                           grade(loss, s["loss_percent_warn"], s["loss_percent_crit"])])
-        else:
-            level = "unknown"
+        trailing = 0                       # aufeinanderfolgende Timeouts bis jetzt
+        for x in reversed(recent):
+            if x["rtt"] is not None:
+                break
+            trailing += 1
+        levels = []
+        if trailing >= SERVER_PING_CRIT_TIMEOUTS:
+            levels.append("critical")
+        elif trailing:
+            levels.append("warning")
+        if t and last["rtt"] is not None:
+            levels.append(grade(last["rtt"], t["warn"], t["crit"]))
+        if t and lost >= SERVER_PING_MIN_LOST:          # einzelne verlorene Pings sind kein Befund
+            levels.append(grade(loss, s["loss_percent_warn"], s["loss_percent_crit"]))
+        level = worst(levels) if levels else "unknown"
         snap.server_pings[label] = {"rtt": last["rtt"], "loss_percent": loss, "samples": len(recent),
+                                    "lost": lost, "timeouts_in_row": trailing,
                                     "level": level, "kind": "local" if label == "Gateway" else
                                     ("internet" if label == "Internet" else "watch")}
 
