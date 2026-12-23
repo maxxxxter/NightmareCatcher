@@ -29,7 +29,7 @@ from nc.settings import store as settings
 
 log = logging.getLogger("nc.notify.mqtt")
 
-STATE_INTERVAL = 60
+STATE_INTERVAL = 60                 # Ersatzwert, falls mqtt_interval_seconds fehlt
 RECENT_SECONDS = 900
 TIMEOUT = 10.0
 DISCOVERY_PREFIX = "homeassistant"
@@ -275,7 +275,7 @@ async def mqtt_loop() -> None:
                 if str(e) != logged_error:      # gleiche Meldung nicht jede Minute loggen
                     log.warning("MQTT: %s", e)
                     logged_error = str(e)
-        await asyncio.sleep(STATE_INTERVAL)
+        await asyncio.sleep(max(10, int(s.get("mqtt_interval_seconds") or STATE_INTERVAL)))
 
 
 @register_shutdown

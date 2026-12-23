@@ -176,6 +176,11 @@ SETTINGS: list[Setting] = [
       min=0, max=120, unit="min"),
     S("notify_quiet_hours_start", "str", "", "notify", "Ruhezeit ab (HH:MM)"),
     S("notify_quiet_hours_end", "str", "", "notify", "Ruhezeit bis (HH:MM)"),
+    S("notify_quiet_critical", "bool", True, "notify", "Kritisches auch in der Ruhezeit melden",
+      help="Kritische Meldungen gehen sofort raus, alles andere wird bis zum Ende der Ruhezeit gesammelt"),
+    S("notify_dashboard_url", "str", "", "notify", "Dashboard-Adresse für Links",
+      help="z. B. http://192.168.1.10:8000 - Nachrichten verlinken dann auf das Dashboard bzw. die Störung; "
+           "leer = kein Link"),
     S("notify_ntfy_enabled", "bool", False, "notify", "ntfy"),
     S("notify_ntfy_url", "str", "https://ntfy.sh", "notify", "ntfy-Server"),
     S("notify_ntfy_topic", "str", "", "notify", "ntfy-Thema"),
@@ -210,6 +215,8 @@ SETTINGS: list[Setting] = [
     S("mqtt_password", "str", "", "mqtt", "Passwort", secret=True),
     S("mqtt_topic_prefix", "str", "nightmarecatcher", "mqtt", "Themen-Präfix"),
     S("mqtt_ha_discovery", "bool", True, "mqtt", "Home-Assistant-Discovery"),
+    S("mqtt_interval_seconds", "int", 60, "mqtt", "Zustand senden alle", threshold=True, advanced=True,
+      min=10, max=3600, unit="s"),
 
     # Sicherheit
     S("agent_token", "str", "", "security", "Agent-Token",

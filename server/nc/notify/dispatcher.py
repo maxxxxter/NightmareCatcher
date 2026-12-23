@@ -12,7 +12,9 @@ Ablauf
     Fall geschlossen, kommt "Behoben: …". Neue offene Fälle werden auch ohne eigenes
     Ereignis gemeldet, wenn ihre Schwere reicht.
   * Ruhezeit (notify_quiet_hours_start/_end): nichts wird verschickt; danach kommt eine
-    Zusammenfassung "Während der Ruhezeit".
+    Zusammenfassung "Während der Ruhezeit". Mit notify_quiet_critical (Standard an) gehen
+    kritische Meldungen trotzdem sofort raus, der Rest wartet auf die Zusammenfassung.
+  * notify_dashboard_url: jede Nachricht verlinkt auf das Dashboard bzw. die Störung.
 - Jeder Versuch steht in notify_log (sent | failed | suppressed). Schlägt ein Kanal fehl,
   entsteht ein Ereignis notify_failed (höchstens einmal je Stunde und Kanal).
 """
@@ -165,8 +167,30 @@ class Dispatcher:
 
     # --- Nachricht bauen ----------------------------------------------------
 
-    def build(self, s: dict) -> Message:
-        items = sorted(self.pending, key=lambda i: i.ts)
+    def take_critical(self) -> list[_Item]:
+        """Kritische Bausteine aus pending herauslösen (für den Durchbruch in der Ruhezeit).
+        Bei losen Ereignissen werden nur die kritischen Ereignisse herausgenommen."""
+        crit: list[_Item] = []
+        rest: list[_Item] = []
+        for i in self.pending:
+            if i.kind == "incident" and i.severity == "critical":
+                crit.append(i)
+            elif i.kind == "events" and any(e.get("severity") == "critical" for e in i.events):
+                hot = [e for e in i.events if e.get("severity") == "critical"]
+                cold = [e for e in i.events if e.get("severity") != "critical"]
+                crit.append(_Item("events", "critical", min(e["ts"] for e in hot), hot))
+                if cold:
+                    rest.append(_Item("events", policy.worst(e.get("severity") for e in cold),
+                                      min(e["ts"] for e in cold), cold))
+            else:
+                rest.append(i)
+        self.pending = rest
+        return crit
+
+    def build(self, s: dict, items: list[_Item] | None = None, breakthrough: bool = False) -> Message:
+        """Nachricht aus pending (oder den übergebenen Bausteinen) bauen.
+        breakthrough: kritische Meldung, die trotz Ruhezeit sofort verschickt wird."""
+        items = sorted(self.pending if items is None else items, key=lambda i: i.ts)
         severity = policy.worst(i.severity for i in items if i.kind != "resolved") if any(
             i.kind != "resolved" for i in items) else "info"
         all_events = [e for i in items for e in i.events]
@@ -218,14 +242,19 @@ class Dispatcher:
                 lines = lines[:MAX_LINES] + [f"… und {len(lines) - MAX_LINES} weitere Zeilen (siehe Dashboard)"]
             body = "\n".join(lines)
 
-        if self.quiet_held:
+        if breakthrough:
+            body += "\n(Kritisch - trotz Ruhezeit sofort gemeldet, der Rest folgt danach gesammelt.)"
+        elif self.quiet_held:
             kind = "quiet_summary"
             body = (f"Während der Ruhezeit ({s['notify_quiet_hours_start']}–{s['notify_quiet_hours_end']}) "
                     f"gesammelt:\n" + body)
-        if self.suppressed:
+        if self.suppressed and not breakthrough:
             body += f"\n({self.suppressed} weitere Ereignisse zu bereits gemeldeten Störungen)"
+        url = dashboard_link(s, incident_id)
+        if url:
+            body += f"\n\nDashboard: {url}"
         return Message(title=title, body=body, severity=severity, kind=kind,
-                       incident_id=incident_id, events=all_events)
+                       incident_id=incident_id, events=all_events, url=url)
 
     # --- Versenden ----------------------------------------------------------
 
@@ -241,13 +270,41 @@ class Dispatcher:
         self.last_flush_ts = now
         return msg
 
+    def breakthrough(self, s: dict, now: float) -> Message | None:
+        """In der Ruhezeit: kritische Bausteine sofort verschicken (notify_quiet_critical)."""
+        if not s.get("notify_quiet_critical", True) or not policy.in_quiet_hours(s, now):
+            return None
+        crit = self.take_critical()
+        if not crit:
+            return None
+        msg = self.build(s, crit, breakthrough=True)
+        deliver(s, msg)
+        for i in crit:
+            if i.kind == "incident":
+                self.notified[i.incident["id"]] = i.incident
+        self.last_flush_ts = now
+        if self.pending:
+            self.quiet_held = True
+        return msg
+
     def step(self, now: float | None = None) -> Message | None:
         now = now if now is not None else time.time()
         s = settings.get_all(mask_secrets=False)
         self.collect(s, now)
+        msg = self.breakthrough(s, now)
+        if msg is not None:
+            return msg
         if self.due(s, now):
             return self.flush(s, now)
         return None
+
+
+def dashboard_link(s: dict, incident_id: int | None = None) -> str | None:
+    """Link aufs Dashboard (bzw. die Störung) aus notify_dashboard_url; leer = kein Link."""
+    base = str(s.get("notify_dashboard_url") or "").strip().rstrip("/")
+    if not base.lower().startswith(("http://", "https://")):
+        return None
+    return f"{base}/#/incidents/{incident_id}" if incident_id else f"{base}/"
 
 
 def _mail_cooldown_active(s: dict, now: float) -> bool:
