@@ -35,6 +35,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -62,6 +63,7 @@ MARK_V1_PATH = "/api/mark"
 ANOMALY_TRACE_COOLDOWN_S = 300   # höchstens eine Auffälligkeits-Traceroute je Ziel in 5 min
 COMMAND_POLL_SECONDS = 5         # Zusatzabfrage der Aufträge bei langen Meldeintervallen
 TRACE_MAX_HOPS = 20
+CLOSE_WAIT_S = 5.0               # beim Stoppen so lange auf laufende Traceroutes warten
 
 
 class AuthError(Exception):
@@ -250,6 +252,7 @@ class AgentCore:
         self._seen_commands: collections.deque = collections.deque(maxlen=500)
         self._pending_measure: list[int] = []
         self._tracing: set[str] = set()
+        self._trace_futures: set = set()
         self._last_anomaly_trace: dict[str, float] = {}
         self._poll_supported = True
         self._auth_logged = False
@@ -530,7 +533,28 @@ class AgentCore:
             self._tracing.add(target)
             running = len(self._tracing)
         self._set_status(traces_running=running)
-        return self._pool.submit(self._trace_job, target, trigger, command_id)
+        fut = self._pool.submit(self._trace_job_safe, target, trigger, command_id)
+        with self._state_lock:
+            self._trace_futures.add(fut)
+        fut.add_done_callback(self._forget_future)
+        return fut
+
+    def _forget_future(self, fut) -> None:
+        with self._state_lock:
+            self._trace_futures.discard(fut)
+
+    def _trace_job_safe(self, target: str, trigger: str, command_id: Optional[int]) -> Optional[int]:
+        """Wie ``_trace_job``, aber Fehler (z. B. beim Beenden schon geschlossener
+        Zwischenspeicher) landen im Protokoll statt still im Future."""
+        try:
+            return self._trace_job(target, trigger, command_id)
+        except Exception as e:
+            self.log(f"[{self._now()}] Traceroute zu {target} fehlgeschlagen: {type(e).__name__}: {e}")
+            with self._state_lock:
+                self._tracing.discard(target)
+                running = len(self._tracing)
+            self._set_status(traces_running=running)
+            return None
 
     def _trace_job(self, target: str, trigger: str, command_id: Optional[int]) -> Optional[int]:
         started = time.time()
@@ -627,8 +651,22 @@ class AgentCore:
         self.stop_event.set()
         self.wake.set()
 
-    def close(self) -> None:
+    def close(self, timeout: float = CLOSE_WAIT_S) -> bool:
+        """Beendet den Traceroute-Pool: wartende Aufträge verfallen, laufende
+        bekommen bis zu ``timeout`` Sekunden, um ihr Ergebnis noch zu senden.
+        Erst danach dürfen Client und Zwischenspeicher geschlossen werden.
+        Liefert False, wenn noch Traceroutes liefen."""
         self._pool.shutdown(wait=False, cancel_futures=True)
+        with self._state_lock:
+            pending = [f for f in self._trace_futures if not f.done()]
+        if not pending:
+            return True
+        _, not_done = wait_futures(pending, timeout=max(0.0, timeout))
+        if not_done:
+            self.log(f"[{self._now()}] Beenden: {len(not_done)} Traceroute(s) nach {timeout:.0f} s "
+                     "noch nicht fertig - Ergebnis wird verworfen")
+            return False
+        return True
 
 
 def main() -> None:

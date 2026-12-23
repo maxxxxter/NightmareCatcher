@@ -90,3 +90,54 @@ def test_default_wlan_fn_uses_last_problem():
         assert core.wlan_problem_fn is wlan_utils.last_problem
     finally:
         core.close()
+
+
+def _slow_trace(seconds):
+    import time as _t
+
+    def trace(target):
+        _t.sleep(seconds)
+        return [{"hop": 1, "ip": target, "host": None, "rtt_ms": [1.0]}]
+    return trace
+
+
+def test_close_waits_for_running_traceroute(tmp_path):
+    from outbox import Outbox
+    server = FakeServer()
+    cfg = make_cfg()
+    logs = []
+    ob = Outbox(tmp_path / "ob.db")
+    core = AgentCore(cfg, build_targets(cfg), server.client(), outbox=ob, log=logs.append,
+                     trace_fn=_slow_trace(0.3), wlan_fn=lambda: None, mac_fn=lambda: None)
+    core.start_trace("1.1.1.1", "manual")
+    assert core.close(timeout=5) is True
+    ob.close()
+    assert "/api/v2/traceroute" in server.paths("POST")
+    assert not any("fehlgeschlagen" in m for m in logs)
+
+
+def test_close_timeout_logs_and_late_error_is_logged(tmp_path):
+    import time as _t
+
+    from outbox import Outbox
+    server = FakeServer()
+    server.online = False          # Traceroute landet im Zwischenspeicher ...
+    cfg = make_cfg()
+    logs = []
+    ob = Outbox(tmp_path / "ob.db")
+    core = AgentCore(cfg, build_targets(cfg), server.client(), outbox=ob, log=logs.append,
+                     trace_fn=_slow_trace(0.5), wlan_fn=lambda: None, mac_fn=lambda: None)
+    fut = core.start_trace("1.1.1.1", "manual")
+    assert core.close(timeout=0.05) is False
+    assert any("noch nicht fertig" in m for m in logs)
+    ob.close()                     # ... der ist aber schon geschlossen
+    assert fut.result(timeout=3) is None
+    _t.sleep(0.05)
+    assert any("Traceroute zu 1.1.1.1 fehlgeschlagen" in m for m in logs)
+    assert core.snapshot()["traces_running"] == 0
+
+
+def test_close_without_traces_returns_immediately():
+    cfg = make_cfg()
+    core = _core(cfg)
+    assert core.close() is True
