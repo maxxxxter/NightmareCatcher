@@ -2,19 +2,22 @@
 //
 // Die Admin-Endpunkte (/api/v2/admin/*) verlangen von anderen Geräten den Header
 // X-Admin-Password (URL-kodiert, siehe docs/api-v2.md Abschnitt 2). Das Passwort
-// liegt für die Sitzung in sessionStorage und wird über api.setHeader() als
-// Standard-Header an alle Anfragen gehängt; Fehler kommen als ApiError aus core/api.js.
+// liegt für die Sitzung in sessionStorage und wird über api.setHeader() nur an die
+// geschützten Pfade gehängt (ADMIN_PATHS), nicht an die Polls der übrigen Seiten.
+// Fehler kommen als ApiError aus core/api.js.
 import { api, DEMO } from '../../core/api.js';
 
 const PW_KEY = 'nc-admin-pw';
 const HEADER = 'X-Admin-Password';
+/** Pfade, die das Admin-Passwort brauchen (docs/api-v2.md: Schutz „Admin“). */
+export const ADMIN_PATHS = ['/api/v2/admin/', '/api/v2/notify/', '/api/v2/bridge/test'];
 
 export function getPassword() {
   try { return sessionStorage.getItem(PW_KEY) || ''; } catch { return ''; }
 }
 export function setPassword(pw) {
   try { if (pw) sessionStorage.setItem(PW_KEY, pw); else sessionStorage.removeItem(PW_KEY); } catch { /* privat */ }
-  api.setHeader(HEADER, pw ? encodeURIComponent(pw) : null);
+  api.setHeader(HEADER, pw ? encodeURIComponent(pw) : null, { paths: ADMIN_PATHS });
 }
 // Passwort aus einer früheren Anfrage dieser Sitzung übernehmen.
 setPassword(getPassword());

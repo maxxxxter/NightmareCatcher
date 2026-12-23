@@ -31,6 +31,7 @@
 .pg-incidents-tl { list-style: none; margin: 0; padding: 0; }
 .pg-incidents-tl__item { display: grid; grid-template-columns: 72px 18px 1fr; gap: 0 8px; align-items: start; }
 .pg-incidents-tl__time { color: var(--c-muted); font-variant-numeric: tabular-nums; text-align: right; padding-top: 6px; font-size: var(--fs-range); }
+.pg-incidents-tl__date { display: block; font-weight: 600; color: var(--c-text); }
 .pg-incidents-tl__mark { position: relative; align-self: stretch; }
 .pg-incidents-tl__mark::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 0; width: 2px; background: var(--c-grid); }
 .pg-incidents-tl__item:first-child .pg-incidents-tl__mark::before { top: 10px; }

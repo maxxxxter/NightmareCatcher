@@ -1,4 +1,4 @@
-import { h, append } from '../core/dom.js';
+import { h, append, keepFocus, makeActivatable } from '../core/dom.js';
 import { DASH } from '../core/format.js';
 
 /**
@@ -6,10 +6,11 @@ import { DASH } from '../core/format.js';
  * createTable({
  *   columns: [{ key, label, align?: 'right', format?: (wert, zeile) => string|Node,
  *               sortable?: true, sortValue?: (zeile) => any, width? }],
- *   rows: object[], rowKey?: 'id', onRowClick?: (zeile) => void,
+ *   rows: object[], rowKey?: 'id', onRowClick?: (zeile) => void, rowRole?: 'link'|'button',
  *   sort?: { key, dir: 'asc'|'desc' }, maxHeight?: 360, empty?: 'Keine Einträge', caption?
  * }) → { el, update(patch) }
- * Zeilen mit onRowClick sind per Tastatur erreichbar (Tab + Enter).
+ * Zeilen mit onRowClick sind per Tastatur erreichbar (Tab, Enter oder Leertaste) und tragen
+ * role="link" (Standard, führt woandershin) bzw. rowRole: 'button' (schaltet etwas auf der Seite).
  */
 export function createTable(props = {}) {
   let p = { rows: [], columns: [], empty: 'Keine Einträge', maxHeight: 360, rowKey: 'id', ...props };
@@ -30,11 +31,12 @@ export function createTable(props = {}) {
     });
   }
 
-  function render() {
+  function render() { keepFocus(table, draw); }
+  function draw() {
     el.style.maxHeight = p.maxHeight ? `${p.maxHeight}px` : '';
     const thead = h('thead', null, h('tr', null, ...p.columns.map((c) => {
       const isNum = c.align === 'right';
-      const th = h('th', { scope: 'col', class: isNum ? 'is-num' : null, style: c.width ? { width: c.width } : null });
+      const th = h('th', { scope: 'col', 'data-focus-key': `th:${c.key}`, class: isNum ? 'is-num' : null, style: c.width ? { width: c.width } : null });
       if (c.sortable === false) th.textContent = c.label;
       else {
         th.setAttribute('aria-sort', sort && sort.key === c.key ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none');
@@ -52,11 +54,7 @@ export function createTable(props = {}) {
     }
     for (const r of rows) {
       const tr = h('tr', { 'data-key': r[p.rowKey] ?? null });
-      if (p.onRowClick) {
-        tr.classList.add('is-clickable'); tr.tabIndex = 0;
-        tr.addEventListener('click', () => p.onRowClick(r));
-        tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') p.onRowClick(r); });
-      }
+      if (p.onRowClick) makeActivatable(tr, () => p.onRowClick(r), { role: p.rowRole || 'link' });
       for (const c of p.columns) {
         const v = r[c.key];
         const out = c.format ? c.format(v, r) : (v == null || v === '' ? DASH : v);

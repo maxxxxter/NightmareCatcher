@@ -13,6 +13,7 @@ import time
 from fastapi import APIRouter, Body
 from ncommon.categories import AREAS, CATEGORIES, CATEGORY_TOGGLE, SEVERITY_LABELS, SOURCES
 from ncommon.floors import FLOOR_LABELS
+from ncommon.settings_store import get_modified
 from ncommon.version import APP_VERSION, version_tuple
 
 from nc.api.models import CategoriesOut, EventWithRelatedOut, HealthSummaryOut, UiMetaOut, UnifiDeviceOut, VersionOut
@@ -21,7 +22,7 @@ from nc.core import state
 from nc.core.events import emit
 from nc.core.grading import LEVEL_ORDER, grade
 from nc.core.registry import register_router
-from nc.db import repo_events, repo_measurements, repo_unifi
+from nc.db import repo_events, repo_measurements, repo_settings, repo_unifi
 from nc.settings import store as settings
 
 router = APIRouter(tags=["dashboard"])
@@ -146,8 +147,14 @@ def categories() -> dict:
 
 @router.get("/api/v2/meta/ui", response_model=UiMetaOut)
 def ui_meta() -> UiMetaOut:
-    """Farbschema aus den Einstellungen: Standard für Browser ohne eigene Wahl (offen, nur lesend)."""
-    return UiMetaOut(theme=settings.get("theme"))
+    """Farbschema aus den Einstellungen: Standard für Browser ohne eigene Wahl (offen, nur lesend).
+
+    ``explicit`` ist nur true, wenn das Farbschema von der Empfehlung abweicht (steht in der
+    Merkliste manuell geänderter Werte). Sonst folgt die Oberfläche dem Systemschema.
+    """
+    theme = settings.get("theme")
+    explicit = "theme" in get_modified(repo_settings.Backend())
+    return UiMetaOut(theme=theme, explicit=explicit)
 
 
 @router.get("/api/v2/events", response_model=list[EventWithRelatedOut])

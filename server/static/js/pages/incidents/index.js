@@ -5,12 +5,12 @@
 import { h, replace } from '../../core/dom.js';
 import { pageHeader } from '../../core/page.js';
 import {
-  fmtDateTime, fmtTime, fmtDuration, fmtMs, fmtNumber, categoryLabel, severityLevel, severityLabel, RANGE_LABELS, DASH,
+  fmtDate, fmtDateTime, fmtTime, fmtDuration, fmtMs, fmtNumber, categoryLabel, severityLevel, severityLabel, RANGE_LABELS, DASH,
 } from '../../core/format.js';
 import { createCard, createChip, createEmpty, createEventList, createMetric, createTable } from '../../components/index.js';
 import { createDiagnosis, demoTime, useStyle } from '../overview/shared.js';
 import {
-  analyzeHops, buildTimeline, confidenceInfo, filterEvents, filterIncidents, incidentDuration, incidentLevel, mergeOptions, timelinePos,
+  analyzeHops, buildTimeline, confidenceInfo, filterEvents, filterIncidents, incidentDuration, dateMarks, dayKey, incidentFloor, incidentLevel, mergeOptions, timelinePos, worstIncidentLevel,
 } from '../overview/logic.js';
 
 const STATUS_FILTERS = [{ id: '', label: 'Alle' }, { id: 'open', label: 'Offen' }, { id: 'closed', label: 'Behoben' }];
@@ -20,6 +20,8 @@ const TRIGGERS = { anomaly: 'bei Auffälligkeit', command: 'auf Befehl', manual:
 let s = null;
 
 function detailId(ctx) { return ctx.route.params[0] || null; }
+/** Störungs-IDs sind ganze Zahlen; alles andere ist sofort „nicht gefunden“ (kein 422 vom Server). */
+function validId(id) { return /^\d+$/.test(String(id)); }
 
 function enc(v) { return encodeURIComponent(v); }
 
@@ -30,7 +32,7 @@ export default {
 
   sources(ctx) {
     const id = detailId(ctx);
-    if (id) return { incident: `/api/v2/incidents/${enc(id)}` };
+    if (id) return validId(id) ? { incident: `/api/v2/incidents/${enc(id)}` } : {};
     const q = ctx.route.query;
     const r = enc(ctx.range);
     const ev = [`range=${r}`, 'limit=300'];
@@ -62,7 +64,7 @@ export default {
   update(data, meta, ctx) {
     if (!s) return;
     s.ctx = ctx;
-    if (s.mode === 'detail') renderDetail(demoTime(data.incident), meta.errors.incident);
+    if (s.mode === 'detail') { if (validId(detailId(ctx))) renderDetail(demoTime(data.incident), meta.errors.incident); }
     else {
       const sub = RANGE_LABELS[ctx.range] || ctx.range;
       s.listCard.update({ subtitle: sub }); s.evCard.update({ subtitle: sub });
@@ -71,14 +73,18 @@ export default {
     }
   },
 
-  unmount() { s = null; },
+  unmount() { s = null; },   // Titel setzt die Hülle beim nächsten Seitenaufbau
 };
 
 function viewKey(ctx) { const q = ctx.route.query; return [detailId(ctx), q.status, q.sev, q.cat, q.dev, q.floor, q.tab].join('|'); }
 
+const TITLE_SUFFIX = ' · NightmareCatcher';
+
 function build(ctx) {
   s.viewKey = viewKey(ctx);
   s.el.replaceChildren();
+  // Titel bei jedem Wechsel zurücksetzen; die Detailansicht setzt ihn nach dem Laden.
+  document.title = (detailId(ctx) ? `Störung ${detailId(ctx)}` : 'Störungen') + TITLE_SUFFIX;
   if (detailId(ctx)) buildDetail(ctx); else buildList(ctx);
   if (!detailId(ctx) && ctx.route.query.tab === 'events') requestAnimationFrame(() => s && s.evCard && s.evCard.el.scrollIntoView({ block: 'start' }));
 }
@@ -105,7 +111,7 @@ function buildList(ctx) {
   s.table = createTable({
     columns: [
       { key: 'status', label: 'Status', sortValue: r => (r.status === 'open' ? 0 : 1), format: (v, r) => createChip({ level: incidentLevel(r), label: r.status === 'open' ? 'Offen' : 'Behoben' }).el },
-      { key: 'title', label: 'Störung', format: (v, r) => h('span', { class: 'pg-incidents-title' }, h('b', null, r.title), r.scope && r.scope.floor ? h('span', { class: 'muted' }, ` · ${r.scope.floor}`) : null) },
+      { key: 'title', label: 'Störung', format: (v, r) => h('span', { class: 'pg-incidents-title' }, h('b', null, r.title), incidentFloor(r) ? h('span', { class: 'muted' }, ` · ${incidentFloor(r)}`) : null) },
       { key: 'opened_ts', label: 'Beginn', format: v => fmtDateTime(v) },
       { key: 'duration', label: 'Dauer', align: 'right', sortValue: r => incidentDuration(r), format: (v, r) => fmtDuration(incidentDuration(r)) },
       { key: 'confidence', label: 'Sicherheit', align: 'right', format: (v) => { const ci = confidenceInfo(v); return ci ? `${ci.label} (${ci.pct} %)` : DASH; } },
@@ -156,7 +162,7 @@ function renderList(data, err) {
   }
   const items = filterIncidents(data && data.items, s.ctx.route.query.status);
   const open = items.filter(i => i.status === 'open').length;
-  s.listCard.update({ status: open ? { level: 'warning', label: `${open} offen` } : { level: 'ok', label: 'Keine offen' } });
+  s.listCard.update({ status: open ? { level: worstIncidentLevel(items.filter(i => i.status === 'open')), label: `${open} offen` } : { level: 'ok', label: 'Keine offen' } });
   if (!s.listBody.contains(s.table.el)) replace(s.listBody, s.table.el);
   s.table.update({ rows: items });
 }
@@ -200,20 +206,24 @@ function buildDetail(ctx) {
   s.detailMsg = h('div');
   s.el.append(h('div', { class: 'pg-incidents-top' }, back), s.head, s.detailMsg, s.detailMain);
   replace(s.head, pageHeader(`Störung ${detailId(ctx)}`, 'Lädt …'));
+  if (!validId(detailId(ctx))) renderDetail(null, { status: 404, message: 'Ungültige Störungsnummer' });
 }
 
 function renderDetail(inc, err) {
   const msg = offline(err, 'Die Störung')
-    || (err && err.status === 404 ? createEmpty({ icon: 'empty', title: 'Störung nicht gefunden', text: 'Vielleicht wurde sie beim Aufräumen alter Daten gelöscht.', action: { label: 'Zur Liste', onClick: () => s.ctx.navigate('incidents') } }).el : null)
+    || (err && (err.status === 404 || err.status === 422) ? createEmpty({ icon: 'empty', title: 'Störung nicht gefunden', text: 'Vielleicht wurde sie beim Aufräumen alter Daten gelöscht.', action: { label: 'Zur Liste', onClick: () => s.ctx.navigate('incidents') } }).el : null)
     || (err && err.notImplemented ? createEmpty({ icon: 'soon', title: 'Störungsfälle folgen', text: 'Die Detailansicht füllt sich, sobald die Diagnose-Engine Störungen anlegt.' }).el : null)
     || (err ? createEmpty({ icon: 'error', title: 'Störung konnte nicht geladen werden', text: err.message }).el : null);
   if (msg || !inc) {
+    const missing = err && (err.status === 404 || err.status === 422);
+    document.title = (missing ? 'Störung nicht gefunden' : 'Störungen') + TITLE_SUFFIX;
+    if (missing) replace(s.head, pageHeader('Störung nicht gefunden', ''));
     s.detailMain.hidden = true;
     replace(s.detailMsg, msg || createEmpty({ icon: 'empty', title: 'Keine Daten' }).el);
     return;
   }
   s.detailMain.hidden = false; s.detailMsg.replaceChildren();
-  document.title = `${inc.title} · NightmareCatcher`;
+  document.title = `${inc.title}${TITLE_SUFFIX}`;
 
   const lvl = incidentLevel(inc);
   const dur = incidentDuration(inc);
@@ -224,14 +234,15 @@ function renderDetail(inc, err) {
     h('span', { class: 'page-head__sub' }, `${span} · ${fmtDuration(dur)}`)));
 
   // Ursache
-  const d = inc.diagnosis || { level: inc.status === 'open' ? 'warning' : 'ok', text: inc.title, confidence: inc.confidence, cause_rule: inc.cause_rule, affected: [], evidence: [] };
+  // Ohne eigenen Befund gilt die Ampel des Falls (inc.level: ok | warning | critical).
+  const d = inc.diagnosis || { level: inc.level || (inc.status === 'open' ? 'warning' : 'ok'), text: inc.title, confidence: inc.confidence, cause_rule: inc.cause_rule, affected: [], evidence: [] };
   s.diag.update(inc.status === 'closed' ? { ...d, since_ts: null } : d, { note: inc.cause_rule ? `Regel: ${inc.cause_rule}` : '' });
   const ci = confidenceInfo(d.confidence ?? inc.confidence);
   s.diagCard.update({ status: ci ? { level: ci.pct >= 75 ? 'ok' : ci.pct >= 50 ? 'info' : 'unknown', label: `Sicherheit ${ci.label}` } : null });
 
   // Kennzahlen
   const scope = inc.scope || {};
-  const where = [scope.floor, ...(Array.isArray(scope.devices) ? scope.devices : [])].filter(Boolean).join(', ');
+  const where = [incidentFloor(inc), ...(Array.isArray(scope.devices) ? scope.devices : [])].filter(Boolean).join(', ');
   const sevCount = (inc.events || []).reduce((acc, e) => { acc[e.severity] = (acc[e.severity] || 0) + 1; return acc; }, {});
   replace(s.factsBody,
     createMetric({ label: 'Dauer', value: fmtDuration(dur), size: 'sm', hint: inc.status === 'open' ? 'läuft noch' : 'abgeschlossen' }).el,
@@ -259,10 +270,12 @@ function renderTimeline(inc) {
       const label = x.kind === 'event' ? `${fmtTime(x.ts)} ${categoryLabel(x.item.category)}${x.item.device_name ? ` · ${x.item.device_name}` : ''}` : `${fmtTime(x.ts)} Traceroute ${x.item.device_name} → ${x.item.target}`;
       return h('span', { class: `pg-incidents-strip__dot pg-incidents-strip__dot--${lvl}${x.kind === 'traceroute' ? ' is-tr' : ''}`, style: { left: `${timelinePos(x.ts, from, to)}%` }, title: label });
     }));
-  const axis = h('div', { class: 'pg-incidents-axis' }, h('span', null, fmtDateTime(from)), h('span', null, inc.closed_ts != null ? fmtTime(to) : 'jetzt'));
+  const endLabel = dayKey(to) === dayKey(from) ? fmtTime(to) : fmtDateTime(to);
+  const axis = h('div', { class: 'pg-incidents-axis' }, h('span', null, fmtDateTime(from)), h('span', null, inc.closed_ts != null ? endLabel : 'jetzt'));
+  const marks = dateMarks(tl.map(x => x.ts));
 
   // Liste
-  const list = h('ol', { class: 'pg-incidents-tl' }, tl.map((x) => {
+  const list = h('ol', { class: 'pg-incidents-tl' }, tl.map((x, i) => {
     let lvl; let title; let text = null; let meta = null;
     if (x.kind === 'open') { lvl = 'warning'; title = 'Störung beginnt'; }
     else if (x.kind === 'close') { lvl = 'ok'; title = 'Störung beendet'; text = 'Keine passenden Auffälligkeiten mehr.'; }
@@ -278,7 +291,10 @@ function renderTimeline(inc) {
       text = e.message; meta = [severityLabel(e.severity), e.floor].filter(Boolean).join(' · ');
     }
     return h('li', { class: `pg-incidents-tl__item pg-incidents-tl__item--${lvl}`, 'data-kind': x.kind },
-      h('time', { class: 'pg-incidents-tl__time' }, fmtTime(x.ts, { seconds: true })),
+      // Datum dazu, sobald die Störung über Mitternacht geht (erster Eintrag und jeder Tageswechsel).
+      h('time', { class: 'pg-incidents-tl__time', datetime: new Date(x.ts * 1000).toISOString() },
+        marks[i] ? h('span', { class: 'pg-incidents-tl__date' }, fmtDate(x.ts)) : null,
+        fmtTime(x.ts, { seconds: true })),
       h('span', { class: 'pg-incidents-tl__mark', 'aria-hidden': 'true' }),
       h('div', { class: 'pg-incidents-tl__body' },
         h('div', { class: 'pg-incidents-tl__title' }, title),

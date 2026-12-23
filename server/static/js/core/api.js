@@ -9,7 +9,9 @@
 // registerFixtures(name) angemeldet hat. Format der Datei: { "/api/v2/pfad": Antwort }.
 //
 // Standard-Header: api.setHeader('X-Admin-Password', wert) hängt den Header an jede
-// folgende Anfrage; api.setHeader(name, null) entfernt ihn wieder.
+// folgende Anfrage; api.setHeader(name, null) entfernt ihn wieder. Mit
+// api.setHeader(name, wert, { paths: ['/api/v2/admin/'] }) nur an Anfragen, deren Pfad
+// mit einem der Präfixe beginnt (z. B. das Admin-Passwort nicht an jeden Poll).
 
 export class ApiError extends Error {
   constructor(status, message, url, body) {
@@ -24,7 +26,34 @@ export class ApiError extends Error {
   }
 }
 
-const defaultHeaders = new Map();   // name -> wert
+const defaultHeaders = new Map();   // name -> { value, paths: string[] | null }
+
+/** Header für eine Adresse: nur die, deren Pfad-Präfixe passen (oder ohne Präfixe). */
+export function headersFor(url, map = defaultHeaders) {
+  let path = String(url);
+  try { path = new URL(path, 'http://x').pathname; } catch { path = path.split('?')[0]; }
+  const out = {};
+  for (const [name, { value, paths }] of map) {
+    if (!paths || paths.some(p => path.startsWith(p))) out[name] = value;
+  }
+  return out;
+}
+
+/**
+ * Lesbare Fehlermeldung aus einer Fehlerantwort: detail (Text), FastAPI-422 mit
+ * detail-Array ([{ loc, msg, type }] → erste msg), message; sonst „HTTP <status>“.
+ */
+export function errorMessage(data, status) {
+  const d = data && typeof data === 'object' ? (data.detail ?? data.message) : null;
+  if (typeof d === 'string' && d) return d;
+  if (Array.isArray(d) && d.length) {
+    const first = d[0];
+    if (typeof first === 'string') return first;
+    if (first && typeof first.msg === 'string') return first.msg;
+  }
+  if (d && typeof d === 'object' && typeof d.msg === 'string') return d.msg;
+  return `HTTP ${status}`;
+}
 
 const params = new URLSearchParams(location.search);
 export const DEMO = params.has('demo') && params.get('demo') !== '0';
@@ -55,7 +84,7 @@ async function request(method, url, body, { signal, timeout = 15000 } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   if (signal) signal.addEventListener('abort', () => ctrl.abort(), { once: true });
-  const headers = Object.fromEntries(defaultHeaders);
+  const headers = headersFor(url);
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let res;
   try {
@@ -75,8 +104,7 @@ async function request(method, url, body, { signal, timeout = 15000 } = {}) {
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
-    const msg = (data && (data.detail || data.message)) || `HTTP ${res.status}`;
-    const err = new ApiError(res.status, typeof msg === 'string' ? msg : `HTTP ${res.status}`, url, data);
+    const err = new ApiError(res.status, errorMessage(data, res.status), url, data);
     err.retryAfter = Number(res.headers.get('Retry-After')) || null;
     throw err;
   }
@@ -88,12 +116,15 @@ export const api = {
   post: (url, body = {}, opts) => request('POST', url, body, opts),
   put: (url, body = {}, opts) => request('PUT', url, body, opts),
   del: (url, opts) => request('DELETE', url, undefined, opts),
-  /** Standard-Header für alle folgenden Anfragen setzen (value null/'' entfernt ihn). */
-  setHeader(name, value) {
+  /**
+   * Standard-Header für folgende Anfragen setzen (value null/'' entfernt ihn).
+   * opts.paths: nur an Pfade mit diesen Präfixen senden (sonst an alle).
+   */
+  setHeader(name, value, { paths = null } = {}) {
     if (value === null || value === undefined || value === '') defaultHeaders.delete(name);
-    else defaultHeaders.set(name, String(value));
+    else defaultHeaders.set(name, { value: String(value), paths: paths && paths.length ? [...paths] : null });
   },
-  getHeader: (name) => defaultHeaders.get(name) ?? null,
+  getHeader: (name) => (defaultHeaders.has(name) ? defaultHeaders.get(name).value : null),
 };
 
 /**

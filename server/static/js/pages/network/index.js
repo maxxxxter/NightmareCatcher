@@ -4,7 +4,7 @@
 import { h, replace, svg } from '../../core/dom.js';
 import { pageHeader } from '../../core/page.js';
 import {
-  fmtBps, fmtNumber, fmtPercent, fmtDuration, deviceTypeLabel, severityLevel, levelLabel, DASH,
+  fmtBps, fmtNumber, fmtPercent, fmtDuration, deviceTypeLabel, isStale, severityLevel, levelLabel, DASH,
 } from '../../core/format.js';
 import {
   createCard, createChart, createChip, createEmpty, createGauge, createMetric, createTable,
@@ -31,12 +31,13 @@ function gaugeData(item) {
     rxBps: item ? item.rx_bps : null,
     txBps: item ? item.tx_bps : null,
     linkMbps: item ? item.link_mbps : null,
-    level: item && item.level && item.level !== 'unknown' ? item.level : null,
+    // „unknown“ bleibt erhalten: mit Werten zeigt der Tacho „veraltet“ (grau) statt Schwellenfarbe.
+    level: item && item.level ? item.level : null,
   };
 }
 
 function itemLevel(item) {
-  if (!item) return 'unknown';
+  if (!item || isStale(item)) return 'unknown';
   const l = severityLevel(item.level);
   return l !== 'unknown' && l !== 'info' ? l : utilLevel(item.utilization_pct);
 }
@@ -169,9 +170,12 @@ function renderGauges() {
   }
   const levels = items.map(itemLevel);
   const nErr = levels.filter(l => l === 'error').length, nWarn = levels.filter(l => l === 'warning').length;
+  const nStale = items.filter(isStale).length;
   card.update({
     subtitle: `${items.length} Uplinks · stärkste zuerst`,
-    status: nErr ? { level: 'error', label: `${nErr} überlastet` } : nWarn ? { level: 'warning', label: `${nWarn} stark ausgelastet` } : { level: 'ok', label: 'Genug Luft' },
+    status: nErr ? { level: 'error', label: `${nErr} überlastet` } : nWarn ? { level: 'warning', label: `${nWarn} stark ausgelastet` }
+      : nStale ? { level: 'unknown', label: nStale === items.length ? 'Daten veraltet' : `${nStale} veraltet`, title: 'Für diese Uplinks liegen nur alte Werte vor.' }
+        : { level: 'ok', label: 'Genug Luft' },
   });
 
   const row = S.gaugeRow;
@@ -243,13 +247,30 @@ function renderDetail() {
   S.detailSlot.hidden = false;
   if (S.detail && !same(S.detail.mac, S.sel)) destroyDetail();
   if (!S.detail) buildDetail(S.sel);
-  const D = S.detail;
+  let D = S.detail;
   const node = findNode(S.sel);
   const dev = findUnifi(S.sel);
   const portErr = errorOf(S.meta, 'port');
   const { items, loaded } = detailItems();
   const uplinkFromList = uplinks().find(i => same(i.device_mac, S.sel)) || null;
   const uplink = items.find(i => i.port_idx == null) || uplinkFromList;
+
+  // Unbekannte MAC (Adresse von Hand, Gerät inzwischen weg): klarer Hinweis statt leerer Karte.
+  const notFound = !node && !dev && !uplink && portErr && portErr.status === 404;
+  if (notFound) {
+    if (!D.notFound) {
+      D.notFound = true;
+      if (D.chart) { D.chart.destroy(); D.chart = null; }
+      D.card.update({ title: 'Gerät nicht gefunden', subtitle: S.sel, status: { level: 'unknown', label: 'unbekannt' } });
+      D.card.setBody(createEmpty({
+        icon: 'empty', title: 'Gerät nicht gefunden',
+        text: `Zu ${S.sel} kennt der Server weder ein UniFi-Gerät noch Durchsatzwerte. Vielleicht ist die Adresse veraltet.`,
+        action: { label: 'Schließen', onClick: () => S.ctx.navigate('network', [], S.ctx.route.query) },
+      }).el);
+    }
+    return;
+  }
+  if (D.notFound) { destroyDetail(); buildDetail(S.sel); D = S.detail; }
   const ports = items.filter(i => i.port_idx != null).sort((a, b) => a.port_idx - b.port_idx);
   const type = node ? node.type : (dev ? ({ usw: 'switch', uap: 'ap' }[dev.device_type] || (GATEWAY_TYPES.has(dev.device_type) ? 'gateway' : 'unknown')) : (uplink ? ({ usw: 'switch', uap: 'ap' }[uplink.device_type] || 'unknown') : 'unknown'));
   const sig = JSON.stringify([S.sel, S.port, node, dev, items, uplinkFromList, loaded, portErr && portErr.status]);
@@ -263,7 +284,7 @@ function renderDetail() {
   D.card.update({
     title: name,
     subtitle: [type === 'ap' ? 'Access Point' : typeLabel(type), model, floor].filter(Boolean).join(' · '),
-    status: uplink ? { level: lvl, label: uplink.utilization_pct != null ? `Uplink ${fmtNumber(uplink.utilization_pct)} %` : 'Uplink ohne Link-Angabe' }
+    status: uplink ? { level: lvl, label: isStale(uplink) ? 'Uplink: Daten veraltet' : uplink.utilization_pct != null ? `Uplink ${fmtNumber(uplink.utilization_pct)} %` : 'Uplink ohne Link-Angabe' }
       : node ? { level: lvl } : null,
   });
 
@@ -429,7 +450,7 @@ function renderTable() {
         { key: 'state', label: 'Zustand', sortValue: r => (r.state === 1 ? 0 : 1), format: v => createChip({ level: v === 1 ? 'ok' : 'error', label: v === 1 ? 'online' : 'offline' }).el },
       ],
       rows: data, rowKey: 'device_mac', sort: { key: 'device_name', dir: 'asc' }, maxHeight: 420,
-      onRowClick: r => select(r.device_mac), caption: 'UniFi-Geräte',
+      onRowClick: r => select(r.device_mac), rowRole: 'button', caption: 'UniFi-Geräte',
     });
   } else S.table.update(props);
   if (!S.tableMounted) { card.setBody(S.table.el); S.tableMounted = true; }

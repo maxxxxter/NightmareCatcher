@@ -176,7 +176,7 @@ gesetzt) oder offen.
 | POST | `/api/mark` | offen | B1 | v1-Marker `{"status","ts","event_id","context_count"}` |
 | GET | `/api/v2/meta/categories` | offen | B1 | `CategoriesOut` |
 | GET | `/api/v2/meta/floors` | offen | B1 | `list[str]` |
-| GET | `/api/v2/meta/ui` | offen | P10 | `UiMetaOut` (`{"theme"}`: Farbschema-Vorgabe des Servers) |
+| GET | `/api/v2/meta/ui` | offen | P10 | `UiMetaOut` (`{"theme", "explicit"}`: Farbschema-Vorgabe des Servers) |
 | GET | `/api/version` | offen | B1 | `VersionOut` |
 
 ### Admin (`nc/api/admin.py`)
@@ -413,7 +413,7 @@ Query: `range` (Standard `24h`), `device` optional. Neueste zuerst. Liste von
   Der 2.0-Marker mit Analyse ist `POST /api/v2/mark` (P3).
 - **`GET /api/version`** – `VersionOut` (`current`, `latest`, `update_available`, `release_url`).
 - **`GET /api/v2/meta/floors`** – `["Keller", "EG", "1.OG", "2.OG"]`.
-- **`GET /api/v2/meta/ui`** – `{"theme": "radler|unifi|hell|…"}`, Vorgabe des Servers, wenn der Browser kein eigenes Farbschema gewählt hat.
+- **`GET /api/v2/meta/ui`** – `{"theme": "radler|unifi|hell|…", "explicit": true|false}`, Vorgabe des Servers, wenn der Browser kein eigenes Farbschema gewählt hat. `explicit` ist nur `true`, wenn das Farbschema von der Empfehlung abweicht (manuell geändert); bei `false` folgt die Oberfläche dem Systemschema (hell → „hell“, sonst „unifi“). Ein ausdrücklich auf die Empfehlung („unifi“) gesetzter Wert gilt als „folgt Empfehlung“ und damit als nicht ausdrücklich.
 
 Entfernt in 2.0 (nur von der alten Übersicht genutzt): `/api/status`, `/api/events`, `/api/unifi/devices`, `/api/floors`, `/api/gateway/health`, `/api/server-pings`, `/api/history`, `/api/heatmap`, `/api/speedtest`, `/api/unifi/throughput`. Gegenstücke: `/api/v2/events`, `/api/v2/unifi/devices`, `/api/v2/meta/floors`, `/api/v2/overview`, `/api/v2/patterns`, `/api/v2/lan/throughput`.
 
@@ -709,6 +709,22 @@ Netzplan als flache Knotenliste mit `parent` (Gateway → Switches → APs → C
 `utilization_pct` ist im Modell nicht näher festgelegt; laut Konzept (Abschnitt 10)
 dient es dazu, die Topologie-Linien nach Auslastung einzufärben (Quelle:
 `lan_throughput`, Uplink des Knotens).
+
+**Kennzahlen in `detail` (Infrastruktur-Knoten):** Gateway, Switch, AP und `unknown`
+tragen immer die folgenden Schlüssel; fehlt die Quelle, ist der Wert `null`
+(die Oberfläche zeigt dann „–“).
+
+| Feld | Quelle | Bedeutung |
+|---|---|---|
+| `channel_util_pct` | `radio_table_stats[].cu_total` | höchste Kanalauslastung über alle Funkbänder (%), Werte < 0 werden ignoriert |
+| `ports_up` | `port_table[].up` | Anzahl verbundener Ports |
+| `ports_total` | `port_table` | Anzahl Ports |
+| `cpu` | `system-stats.cpu` (Gateway ersatzweise letzter Gateway-Abruf) | CPU-Auslastung (%) |
+| `mem` | `system-stats.mem` (Gateway ersatzweise letzter Gateway-Abruf) | Speicher-Auslastung (%) |
+
+Die Werte stammen aus dem letzten UniFi-Abruf und liegen nur im Speicher
+(`state.device_stats`); nach einem Neustart sind sie bis zum nächsten Abruf `null`.
+Die Integration API liefert keine Funkwerte (`channel_util_pct` bleibt `null`).
 
 ### 5.6 Interner Durchsatz (P2)
 

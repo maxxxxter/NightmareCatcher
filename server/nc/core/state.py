@@ -37,6 +37,10 @@ class RingBuffer:
 # wan_status, www_status, levels{cpu,mem,temp,wan_latency}
 gateway_health: dict = {}
 
+# Letzte Kennzahlen je UniFi-Gerät (MAC klein): channel_util_pct, ports_up,
+# ports_total, cpu, mem (schreibt repo_unifi.upsert_device, liest der Netzplan)
+device_stats: dict[str, dict] = {}
+
 # Dauerping/Wächter je Ziel-Label: RingBuffer mit {"ts", "rtt"}
 ping_samples: dict[str, RingBuffer] = {}
 
@@ -54,5 +58,6 @@ def ping_buffer(label: str, maxlen: int = 150) -> RingBuffer:
 def reset() -> None:
     """Für Tests."""
     gateway_health.clear()
+    device_stats.clear()
     ping_samples.clear()
     latest_release.clear()

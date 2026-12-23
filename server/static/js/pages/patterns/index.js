@@ -74,9 +74,13 @@ function sums(cells) {
   return { day, hour, topDay: argmax(day), topHour: argmax(hour) };
 }
 
+/** „1 Meldung“, „2 Meldungen“ (Ein-/Mehrzahl). */
+function meldungen(n) { return `${fmtNumber(n)} ${n === 1 ? 'Meldung' : 'Meldungen'}`; }
+
 function periodLabel(data, ctx) {
   const days = data && data.heatmap && data.heatmap.days;
-  if (days >= 1) return `letzte ${fmtNumber(days)} ${days === 1 ? 'Tag' : 'Tage'}`;
+  if (days === 1) return 'letzte 24 Stunden';
+  if (days > 1) return `letzte ${fmtNumber(days)} Tage`;
   const r = (data && data.range) || ctx.range;
   return RANGE_LABELS[r] ? `letzte ${RANGE_LABELS[r]}` : '';
 }
@@ -123,7 +127,7 @@ function renderHeat(data, ctx) {
 
   st.heatCard.update({
     subtitle: period,
-    status: total > 0 ? { level: 'warning', label: `${fmtNumber(total)} Meldungen` } : { level: 'ok', label: 'Ruhig' },
+    status: total > 0 ? { level: 'warning', label: meldungen(total) } : { level: 'ok', label: 'Ruhig' },
   });
 
   if (!total) {
@@ -135,7 +139,7 @@ function renderHeat(data, ctx) {
   st.heatmap = createHeatmap({
     rows: DAYS, cols: HOURS, values: cells, max: hm.max || undefined,
     color: 'warning', unit: 'Meldungen', colLabelEvery: 3,
-    format: v => `${fmtNumber(v)} ${v === 1 ? 'Meldung' : 'Meldungen'}`,
+    format: v => meldungen(v),
     ariaLabel: `Warnungen und Störungen nach Wochentag und Stunde, ${period}`,
   });
   st.heatWrap = h('div', { class: 'pg-patterns-heatwrap', tabindex: '0', 'aria-label': 'Heatmap, waagerecht scrollbar' }, st.heatmap.el);
@@ -146,9 +150,9 @@ function renderHeat(data, ctx) {
   const metrics = h('div', { class: 'pg-patterns-metrics' },
     createMetric({ label: 'Meldungen', value: total, hint: days ? `Ø ${fmtNumber(total / days, total / days < 10 ? 1 : 0)} pro Tag` : period }).el,
     createMetric({ label: 'Schlimmste Stunde', value: `${s.topHour}–${(s.topHour + 1) % 24}`, unit: 'Uhr', level: 'warning', colorValue: true,
-      hint: `${fmtNumber(s.hour[s.topHour])} Meldungen · ${pct(s.hour[s.topHour])} %` }).el,
+      hint: `${meldungen(s.hour[s.topHour])} · ${pct(s.hour[s.topHour])} %` }).el,
     createMetric({ label: 'Schlimmster Tag', value: DAY_NAMES[s.topDay], level: 'warning',
-      hint: `${fmtNumber(s.day[s.topDay])} Meldungen · ${pct(s.day[s.topDay])} %` }).el,
+      hint: `${meldungen(s.day[s.topDay])} · ${pct(s.day[s.topDay])} %` }).el,
     createMetric({ label: 'Spitze je Feld', value: hm.max ?? Math.max(...cells.flat().map(v => v || 0)),
       hint: 'Meldungen in einer Stunde eines Wochentags' }).el,
   );
@@ -157,7 +161,7 @@ function renderHeat(data, ctx) {
   const dayBars = h('div', { class: 'pg-patterns-days', role: 'list', 'aria-label': 'Meldungen je Wochentag' },
     ...s.day.flatMap((v, d) => [
       h('span', { class: 'pg-patterns-days__label', 'aria-hidden': 'true' }, DAYS[d]),
-      h('span', { class: 'pg-patterns-track', role: 'listitem', 'aria-label': `${DAY_NAMES[d]}: ${fmtNumber(v)} Meldungen` },
+      h('span', { class: 'pg-patterns-track', role: 'listitem', 'aria-label': `${DAY_NAMES[d]}: ${meldungen(v)}` },
         h('span', { class: `pg-patterns-fill${d === s.topDay ? ' pg-patterns-fill--top' : ''}`, style: { width: `${(v / dayMax) * 100}%`, display: 'block' } })),
       h('span', { class: 'pg-patterns-days__val', 'aria-hidden': 'true' }, fmtNumber(v)),
     ]));
@@ -171,8 +175,8 @@ function renderHeat(data, ctx) {
     h('div', { class: 'pg-patterns-hours', role: 'list', 'aria-label': 'Meldungen je Stunde' },
       ...st.hourBars.map((bar, hr) => h('span', {
         class: 'pg-patterns-hours__col', role: 'listitem',
-        title: `${hr}–${(hr + 1) % 24} Uhr: ${fmtNumber(s.hour[hr])} Meldungen`,
-        'aria-label': `${hr} bis ${(hr + 1) % 24} Uhr: ${fmtNumber(s.hour[hr])} Meldungen`,
+        title: `${hr}–${(hr + 1) % 24} Uhr: ${meldungen(s.hour[hr])}`,
+        'aria-label': `${hr} bis ${(hr + 1) % 24} Uhr: ${meldungen(s.hour[hr])}`,
       }, bar))),
     h('div', { class: 'pg-patterns-hours__labels', 'aria-hidden': 'true' }, ...HOURS.map(x => h('span', null, Number(x) % 3 === 0 ? x : ''))));
 
@@ -270,7 +274,7 @@ function applySelection() {
     replace(st.focusSlot, h('div', { class: 'pg-patterns-focusbar' },
       h('span', { class: 'pg-patterns-focusbar__text' },
         h('strong', null, `${[fmtWeekdays(sel.weekdays), fmtHours(sel.hour_from, sel.hour_to)].filter(Boolean).join(', ')}: `),
-        `${fmtNumber(hits)} von ${fmtNumber(total)} Meldungen fallen in dieses Fenster`),
+        `${fmtNumber(hits)} von ${meldungen(total)} ${hits === 1 ? 'fällt' : 'fallen'} in dieses Fenster`),
       h('button', { type: 'button', class: 'btn', onclick: () => { st.selected = null; applySelection(); } }, 'Hervorhebung aufheben')));
   } else st.focusSlot.replaceChildren();
 }

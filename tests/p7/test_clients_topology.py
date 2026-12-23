@@ -114,3 +114,35 @@ def test_empty_db(clients):
     remote, _ = clients
     assert remote.get("/api/v2/clients").json() == {"items": []}
     assert remote.get("/api/v2/topology").json()["nodes"] == []
+
+
+def test_topology_device_stats(clients):
+    """Kennzahlen für die Seitenleiste: Kanalauslastung, Ports, CPU/Speicher; sonst null."""
+    from nc.db import repo_unifi
+    remote, _ = clients
+    now = time.time()
+    _seed(now)
+    repo_unifi.upsert_device(now, AP, "AP 1.OG", "uap", 1, {
+        "model": "U6-Pro", "radio_table_stats": [{"name": "wifi0", "cu_total": 12}, {"name": "wifi1", "cu_total": 47},
+                                                 {"name": "wifi2", "cu_total": -1}]})
+    repo_unifi.upsert_device(now, SW, "Switch EG", "usw", 1, {
+        "model": "USW", "port_table": [{"port_idx": 1, "up": True}, {"port_idx": 2, "up": False},
+                                       {"port_idx": 3, "up": True}]})
+    repo_unifi.upsert_device(now, GW, "UDM Pro", "udm", 1, {"model": "UDMPRO", "system-stats": {"cpu": "23.5", "mem": 61}})
+    nodes = {n["id"]: n for n in remote.get("/api/v2/topology").json()["nodes"]}
+    assert nodes[AP]["detail"]["channel_util_pct"] == 47
+    assert nodes[SW]["detail"]["ports_up"] == 2 and nodes[SW]["detail"]["ports_total"] == 3
+    assert nodes[GW]["detail"]["cpu"] == 23.5 and nodes[GW]["detail"]["mem"] == 61
+    # Ohne Quelle: Schlüssel vorhanden, Wert null
+    assert nodes[AP]["detail"]["ports_up"] is None and nodes[SW]["detail"]["cpu"] is None
+    assert nodes[SW]["detail"]["channel_util_pct"] is None
+
+
+def test_topology_gateway_stats_fallback(clients):
+    from nc.core import state
+    remote, _ = clients
+    now = time.time()
+    _seed(now)
+    state.gateway_health.update({"mac": GW, "cpu": 40.0, "mem": 70.0})
+    nodes = {n["id"]: n for n in remote.get("/api/v2/topology").json()["nodes"]}
+    assert nodes[GW]["detail"]["cpu"] == 40.0 and nodes[GW]["detail"]["mem"] == 70.0

@@ -11,7 +11,8 @@
 // erhalten (nur in diesem Tab).
 import { h, replace } from '../../core/dom.js';
 import { pageHeader } from '../../core/page.js';
-import { previewTheme, setServerTheme } from '../../core/theme.js';
+import { previewTheme, applyServerUi } from '../../core/theme.js';
+import { api } from '../../core/api.js';
 import { createCard, createChip, createEmpty, createGauge } from '../../components/index.js';
 import { admin, getPassword, setPassword } from './admin-api.js';
 import { createForm, pairLabel } from './form.js';
@@ -23,6 +24,22 @@ const CSS_ID = 'pg-settings-css';
 let keptDraft = null;          // Entwurf über Seitenwechsel hinweg
 let root = null;
 let teardown = [];
+let target = null;             // Abschnitt aus der Adresse (#/settings/<abschnitt>)
+
+function runTeardown() {
+  for (const fn of teardown) { try { fn(); } catch (e) { console.error(e); } }
+  teardown = [];
+}
+
+/** Zum Abschnitt springen (id aus SECTIONS, z. B. „benachrichtigung“); true, wenn gefunden. */
+function scrollToSection(id, smooth = false) {
+  if (!id || !root) return false;
+  const t = document.getElementById(`pg-settings-${id}`);
+  if (!t || !root.contains(t)) return false;
+  t.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+  t.focus({ preventScroll: true });
+  return true;
+}
 
 function ensureCss() {
   if (document.getElementById(CSS_ID)) return;
@@ -37,14 +54,18 @@ export default {
     ensureCss();
     root = h('div', { class: 'pg-settings' });
     el.append(root);
+    target = (ctx.route.params && ctx.route.params[0]) || null;
     start(ctx);
   },
   update() {},
-  route() {},
+  // Adresse innerhalb der Seite geändert (#/settings/<abschnitt>): hinscrollen, nicht neu aufbauen.
+  route(ctx) {
+    target = (ctx.route.params && ctx.route.params[0]) || null;
+    scrollToSection(target, true);
+  },
   unmount() {
     previewTheme(null);  // ungespeicherte Vorschau verwerfen
-    for (const fn of teardown) { try { fn(); } catch (e) { console.error(e); } }
-    teardown = [];
+    runTeardown();       // sichert dabei einen ungespeicherten Entwurf in keptDraft
     root = null;
   },
 };
@@ -52,7 +73,14 @@ export default {
 // ---------------------------------------------------------------------------
 // Start: Zugang prüfen, Schema und Werte laden
 
-async function start(ctx) {
+/**
+ * (Neu-)Aufbau: erst den alten Aufbau abbauen (Listener, Observer; ungespeicherter
+ * Entwurf wird dabei in keptDraft gesichert und von build() wiederhergestellt).
+ * discardDraft: Entwurf bewusst verwerfen (z. B. nach dem Import einer Sicherung).
+ */
+async function start(ctx, { discardDraft = false } = {}) {
+  runTeardown();
+  if (discardDraft) keptDraft = null;
   const mine = root;
   replace(mine, pageHeader('Einstellungen', 'Wird geladen …'));
   let status = null;
@@ -130,15 +158,15 @@ function build(ctx, schema, values, status) {
 
   // ---- Abschnitts-Navigation
   const tabs = h('nav', { class: 'pg-settings-tabs', 'aria-label': 'Abschnitte der Einstellungen' },
-    sections.map(sec => h('a', { href: `#/settings`, class: 'pg-settings-tab', dataset: { target: sec.id },
-      onclick: (e) => { e.preventDefault(); const t = document.getElementById(`pg-settings-${sec.id}`); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'start' }); t.focus({ preventScroll: true }); } } }, sec.title)));
+    sections.map(sec => h('a', { href: `#/settings/${sec.id}`, class: 'pg-settings-tab', dataset: { target: sec.id },
+      onclick: (e) => { e.preventDefault(); scrollToSection(sec.id, true); } }, sec.title)));
 
   // ---- Karten
   const cardFor = (group) => {
     if (group === ':password') return createPasswordCard({ admin, status, onPasswordChanged: () => {} });
     if (group === ':floors') { const c = createFloorsCard({ admin, onChange: () => { if (ready) refresh(); } }); extras.push(c); return c; }
     if (group === ':program') return createProgramCard({ admin });
-    if (group === ':backup') return createBackupCard({ admin, form, onImported: () => { keptDraft = null; start(ctx); } });
+    if (group === ':backup') return createBackupCard({ admin, form, onImported: () => start(ctx, { discardDraft: true }) });
     if (group === ':loops') return createLoopsCard({ admin });
     const specs = byGroup.get(group);
     if (!specs || !specs.length) return null;
@@ -309,7 +337,7 @@ function build(ctx, schema, values, status) {
     } }, 'Zufälliges Token erzeugen');
     return h('div', { class: 'pg-settings-info' },
       h('div', { class: 'row' }, btn),
-      h('p', { class: 'muted' }, 'Nach dem Speichern dasselbe Token in jedem Agenten eintragen. Agenten ohne passendes Token werden dann abgewiesen. Ein gesetztes Token lässt sich hier ändern, aber noch nicht wieder ganz entfernen.'));
+      h('p', { class: 'muted' }, 'Nach dem Speichern dasselbe Token in jedem Agenten eintragen. Agenten ohne passendes Token werden dann abgewiesen.'));
   }
 
   function lanPreview() {
@@ -403,7 +431,11 @@ function build(ctx, schema, values, status) {
       }
       for (const x of extras) await x.save();
       keptDraft = null;
-      if (themeChanged) { setServerTheme(form.saved('theme')); previewTheme(null); }
+      if (themeChanged) {
+        previewTheme(null);
+        // Ob die Vorgabe jetzt „ausdrücklich“ ist, weiß nur der Server (Empfehlung = Systemschema).
+        api.get('/api/v2/meta/ui').then(applyServerUi).catch(() => applyServerUi({ theme: form.saved('theme'), explicit: true }));
+      }
       toast('ok', 'Gespeichert. Die Werte gelten sofort.');
     } catch (e) {
       if (e.status === 422 && e.body && e.body.errors) { form.setServerErrors(e.body.errors); toast('error', 'Nicht gespeichert: Bitte die markierten Felder prüfen.'); scrollToError(); }
@@ -436,9 +468,8 @@ function build(ctx, schema, values, status) {
   }
   teardown.push(() => clearTimeout(toastTimer));
 
-  // Sprungziel aus der Adresse: #/settings/unifi
-  const target = ctx.route.params && ctx.route.params[0];
-  if (target) { const t = document.getElementById(`pg-settings-${target}`); if (t) requestAnimationFrame(() => t.scrollIntoView({ block: 'start' })); }
+  // Sprungziel aus der Adresse: #/settings/<abschnitt> (auch wenn sie sich beim Laden geändert hat)
+  if (target) { const id = target; requestAnimationFrame(() => scrollToSection(id)); }
   ready = true;
   refresh();
 }

@@ -35,6 +35,19 @@ export function incidentDuration(inc, nowSec = Date.now() / 1000) {
   return Math.max(0, end - inc.opened_ts);
 }
 
+/** Etage(n) einer Störung als Text: scope.floor oder scope.floors (kommagetrennt), sonst ''. */
+export function incidentFloor(inc) {
+  const sc = (inc && inc.scope) || {};
+  if (sc.floor) return String(sc.floor);
+  return Array.isArray(sc.floors) ? sc.floors.filter(Boolean).join(', ') : '';
+}
+
+/** Schlimmste Stufe mehrerer Störungen (error vor warning vor ok). */
+export function worstIncidentLevel(list) {
+  const lv = (list || []).map(incidentLevel);
+  return lv.includes('error') ? 'error' : lv.includes('warning') ? 'warning' : lv.length ? 'ok' : 'unknown';
+}
+
 /** Stufe einer Störung für die Anzeige: offen → warning (ab Konfidenz 0,75 mit Schwere error, wenn level gesetzt), zu → ok. */
 export function incidentLevel(inc) {
   if (!inc) return 'unknown';
@@ -57,6 +70,26 @@ export function topUplinks(items, n = 4) {
     if (ha !== hb) return ha ? -1 : 1;
     return peak(b) - peak(a);
   }).slice(0, n);
+}
+
+/** Veralteter Durchsatz-Eintrag: Ampel „unknown“, aber noch eine Auslastung (wie isStale in core/format.js). */
+function staleItem(it) {
+  if (!it || String(it.level || '').toLowerCase() !== 'unknown') return false;
+  return it.utilization_pct != null && isFinite(it.utilization_pct);
+}
+
+/**
+ * Status der Karte „Interner Verkehr“ aus den gezeigten Uplinks: kritisch vor Warnung
+ * vor veraltet; „Normal“ nur, wenn alle Werte aktuell und in Ordnung sind.
+ * → { level, label, title? }
+ */
+export function trafficStatus(items) {
+  const lv = (items || []).map(it => String((it && it.level) || '').toLowerCase());
+  if (lv.some(l => l === 'critical' || l === 'error')) return { level: 'error', label: 'Überlastet' };
+  if (lv.some(l => l === 'warning' || l === 'warn')) return { level: 'warning', label: 'Hoch ausgelastet' };
+  const stale = (items || []).filter(staleItem).length;
+  if (stale) return { level: 'unknown', label: 'Daten veraltet', title: `${stale} von ${items.length} Werten sind veraltet.` };
+  return { level: 'ok', label: 'Normal' };
 }
 
 /** Schlüssel eines Durchsatz-Eintrags (Gerät + Port). */
@@ -114,6 +147,24 @@ export function buildTimeline(inc) {
   if (inc.closed_ts != null) out.push({ kind: 'close', ts: inc.closed_ts });
   const order = { open: 0, event: 1, traceroute: 1, close: 2 };
   return out.sort((a, b) => (a.ts - b.ts) || (order[a.kind] - order[b.kind]));
+}
+
+/** Lokaler Kalendertag eines Zeitstempels (Sekunden oder Millisekunden) als Schlüssel „JJJJ-M-T“. */
+export function dayKey(ts) {
+  if (ts == null || !isFinite(ts)) return null;
+  const d = new Date(ts >= 1e12 ? ts : ts * 1000);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+/**
+ * Für eine aufsteigende Zeitachse: an welchen Einträgen das Datum stehen soll.
+ * Liegt alles an einem Tag, nirgends; sonst beim ersten Eintrag und bei jedem Tageswechsel.
+ * → boolean[] (gleiche Länge wie timestamps)
+ */
+export function dateMarks(timestamps) {
+  const keys = (timestamps || []).map(dayKey);
+  if (new Set(keys.filter(Boolean)).size <= 1) return keys.map(() => false);
+  return keys.map((k, i) => k != null && (i === 0 || k !== keys[i - 1]));
 }
 
 /** Position 0..100 % eines Zeitpunkts auf der Zeitleiste [from, to]. */

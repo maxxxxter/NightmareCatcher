@@ -1,5 +1,5 @@
 import { h, svg, uid } from '../core/dom.js';
-import { fmtBps, fmtNumber, percentLevel, severityLevel, DASH } from '../core/format.js';
+import { fmtBps, fmtNumber, isStale, percentLevel, severityLevel, DASH } from '../core/format.js';
 
 /**
  * Tacho für den internen Verkehr (Uplinks, Ports, APs), Konzept Abschnitt 10.
@@ -11,6 +11,8 @@ import { fmtBps, fmtNumber, percentLevel, severityLevel, DASH } from '../core/fo
  *   → { el, update({ utilizationPct|null, rxBps, txBps, linkMbps|null, level? }), configure(patch), destroy() }
  * mount(el, opts) hängt den Tacho an el an und liefert dasselbe Objekt (Vertrag aus dem Konzept).
  * level ('ok'|'warning'|'critical'|'error'|'unknown') vom Server hat Vorrang vor den Schwellen.
+ * level 'unknown' mit Werten = veraltet: grauer Bogen, Hinweis „Daten veraltet“, keine Schwellenfarbe
+ * (data-level="stale").
  */
 const SIZES = { s: 104, m: 156, l: 208 };
 const START = 135, SWEEP = 270;
@@ -52,9 +54,11 @@ export function createGauge(props = {}) {
   const dial = h('div', { class: 'gauge__dial' }, art, center);
   const label = h('div', { class: 'gauge__label' });
   const sub = h('div', { class: 'gauge__sublabel' });
-  const el = h('div', { class: 'gauge', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100 }, dial, label, sub);
+  const staleEl = h('div', { class: 'gauge__stale', hidden: true }, 'Daten veraltet');
+  const el = h('div', { class: 'gauge', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100 }, dial, label, sub, staleEl);
 
   function level() {
+    if (isStale(d)) return 'stale';
     if (d.level) { const l = severityLevel(d.level); if (l !== 'info') return l; }
     if (d.utilizationPct == null) return 'unknown';
     return percentLevel(d.utilizationPct, o.warnPct, o.critPct);
@@ -81,14 +85,17 @@ export function createGauge(props = {}) {
       fill.setAttribute('stroke-dashoffset', String(100 - pct));
       num.textContent = fmtNumber(pct, pct < 10 && pct > 0 ? 1 : 0); unit.textContent = '%';
     }
-    fill.setAttribute('stroke', lvl === 'warning' ? 'var(--c-warning)' : lvl === 'error' ? 'var(--c-error)' : `url(#${gid})`);
+    fill.setAttribute('stroke', lvl === 'stale' ? 'var(--c-muted)' : lvl === 'warning' ? 'var(--c-warning)' : lvl === 'error' ? 'var(--c-error)' : `url(#${gid})`);
+    staleEl.hidden = lvl !== 'stale';
+    if (lvl === 'stale') el.title = 'Daten veraltet: letzter bekannter Wert, der Controller liefert gerade nichts Neues.';
+    else el.removeAttribute('title');
     rx.textContent = `↓ ${d.rxBps == null ? DASH : fmtBps(d.rxBps)}`;
     tx.textContent = `↑ ${d.txBps == null ? DASH : fmtBps(d.txBps)}`;
 
     if (pct == null) el.removeAttribute('aria-valuenow'); else el.setAttribute('aria-valuenow', String(Math.round(pct)));
     const parts = [o.label, o.sublabel].filter(Boolean).join(', ');
     const link = d.linkMbps ? `Link ${fmtBps(d.linkMbps * 1e6)}` : 'Link-Geschwindigkeit unbekannt';
-    el.setAttribute('aria-label', `${parts}: ${pct == null ? 'Auslastung unbekannt' : `${Math.round(pct)} % ausgelastet`}, empfangen ${fmtBps(d.rxBps)}, senden ${fmtBps(d.txBps)}, ${link}`);
+    el.setAttribute('aria-label', `${parts}: ${lvl === 'stale' ? 'Daten veraltet, zuletzt ' : ''}${pct == null ? 'Auslastung unbekannt' : `${Math.round(pct)} % ausgelastet`}, empfangen ${fmtBps(d.rxBps)}, senden ${fmtBps(d.txBps)}, ${link}`);
     el.setAttribute('aria-valuetext', pct == null ? `${fmtBps(Math.max(d.rxBps ?? 0, d.txBps ?? 0))}` : `${Math.round(pct)} %`);
   }
   render();

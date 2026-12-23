@@ -12,10 +12,10 @@
 //     unmount(),                        // beim Verlassen: Timer/Listener/Diagramme aufräumen
 //   }
 //   ctx = { route: { page, params, query }, range, navigate, setQuery, api, refresh }
-import { h, replace } from './core/dom.js';
+import { h, replace, keepFocus } from './core/dom.js';
 import { api, poller, registerFixtures, DEMO } from './core/api.js';
 import { parseHash, navigate, setQuery, onRoute } from './core/router.js';
-import { THEMES, getChosenTheme, getServerTheme, setTheme, setServerTheme, applyTheme } from './core/theme.js';
+import { THEMES, getChosenTheme, getServerTheme, setTheme, applyServerUi, applyTheme } from './core/theme.js';
 import { loadCategories, fmtTime } from './core/format.js';
 import { createRangeSelect } from './components/range.js';
 
@@ -43,6 +43,26 @@ let offData = null;
 const links = PAGES.map(pg => h('a', { class: 'nav__link', href: `#/${pg.id}`, 'data-page': pg.id }, pg.label));
 navPages.append(...links);
 
+// Schmale Bildschirme: Die Seitenleiste scrollt waagerecht. Ein Verlaufsrand zeigt, dass
+// links/rechts noch Links liegen; beim Routenwechsel rückt der aktive Link ins Bild.
+function updateNavFade() {
+  const max = navPages.scrollWidth - navPages.clientWidth;
+  navPages.classList.toggle('has-more-left', max > 1 && navPages.scrollLeft > 1);
+  navPages.classList.toggle('has-more-right', max > 1 && navPages.scrollLeft < max - 1);
+}
+function revealActiveLink() {
+  const a = links.find(l => l.hasAttribute('aria-current'));
+  if (a && navPages.scrollWidth > navPages.clientWidth) {
+    const left = a.offsetLeft - navPages.offsetLeft;
+    const right = left + a.offsetWidth;
+    if (left < navPages.scrollLeft) navPages.scrollLeft = left - 16;
+    else if (right > navPages.scrollLeft + navPages.clientWidth) navPages.scrollLeft = right - navPages.clientWidth + 16;
+  }
+  updateNavFade();
+}
+navPages.addEventListener('scroll', updateNavFade, { passive: true });
+window.addEventListener('resize', updateNavFade);
+
 function storedRange() { try { return localStorage.getItem(RANGE_KEY) || '24h'; } catch { return '24h'; } }
 const rangeSel = createRangeSelect({
   value: storedRange(),
@@ -56,20 +76,33 @@ const menu = document.getElementById('menu');
 function renderMenu() {
   const chosen = getChosenTheme();
   const server = THEMES.find(t => t.id === getServerTheme());
-  const item = (label, checked, onclick) => h('button', { type: 'button', class: 'menu__item', role: 'menuitemradio', 'aria-checked': String(checked), onclick }, label);
-  replace(menu,
+  const item = (label, checked, onclick) => h('button', { type: 'button', class: 'menu__item', role: 'menuitemradio', 'aria-checked': String(checked), tabindex: '-1', onclick }, label);
+  keepFocus(menu, () => replace(menu,
     h('div', { class: 'menu__label' }, 'Darstellung'),
-    item(server ? `Wie Einstellungen (${server.label})` : 'Wie Einstellungen', !chosen, () => { setTheme(null); renderMenu(); }),
+    item(server ? `Wie Einstellungen (${server.label})` : 'Wie System (hell/dunkel)', !chosen, () => { setTheme(null); renderMenu(); }),
     THEMES.map(t => item(t.label, chosen === t.id, () => { setTheme(t.id); renderMenu(); })),
     h('hr'),
     h('div', { class: 'menu__label' }, 'Entwicklung'),
-    h('a', { class: 'menu__item', role: 'menuitem', href: '/static/dev/gallery.html' }, 'Komponenten-Galerie'),
-  );
+    h('a', { class: 'menu__item', role: 'menuitem', href: '/static/dev/gallery.html', tabindex: '-1' }, 'Komponenten-Galerie'),
+  ));
 }
+// Menü per Tastatur: Pfeil hoch/runter, Pos1/Ende; Tab schließt (Fokus geht weiter).
+menu.addEventListener('keydown', (e) => {
+  const items = [...menu.querySelectorAll('.menu__item')];
+  if (!items.length) return;
+  const i = items.indexOf(document.activeElement);
+  let next = null;
+  if (e.key === 'ArrowDown') next = items[(i + 1) % items.length];
+  else if (e.key === 'ArrowUp') next = items[(i - 1 + items.length) % items.length];
+  else if (e.key === 'Home') next = items[0];
+  else if (e.key === 'End') next = items[items.length - 1];
+  else if (e.key === 'Tab') { toggleMenu(false); menuBtn.focus(); return; }
+  if (next) { e.preventDefault(); next.focus(); }
+});
 function toggleMenu(open = menu.hidden) {
   menu.hidden = !open;
   menuBtn.setAttribute('aria-expanded', String(open));
-  if (open) { renderMenu(); const f = menu.querySelector('button, a'); if (f) f.focus(); }
+  if (open) { renderMenu(); const f = menu.querySelector('[aria-checked="true"]') || menu.querySelector('.menu__item'); if (f) f.focus(); }
 }
 menuBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(); });
 document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) toggleMenu(false); });
@@ -89,8 +122,9 @@ poller.onStatus((meta) => {
 function showBanner(level, text) { banner.className = `banner banner--${level}`; banner.textContent = text; banner.hidden = false; }
 function hideBanner() { banner.hidden = true; }
 
-// Farbschema aus den Server-Einstellungen gilt, solange dieser Browser kein eigenes gewählt hat.
-api.get('/api/v2/meta/ui').then((ui) => { if (ui && ui.theme) setServerTheme(ui.theme); }).catch(() => {});
+// Farbschema aus den Server-Einstellungen gilt, solange dieser Browser kein eigenes gewählt hat –
+// und nur, wenn es dort ausdrücklich gesetzt ist; sonst Systemschema (hell/dunkel).
+api.get('/api/v2/meta/ui').then(applyServerUi).catch(() => {});
 
 api.get('/api/version').then((v) => {
   if (!v) return;
@@ -105,9 +139,18 @@ function makeCtx(route) {
   return { route, range, navigate, setQuery, api, refresh: () => poller.refresh() };
 }
 
+let navSeq = 0;   // Navigationszähler: verwirft veraltete Seitenwechsel (Rennen bei schnellem Klicken)
+
+function unmountCurrent() {
+  if (offData) { try { offData(); } catch (e) { console.error(e); } offData = null; }
+  if (current) { const old = current; current = null; try { old.mod.unmount && old.mod.unmount(); } catch (e) { console.error(e); } }
+}
+
 async function show(route) {
+  const seq = ++navSeq;
   if (!PAGES.some(pg => pg.id === route.page)) { navigate(DEFAULT_PAGE, [], route.query, { replace: true }); return; }
   for (const a of links) { if (a.dataset.page === route.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  revealActiveLink();
   const ctx = makeCtx(route);
   rangeSel.update({ value: ctx.range });
 
@@ -124,18 +167,23 @@ async function show(route) {
     poller.setSources(current.mod.sources ? current.mod.sources(ctx) : {});
     return;
   }
-  if (current) { try { current.mod.unmount && current.mod.unmount(); } catch (e) { console.error(e); } }
-  if (offData) offData();
+  unmountCurrent();
+  poller.setSources({});
   pageEl.replaceChildren();
 
   let mod;
   try { mod = (await import(`./pages/${route.page}/index.js`)).default; } catch (e) {
+    if (seq !== navSeq) return;
     console.error(e); showBanner('error', 'Seite konnte nicht geladen werden.'); return;
   }
+  // Inzwischen wurde weiter navigiert: diese Seite nicht mehr aufbauen.
+  if (seq !== navSeq) return;
+  unmountCurrent();
   current = { id: route.page, mod, ctx };
   document.title = `${mod.title || route.page} · NightmareCatcher`;
   document.getElementById('nav-range').hidden = !mod.ranges;
   if (mod.fixtures) registerFixtures(mod.fixtures);
+  pageEl.replaceChildren();
   try { mod.mount(pageEl, ctx); } catch (e) { console.error(e); showBanner('error', 'Fehler beim Aufbau der Seite.'); }
   offData = poller.subscribe((data, meta) => {
     if (!current || current.mod !== mod) return;

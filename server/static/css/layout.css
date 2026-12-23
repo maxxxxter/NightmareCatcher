@@ -13,6 +13,10 @@
 .nav__logo { width: 20px; height: 20px; flex: none; }
 .nav__pages { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; min-width: 0; }
 .nav__pages::-webkit-scrollbar { display: none; }
+/* Verlaufsrand als Hinweis, dass die Leiste waagerecht weitergeht (Klassen setzt app.js). */
+.nav__pages.has-more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.nav__pages.has-more-left { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+.nav__pages.has-more-left.has-more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 .nav__link, .flat-btn {
   border: 0; background: transparent; color: var(--c-muted);
   padding: 6px 10px; border-radius: var(--radius-control);

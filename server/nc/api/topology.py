@@ -14,6 +14,7 @@ from fastapi import APIRouter
 
 from nc.api.clients import build_clients
 from nc.api.models import TopologyOut
+from nc.core import state
 from nc.core.grading import grade, worst
 from nc.core.registry import register_router
 from nc.db import repo_lan_throughput, repo_topology, repo_unifi
@@ -27,6 +28,8 @@ TYPE_MAP = {"ugw": "gateway", "udm": "gateway", "uxg": "gateway", "usw": "switch
 CLIENT_ACTIVE_S = 3600
 #: Zufriedenheit eines APs (UniFi „satisfaction“) unter diesem Wert → Warnung.
 AP_SATISFACTION_WARN = 60
+#: Kennzahlen je Gerät in ``detail`` (siehe docs/api-v2.md, Topologie).
+STAT_KEYS = ("channel_util_pct", "ports_up", "ports_total", "cpu", "mem")
 
 
 def _device_level(dev: dict, util: Optional[float], s: dict) -> str:
@@ -47,6 +50,8 @@ def build_topology(now: Optional[float] = None, include_clients: bool = True) ->
     devices = repo_unifi.latest_devices()
     links = {r["child_mac"].lower(): r for r in repo_topology.all_links() if r.get("child_mac")}
     uplinks = {r["device_mac"].lower(): r for r in repo_lan_throughput.latest(uplinks_only=True)}
+    live = repo_unifi.live_stats()
+    gw = state.gateway_health
 
     nodes: list[dict] = []
     ids: set[str] = set()
@@ -59,6 +64,14 @@ def build_topology(now: Optional[float] = None, include_clients: bool = True) ->
         link = links.get(mac)
         detail = {k: dev.get(k) for k in ("model", "ip", "num_sta", "satisfaction", "uptime", "device_type")
                   if dev.get(k) is not None}
+        # Kennzahlen für die Seitenleiste im Netz: immer vorhanden, ohne Quelle null.
+        stats = dict.fromkeys(STAT_KEYS)
+        stats.update({k: v for k, v in (live.get(mac) or {}).items() if k in STAT_KEYS})
+        if ntype == "gateway" and str(gw.get("mac") or "").lower() == mac:
+            for k in ("cpu", "mem"):
+                if stats[k] is None and gw.get(k) is not None:
+                    stats[k] = gw[k]
+        detail.update(stats)
         if up:
             detail.update({"uplink_rx_bps": up["rx_bps"], "uplink_tx_bps": up["tx_bps"],
                            "uplink_link_mbps": up["link_mbps"]})

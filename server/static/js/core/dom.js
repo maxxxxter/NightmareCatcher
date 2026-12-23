@@ -53,3 +53,56 @@ export function uid(prefix = 'nc') { _uid += 1; return `${prefix}-${_uid}`; }
 export function cssVar(name, el = document.documentElement) {
   return getComputedStyle(el).getPropertyValue(name).trim();
 }
+
+/**
+ * Macht ein Nicht-Knopf-Element (li, tr) bedienbar wie einen Link/Knopf: role, tabindex,
+ * Klick, Enter und Leertaste (nur wenn das Element selbst den Fokus hat, nicht ein Knopf darin).
+ */
+export function makeActivatable(el, onActivate, { role = 'link', label } = {}) {
+  el.classList.add('is-clickable');
+  el.tabIndex = 0;
+  el.setAttribute('role', role);
+  if (label) el.setAttribute('aria-label', label);
+  el.addEventListener('click', (e) => onActivate(e));
+  el.addEventListener('keydown', (e) => {
+    if (e.target !== el) return;
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); onActivate(e); }
+  });
+  return el;
+}
+
+const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
+const FOCUS_KEYS = ['data-focus-key', 'data-key', 'data-id'];
+
+/**
+ * Führt fn() aus (z. B. Neuaufbau einer Liste) und stellt danach den Tastaturfokus
+ * wieder her, wenn er vorher in root lag. Wiedererkannt wird das Element über das
+ * nächste Elternelement mit data-focus-key/data-key/data-id (und die Position darin),
+ * sonst über die Position unter allen fokussierbaren Elementen von root.
+ * So springt der Fokus beim 5-s-Poll nicht mehr auf <body>.
+ */
+export function keepFocus(root, fn) {
+  const a = document.activeElement;
+  if (!root || !a || a === document.body || !root.contains(a) || a === root) return fn();
+  let mark = null;
+  const holder = a.closest(FOCUS_KEYS.map(k => `[${k}]`).join(','));
+  if (holder && root.contains(holder) && holder !== root) {
+    const attr = FOCUS_KEYS.find(k => holder.hasAttribute(k));
+    const inner = holder === a ? -1 : [...holder.querySelectorAll(FOCUSABLE)].indexOf(a);
+    mark = { attr, value: holder.getAttribute(attr), inner };
+  } else {
+    mark = { index: [...root.querySelectorAll(FOCUSABLE)].indexOf(a) };
+  }
+  const out = fn();
+  if (document.activeElement && document.activeElement !== document.body && root.contains(document.activeElement)) return out;
+  let target = null;
+  if (mark.attr) {
+    const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(mark.value) : String(mark.value).replace(/["\\]/g, '\\$&');
+    const nh = root.querySelector(`[${mark.attr}="${esc}"]`);
+    if (nh) target = mark.inner < 0 ? nh : nh.querySelectorAll(FOCUSABLE)[mark.inner] || nh;
+  } else if (mark.index >= 0) {
+    target = root.querySelectorAll(FOCUSABLE)[mark.index] || null;
+  }
+  if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+  return out;
+}
