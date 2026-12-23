@@ -78,6 +78,10 @@ def ping_host(ip: str, count: int = 8, timeout_ms: int = 1000) -> PingResult:
     else:
         m = re.search(r"(\d+) packets transmitted, (\d+) (?:packets )?received", text)
     sent, received = (int(m.group(1)), int(m.group(2))) if m else (count, len(rtts))
+    if windows:
+        # "Antwort von <eigene IP>: Zielhost nicht erreichbar" zählt Windows als
+        # empfangen, liefert aber keine Zeit -> nur Antworten mit Zeit zählen.
+        received = min(received, len(rtts))
 
     avg = round(statistics.mean(rtts), 2) if rtts else None
     if len(rtts) > 1:
