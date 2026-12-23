@@ -79,8 +79,13 @@ def test_infra_port_down_and_speed_drop(nc_db):
     sw["port_table"][3] = dict(sw["port_table"][3], speed=100)                  # Port 5 (AP) 1000 -> 100
     sw["port_table"][1] = dict(sw["port_table"][1], up=False)                   # NAS-Port getrennt
     unifi_devices.process_devices(devs, s, 2.0)
-    assert [e["message"] for e in _events("port_errors")] == [
+    assert _events("port_errors") == []
+    speed = _events("port_speed")
+    assert [e["message"] for e in speed] == [
         "Port 5 an 'Switch EG': Link-Geschwindigkeit gefallen von 1000 auf 100 Mbit/s - häufig Kabel oder Stecker defekt"]
+    from nc.db import repo_events
+    assert repo_events.get(speed[0]["id"])["detail"] == {"port_idx": 5, "from_mbps": 1000.0, "to_mbps": 100.0, "uplink": False}
+    assert len(_events("port_speed")) == 1
     assert _events("port_down") == []                                            # NAS = Endgerät
     sw["port_table"][3] = dict(sw["port_table"][3], up=False)
     unifi_devices.process_devices(devs, s, 3.0)

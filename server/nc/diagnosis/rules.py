@@ -11,7 +11,8 @@ Regeln (cause_rule):
   uplink_saturated     Uplink eines Switches/APs ausgelastet + Latenz/Verlust bei Agenten dahinter
   wifi_congestion_ap   Kanalauslastung eines AP hoch + Probleme bei Clients dieses AP
   wifi_quality_ap      WLAN-Zufriedenheit eines AP niedrig
-  port_errors          Port-Fehler an einem Switch + Agenten dahinter betroffen
+  port_errors          Port-Fehler, Link getrennt oder Link-Geschwindigkeit gefallen an einem
+                       Switch + Agenten dahinter betroffen
   gateway_overload     Router-CPU/-Speicher/-Temperatur hoch + mehrere Agenten betroffen
   wan_outside          Internet auffällig, Heimnetz (Gateway-Ping) unauffällig -> draußen
   common_segment       mehrere Agenten gleichzeitig, gemeinsame Stelle (AP, Switch, Etage)
@@ -236,9 +237,14 @@ def rule_wifi_quality_ap(snap: Snapshot) -> list[Finding]:
     return _ap_findings(snap, "wifi_quality", "wifi_quality_ap", "satisfaction", 0.35)
 
 
+#: Titel des Befunds, wenn an einem Switch nur eine Art von Port-Ereignis vorliegt.
+PORT_FINDING_TEXT = {"port_errors": "Übertragungsfehler", "port_down": "Link getrennt",
+                     "port_speed": "Link-Geschwindigkeit gefallen (Kabel prüfen)"}
+
+
 def rule_port_errors(snap: Snapshot) -> list[Finding]:
     findings = []
-    for sw_name, evs in _group_by_device(snap.events_of("port_errors", "port_down")).items():
+    for sw_name, evs in _group_by_device(snap.events_of("port_errors", "port_down", "port_speed")).items():
         mac = snap.mac_by_name(sw_name)
         behind = snap.agents_behind(mac) if mac else []
         hit = [a for a in behind if a.troubled]
@@ -247,9 +253,12 @@ def rule_port_errors(snap: Snapshot) -> list[Finding]:
         conf = 0.35 + (0.2 if hit else 0) + (0.2 if direct else 0) + (0.05 if len(evs) >= 3 else 0)
         label = snap.label_of(mac) if mac else sw_name
         port_txt = f" Port {', '.join(str(p) for p in ports)}" if ports else ""
+        kinds = {e["category"] for e in evs}
+        what = PORT_FINDING_TEXT.get(next(iter(kinds)), "Übertragungsfehler") if len(kinds) == 1 \
+            else "Übertragungsfehler"
         findings.append(Finding(
             "port_errors", f"port_errors:{mac or sw_name}", _level(_sev_level(evs), *(a.level for a in hit)),
-            clamp(conf), f"{label}{port_txt}: Übertragungsfehler", "lan",
+            clamp(conf), f"{label}{port_txt}: {what}", "lan",
             affected=[label] + [a.name for a in hit], evidence=_event_evidence(evs) + _agent_evidence(hit),
             scope={"devices": [sw_name] + [a.name for a in hit], "nodes": [mac] if mac else [], "ports": ports,
                    "switches": [mac or sw_name]},
