@@ -43,6 +43,26 @@ let offData = null;
 const links = PAGES.map(pg => h('a', { class: 'nav__link', href: `#/${pg.id}`, 'data-page': pg.id }, pg.label));
 navPages.append(...links);
 
+// Schmale Bildschirme: Die Seitenleiste scrollt waagerecht. Ein Verlaufsrand zeigt, dass
+// links/rechts noch Links liegen; beim Routenwechsel rückt der aktive Link ins Bild.
+function updateNavFade() {
+  const max = navPages.scrollWidth - navPages.clientWidth;
+  navPages.classList.toggle('has-more-left', max > 1 && navPages.scrollLeft > 1);
+  navPages.classList.toggle('has-more-right', max > 1 && navPages.scrollLeft < max - 1);
+}
+function revealActiveLink() {
+  const a = links.find(l => l.hasAttribute('aria-current'));
+  if (a && navPages.scrollWidth > navPages.clientWidth) {
+    const left = a.offsetLeft - navPages.offsetLeft;
+    const right = left + a.offsetWidth;
+    if (left < navPages.scrollLeft) navPages.scrollLeft = left - 16;
+    else if (right > navPages.scrollLeft + navPages.clientWidth) navPages.scrollLeft = right - navPages.clientWidth + 16;
+  }
+  updateNavFade();
+}
+navPages.addEventListener('scroll', updateNavFade, { passive: true });
+window.addEventListener('resize', updateNavFade);
+
 function storedRange() { try { return localStorage.getItem(RANGE_KEY) || '24h'; } catch { return '24h'; } }
 const rangeSel = createRangeSelect({
   value: storedRange(),
@@ -130,6 +150,7 @@ async function show(route) {
   const seq = ++navSeq;
   if (!PAGES.some(pg => pg.id === route.page)) { navigate(DEFAULT_PAGE, [], route.query, { replace: true }); return; }
   for (const a of links) { if (a.dataset.page === route.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  revealActiveLink();
   const ctx = makeCtx(route);
   rangeSel.update({ value: ctx.range });
 
