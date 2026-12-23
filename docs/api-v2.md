@@ -1,0 +1,668 @@
+# NightmareCatcher 2.0 – API-Vertrag v2
+
+Diese Datei ist die Referenz für alle Pakete (P1–P9). Quelle der Wahrheit sind die
+Pydantic-Modelle in `server/nc/api/models.py` und die Endpunkte in
+`server/nc/api/ingest.py`, `dashboard.py`, `admin.py` sowie die Platzhalter in
+`server/nc/api/_contract.py`. Weicht diese Doku vom Code ab, gilt der Code – bitte
+die Abweichung im PR melden.
+
+**Vertragsregel:** Felder dürfen **ergänzt**, aber **nicht umbenannt oder entfernt**
+werden. Jede Änderung an `models.py`, `_contract.py` oder dieser Datei gehört als
+„Änderungswunsch Basis“ in den PR-Text des Pakets.
+
+---
+
+## 1. Konventionen
+
+| Thema | Regel |
+|---|---|
+| Zeitstempel | `ts`, `*_ts`, `first_seen`, `last_seen`: Unix-Sekunden als Zahl (float) |
+| Raten | `*_bps` in **Bit/s** (nicht Byte/s) |
+| Latenzen | `*_ms` in Millisekunden |
+| Anteile | `*_pct` / `*_percent` in Prozent (0–100) |
+| Übertragungsrate WLAN | `tx_rate_mbps` in Mbit/s, Link-Geschwindigkeit `link_mbps` in Mbit/s |
+| Ampel `level` | `ok` \| `warning` \| `critical` \| `unknown` |
+| `severity` | `info` \| `warning` \| `critical` |
+| Zeitraum `range` | `5m` \| `1h` \| `24h` \| `7d` \| `30d` (Standard `24h`, siehe `nc/core/timerange.py`) |
+| Kategorien | nur aus `common/ncommon/categories.py`, abrufbar über `GET /api/v2/meta/categories` |
+| Unbekannte Felder in Anfragen | werden ignoriert (`extra="ignore"`), außer beim Bridge-Webhook (`extra="allow"`) |
+
+### Fehlerformate
+
+| Fall | Status | Antwort |
+|---|---|---|
+| Ungültige Einstellungen (`PUT …/settings`, `POST …/settings/import`) | 422 | `{"detail": "Ungültige Einstellungen", "errors": {"<schlüssel>": "<Meldung>"}}` (Modell `SettingsErrorOut`) |
+| Unbekannter Zeitraum `range` | 422 | `{"detail": "Unbekannter Zeitraum 'x' (erlaubt: 5m, 1h, 24h, 7d, 30d)"}` |
+| Validierung des Anfragekörpers (Pydantic/FastAPI) | 422 | FastAPI-Standard: `{"detail": [{"loc": [...], "msg": "...", "type": "..."}]}` |
+| Endpunkt laut Vertrag, aber noch nicht umgesetzt | 501 | `NotImplementedOut` (siehe unten) |
+| Admin: kein Passwort vergeben, Zugriff nicht lokal | 403 | `{"detail": "..."}` |
+| Admin: Passwort fehlt/falsch · Agent-Token fehlt/falsch | 401 | `{"detail": "..."}` |
+| Admin: zu viele Fehlversuche | 429 | `{"detail": "Zu viele falsche Passwörter. Bitte N s warten."}`, Header `Retry-After` |
+| Agent-Auftrag unbekannt oder schon erledigt | 404 | `{"detail": "Auftrag unbekannt oder schon erledigt."}` |
+
+```json
+{
+  "status": "not_implemented",
+  "endpoint": "/api/v2/overview",
+  "package": "P3",
+  "detail": "Dieser Endpunkt ist im API-Vertrag festgelegt, aber noch nicht umgesetzt."
+}
+```
+
+Frontend-Pakete entwickeln gegen 501-Antworten mit eigenen Beispieldaten
+(`static/dev/fixtures/*.json`, je Paket eine Datei).
+
+---
+
+## 2. Zugangsschutz
+
+Umsetzung: `server/nc/core/auth.py`.
+
+### Admin (`require_admin`)
+
+- **Lokal** (Client-Adresse `127.0.0.1`, `::1` oder `localhost`) ist immer erlaubt –
+  **aber nur**, wenn keiner der Proxy-Header `Forwarded`, `X-Forwarded-For`,
+  `X-Real-IP` gesetzt ist.
+- **Von anderen Geräten** nur mit Header `X-Admin-Password`, **URL-kodiert**
+  (Header erlauben nur ASCII; der Server dekodiert mit `unquote`).
+- Ist kein Admin-Passwort vergeben, wird jeder nicht-lokale Zugriff mit **403** abgewiesen.
+- Falsches/fehlendes Passwort → **401**. Nach **5 Fehlversuchen in 5 Minuten** je
+  Client-Adresse → **429** mit `Retry-After` bis zum Ende des Fensters. Ein richtiges
+  Passwort setzt den Zähler zurück.
+- Das Passwort liegt nur als PBKDF2-Hash (Schlüssel `admin_password_hash`) in der
+  Settings-Tabelle und ist kein Teil von Export/Import.
+- `GET /api/v2/admin/status` meldet `password_set`, `local`, `agent_token_set`.
+
+### Agent-Token (`require_agent`)
+
+- Nur wirksam, wenn die Einstellung `agent_token` gesetzt ist. Ohne Token bleiben die
+  Agent-Endpunkte offen (abwärtskompatibel zu v1.x-Agenten).
+- Der Agent schickt das Token als `X-Agent-Token: <token>` **oder**
+  `Authorization: Bearer <token>`. Falsch/fehlend → **401**.
+- Geschützt: `POST /api/report`, `GET /api/v2/agent/commands`,
+  `POST /api/v2/agent/commands/{command_id}/result`, `POST /api/v2/traceroute`.
+
+### Offen
+
+Alle übrigen Endpunkte (Dashboard-Lesepfade, Vertrags-Endpunkte der Pakete,
+`POST /api/v2/agent/commands`) sind ohne Schutz erreichbar, wie das Dashboard selbst.
+Der Bridge-Webhook prüft laut Vertrag ein eigenes Token (`bridge_webhook_token`, P4).
+
+---
+
+## 3. Endpunkt-Übersicht
+
+Spalte **Paket**: **B1** = in der Basis umgesetzt; P2/P3/P4/P7 = liefert heute 501
+und wird von diesem Paket gefüllt. Spalte **Schutz**: Admin, Agent (Token, falls
+gesetzt) oder offen.
+
+### Ingest und Befehlskanal (`nc/api/ingest.py`)
+
+| Methode | Pfad | Schutz | Paket | Antwort |
+|---|---|---|---|---|
+| POST | `/api/report` | Agent | B1 | `ReportOut` |
+| GET | `/api/v2/agent/commands?device=` | Agent | B1 | `AgentCommandsOut` |
+| POST | `/api/v2/agent/commands/{command_id}/result` | Agent | B1 | `StatusOut` |
+| POST | `/api/v2/agent/commands` | offen | B1 | `AgentCommandCreateOut` |
+| POST | `/api/v2/traceroute` | Agent | B1 | `TracerouteCreatedOut` |
+| GET | `/api/v2/traceroutes?range=&device=` | offen | B1 | `list[TracerouteOut]` |
+
+### Lesen, Basis (`nc/api/dashboard.py`)
+
+| Methode | Pfad | Schutz | Paket | Antwort |
+|---|---|---|---|---|
+| GET | `/api/ping` | offen | B1 | `{"status": "ok", "ts": …}` |
+| GET | `/api/status` | offen | B1 | Liste je Agent und Ziel (v1.4-Format, ohne Modell) |
+| GET | `/api/events?limit=` | offen | B1 | `list[EventWithRelatedOut]` |
+| GET | `/api/v2/events?range=&severity=&category=&device=&floor=&limit=` | offen | B1 | `list[EventWithRelatedOut]` |
+| GET | `/api/v2/unifi/devices` · Alias `/api/unifi/devices` | offen | B1 | `list[UnifiDeviceOut]` |
+| GET | `/api/gateway/health` | offen | B1 | `{"available": false}` oder `{"available": true, …gateway_health}` |
+| GET | `/api/health-summary` | offen | B1 | `HealthSummaryOut` |
+| GET | `/api/server-pings` | offen | B1 | Liste je Ping-Ziel (ohne Modell) |
+| GET | `/api/history?minutes=` | offen | B1 | `{"minutes", "targets": {label: [...]}}` |
+| GET | `/api/heatmap?days=` | offen | B1 | `HeatmapOut` |
+| POST | `/api/mark` | offen | B1 | v1-Marker `{"status","ts","event_id","context_count"}` |
+| GET | `/api/v2/meta/categories` | offen | B1 | `CategoriesOut` |
+| GET | `/api/v2/meta/floors` · Alias `/api/floors` | offen | B1 | `list[str]` |
+| GET | `/api/version` | offen | B1 | `VersionOut` |
+| GET | `/api/speedtest?days=` | offen | B1 (alt) | nur Altdaten, `"removed": true` |
+| GET | `/api/unifi/throughput` | offen | B1 (alt) | leere Antwort, `"removed": true` |
+
+### Admin (`nc/api/admin.py`)
+
+Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert, die alten v1-Pfade
+sind Aliase (gleiche Funktion, nicht im OpenAPI-Schema). Die Aliase bleiben, bis P8
+die neue Einstellungen-Seite fertig hat.
+
+| Methode | Pfad (v2) | v1-Alias | Schutz | Paket | Antwort |
+|---|---|---|---|---|---|
+| GET | `/api/v2/admin/settings` | `/api/settings` | Admin | B1 | dict aller Einstellungen, Geheimnisse als `true/false` |
+| PUT | `/api/v2/admin/settings` | `/api/settings` | Admin | B1 | wie GET, oder 422 `SettingsErrorOut` |
+| GET | `/api/v2/admin/settings/defaults` | `/api/settings/defaults` | offen | B1 | Empfehlungen ohne Geheimnisse |
+| GET | `/api/v2/admin/settings/schema` | – | offen | B1 | `{"groups": {...}, "settings": [...]}` |
+| GET | `/api/v2/admin/settings/export` | `/api/settings/export` | Admin | B1 | Sicherung inkl. Klartext-Geheimnissen |
+| POST | `/api/v2/admin/settings/import` | `/api/settings/import` | Admin | B1 | `{"success","message"}` oder 422 |
+| PUT | `/api/v2/admin/floor-map` | `/api/unifi/floor-map` | Admin | B1 | `{"status": "ok"}` |
+| GET | `/api/v2/admin/autostart` | `/api/autostart` | Admin | B1 | `{"supported","enabled"}` |
+| PUT | `/api/v2/admin/autostart` | `/api/autostart` | Admin | B1 | `{"supported","enabled"}` |
+| GET | `/api/v2/admin/status` | `/api/admin/status` | offen | B1 | `AdminStatusOut` |
+| PUT | `/api/v2/admin/password` | `/api/admin/password` | Admin | B1 | `ResultOut` |
+| GET | `/api/v2/admin/loops` | – | Admin | B1 | `list[LoopStatus]` |
+| POST | `/api/v2/admin/test/mail` | `/api/settings/mail/test` | Admin | B1 | `ResultOut` |
+| POST | `/api/v2/admin/test/unifi` | `/api/settings/unifi/test` | Admin | B1 | `ResultOut` |
+
+### Vertrags-Endpunkte der Pakete (`nc/api/_contract.py`, heute 501)
+
+| Methode | Pfad | Schutz | Paket | Antwort bei Erfolg |
+|---|---|---|---|---|
+| GET | `/api/v2/overview` | offen | P3 | `OverviewOut` |
+| GET | `/api/v2/incidents?range=&status=open\|closed` | offen | P3 | `IncidentListOut` |
+| GET | `/api/v2/incidents/{incident_id}` | offen | P3 | `IncidentDetailOut` |
+| POST | `/api/v2/mark` | offen | P3 | `MarkOut` |
+| GET | `/api/v2/patterns?range=` | offen | P3 | `PatternsOut` |
+| GET | `/api/v2/latency/distribution?device=&target=&range=` | offen | P3 | `LatencyDistributionOut` |
+| GET | `/api/v2/clients` | offen | P7 | `ClientListOut` |
+| GET | `/api/v2/clients/{mac}?range=` | offen | P7 | `ClientDetailOut` |
+| GET | `/api/v2/topology` | offen | P7 | `TopologyOut` |
+| GET | `/api/v2/lan/throughput?range=&scope=uplinks\|all` | offen | P2 | `LanThroughputOut` |
+| GET | `/api/v2/lan/throughput/{device_mac}?range=` | offen | P2 | `LanThroughputOut` |
+| POST | `/api/v2/bridge/webhook` | Token (P4) | P4 | `StatusOut` |
+| GET | `/api/v2/home-health` | offen | P4 | `HomeHealthOut` |
+
+Ein Paket füllt einen Endpunkt, indem es ihn in seiner eigenen Router-Datei mit
+**derselben Methode und demselben Pfad** anlegt und das Modell aus `models.py` als
+`response_model` nutzt. `app.py` hängt den 501-Platzhalter dann nicht mehr an (siehe
+`docs/architektur.md`). `_contract.py` muss dafür nicht geändert werden.
+
+---
+
+## 4. Befehlskanal Server → Agent
+
+Der Agent baut nie eine eingehende Verbindung auf; er holt Aufträge ab.
+
+1. **Auftrag anlegen:** `POST /api/v2/agent/commands` mit
+   `{"device_name": "...", "kind": "traceroute" | "measure_now", "payload": {...}}`
+   → `{"id": 17}`. Serverseitig auch direkt über `repo_agent_commands.create()`
+   (z. B. P3 beim Marker).
+2. **Abholen:** Der Agent bekommt offene Aufträge auf zwei Wegen, beide markieren
+   sie als abgeholt (`picked_ts`):
+   - in der Antwort auf `POST /api/report` im Feld `commands`,
+   - über `GET /api/v2/agent/commands?device=<device_name>`.
+   Nicht abgeholte Aufträge verfallen nach **600 s** (`repo_agent_commands.EXPIRE_SECONDS`).
+   Ein abgeholter Auftrag wird nicht erneut ausgeliefert.
+3. **Ergebnis melden:**
+   - allgemein: `POST /api/v2/agent/commands/{id}/result` mit
+     `{"device_name": "...", "result": {...}}` → `{"status": "ok"}`; 404, wenn
+     der Auftrag unbekannt, schon erledigt oder für ein anderes Gerät ist;
+   - bei Traceroute: `POST /api/v2/traceroute` mit `"trigger": "command"` und
+     `"command_id": <id>`. Der Server speichert die Traceroute und schließt den
+     Auftrag mit `result = {"traceroute_id": <neue id>}`.
+
+`payload` hat im Vertrag kein festes Schema (`dict`). Was ein `traceroute`- oder
+`measure_now`-Auftrag darin erwartet, legen P1 (Agent) und der Auftraggeber (P3)
+gemeinsam fest und dokumentieren es hier per „Änderungswunsch Basis“.
+
+---
+
+## 5. Endpunkte im Detail
+
+### 5.1 Ingest
+
+#### `POST /api/report` (Agent)
+
+Abwärtskompatibel zu v1.x-Agenten; alle WLAN-Felder ab 2.0 sind optional.
+
+Verhalten:
+- `ts` weiter als 300 s in der Zukunft, `≤ 0` oder fehlend → Serverzeit.
+- Je Messung eine Zeile in `measurements`; `received` wird auf `sent` gekappt,
+  `loss_percent` berechnet der Server. Die WLAN-Felder werden an jede Messzeile
+  gehängt.
+- Ist `mac` gesetzt: Client in `clients` anlegen/aktualisieren (`name` =
+  `device_name`, `is_wired` aus `connection_type` ∈ `lan|ethernet|kabel`); sind
+  `rssi_dbm` oder `bssid` gesetzt, zusätzlich ein `client_samples`-Eintrag mit
+  `source = "agent"`.
+- `events` werden nur gespeichert, wenn die Einstellung `monitor_agents` an ist;
+  Quelle `agent`. Erlaubte Kategorien: `packet_loss`, `jitter`, `disconnect`,
+  `wifi_signal`, `traceroute` (`AGENT_CATEGORIES`), alles andere → 422.
+- `agent_version` wird angenommen, aber derzeit nicht gespeichert.
+- Antwort enthält offene Aufträge (siehe Abschnitt 4).
+
+Grenzen: `device_name` 1–80 Zeichen, `floor` ≤ 40, höchstens 50 Messungen und 50
+Ereignisse je Report, `sent`/`received` 0–10 000, `wlan_signal_percent` 0–100,
+`rssi_dbm` −120–0, `band` ≤ 10 Zeichen (`2.4` | `5` | `6`), `bssid`/`mac` ≤ 17.
+
+```json
+{
+  "device_name": "PC-Wohnzimmer",
+  "floor": "EG",
+  "ts": 1766500000.0,
+  "connection_type": "wlan",
+  "wlan_signal_percent": 78,
+  "wlan_channel": 36,
+  "rssi_dbm": -61,
+  "band": "5",
+  "bssid": "aa:bb:cc:dd:ee:01",
+  "tx_rate_mbps": 866.7,
+  "mac": "11:22:33:44:55:66",
+  "agent_version": "v2.0.0",
+  "measurements": [
+    {"target_label": "Gateway", "target_ip": "192.168.1.1", "sent": 10, "received": 10,
+     "avg_latency_ms": 3.2, "jitter_ms": 0.8},
+    {"target_label": "Internet", "target_ip": "1.1.1.1", "sent": 10, "received": 9,
+     "avg_latency_ms": 18.4, "jitter_ms": 4.1}
+  ],
+  "events": [
+    {"severity": "warning", "category": "packet_loss",
+     "message": "10 % Paketverlust zu Internet", "detail": {"target": "Internet"}}
+  ]
+}
+```
+
+Antwort `ReportOut`:
+
+```json
+{
+  "status": "ok",
+  "commands": [
+    {"id": 17, "kind": "traceroute", "payload": {}, "created_ts": 1766499990.5}
+  ]
+}
+```
+
+#### `GET /api/v2/agent/commands?device=` (Agent)
+
+Query: `device` (Pflicht, 1–80 Zeichen) = `device_name` des Agenten.
+
+```json
+{
+  "commands": [
+    {"id": 18, "kind": "measure_now", "payload": {}, "created_ts": 1766500012.0}
+  ]
+}
+```
+
+#### `POST /api/v2/agent/commands/{command_id}/result` (Agent)
+
+Body `AgentCommandResultIn`: `{"device_name": "PC-Wohnzimmer", "result": {"ok": true}}`
+(`result` frei, optional). Antwort `{"status": "ok"}` oder 404.
+
+#### `POST /api/v2/agent/commands` (offen)
+
+Body `AgentCommandCreateIn`: `device_name`, `kind` (`traceroute` | `measure_now`,
+andere Werte → 422), `payload` (dict). Antwort `{"id": 19}`.
+
+#### `POST /api/v2/traceroute` (Agent)
+
+Body `TracerouteIn`. `trigger`: `anomaly` (Standard) | `command` | `manual`. Höchstens
+64 Hops, `hop` 1–64. `rtt_ms` je Versuch, `null` = Zeitüberschreitung. `ts` wie beim
+Report (fehlend/Zukunft → Serverzeit). Der Server speichert die Traceroute, schließt
+bei `command_id` den Auftrag und erzeugt ein Ereignis (Quelle `agent`, Kategorie
+`traceroute`, Severity `info`, `detail = {"traceroute_id", "trigger"}`).
+
+```json
+{
+  "device_name": "PC-Wohnzimmer",
+  "target": "1.1.1.1",
+  "trigger": "command",
+  "ts": 1766500020.0,
+  "command_id": 17,
+  "hops": [
+    {"hop": 1, "ip": "192.168.1.1", "host": "unifi.localdomain", "rtt_ms": [1.1, 0.9, 1.0]},
+    {"hop": 2, "ip": null, "host": null, "rtt_ms": [null, null, null]},
+    {"hop": 3, "ip": "1.1.1.1", "host": "one.one.one.one", "rtt_ms": [14.2, 13.8, 15.0]}
+  ]
+}
+```
+
+Antwort `TracerouteCreatedOut`: `{"id": 42}`
+
+#### `GET /api/v2/traceroutes?range=&device=`
+
+Query: `range` (Standard `24h`), `device` optional. Neueste zuerst. Liste von
+`TracerouteOut` (`id`, `ts`, `device_name`, `target`, `trigger`, `hops`).
+
+### 5.2 Lesen (Basis)
+
+- **`GET /api/status`** – letzter Stand je Agent und Ziel mit Ampel (v1.4-Format plus
+  WLAN-Felder): `device_name, floor, target_label, target_ip, loss_percent,
+  avg_latency_ms, jitter_ms, connection_type, wlan_signal_percent, wlan_channel,
+  rssi_dbm, band, bssid, tx_rate_mbps, age_seconds, level`. Älter als
+  `stale_after_seconds` → `unknown`.
+- **`GET /api/events?limit=`** – neueste Ereignisse (1–1000, Standard 100), je mit
+  `related` (zeitgleiche Ereignisse anderer Quellen im Korrelationsfenster, Einträge
+  `{"id", "source", "message"}`).
+- **`GET /api/v2/events`** – gefilterte Ereignisliste, neueste zuerst. Query: `range`
+  (Standard `24h`), `severity` und `category` kommagetrennt, `device`, `floor`,
+  `limit` (1–2000, Standard 500).
+- **`GET /api/v2/unifi/devices`** – letzter Stand je UniFi-Gerät (`UnifiDeviceOut`)
+  mit Etage aus der Zuordnung (`floor_source`: `auto` | `manual`).
+- **`GET /api/gateway/health`** – Laufzeitzustand `state.gateway_health` (cpu, mem,
+  temp, uptime, wan_latency_ms, wan_status, www_status, levels).
+- **`GET /api/health-summary`** – schlechtester Zustand über alle überwachten Bereiche
+  (Live-Werte und Ereignisse der letzten 15 min), höchstens 6 Gründe; `unknown`, wenn
+  noch keine Daten da sind.
+- **`GET /api/server-pings`** – je Ping-/Wächter-Ziel: `label, ip, samples,
+  current_ms, avg_ms, max_ms, loss_percent, level, warn_ms, crit_ms`.
+- **`GET /api/history?minutes=`** – Ping-Verlauf je Ziel (1 bis 43 200 min, Standard 1440).
+- **`GET /api/heatmap?days=`** – Warnungen/kritische Ereignisse nach Wochentag × Stunde
+  (1–90 Tage, Standard 30), Modell `HeatmapOut`.
+- **`POST /api/mark`** – v1-Marker (`{"note": "..."}`), erzeugt ein `user_marker`-Ereignis.
+  Der 2.0-Marker mit Analyse ist `POST /api/v2/mark` (P3).
+- **`GET /api/version`** – `VersionOut` (`current`, `latest`, `update_available`, `release_url`).
+- **`GET /api/v2/meta/floors`** – `["Keller", "EG", "1.OG", "2.OG"]`.
+
+#### `GET /api/v2/meta/categories`
+
+Alle Kategorien, Severities, Bereiche und Quellen aus `ncommon/categories.py`
+(gekürzt):
+
+```json
+{
+  "categories": {
+    "packet_loss": {"label": "Paketverlust", "area": "agents", "toggle": "monitor_agents"},
+    "lan_saturation": {"label": "LAN-Auslastung", "area": "lan", "toggle": "monitor_lan_throughput"},
+    "diagnosis": {"label": "Diagnose", "area": "system", "toggle": null}
+  },
+  "severities": {"critical": "KRITISCH", "warning": "Warnung", "info": "Hinweis"},
+  "areas": {"agents": "Agenten", "lan": "LAN", "wlan": "WLAN", "gateway": "Gateway",
+            "internet": "Internet-Kontext", "system": "System", "user": "Nutzer"},
+  "sources": {"agent": "Agent", "server": "Server", "unifi": "UniFi", "user": "Nutzer",
+              "diagnosis": "Diagnose", "bridge": "Speed-Monitor", "system": "System"}
+}
+```
+
+### 5.3 Admin
+
+- **Einstellungen lesen/schreiben:** `PUT` nimmt ein Teil-Objekt. Jeder bekannte
+  Schlüssel wird gegen `nc/settings/schema.py` geprüft (alles oder nichts);
+  unbekannte Schlüssel werden ignoriert. `null` oder `""` bedeutet „nicht ändern“
+  (leere Eingabe überschreibt weder Empfehlung noch Passwort). Geheimnisse
+  (`secret=True`) erscheinen in Antworten nur als `true/false`.
+- **`settings/schema`** liefert `{"groups": {key: label}, "settings": [{key, type,
+  default, group, label, secret, threshold, advanced, choices, min, max, unit, help}]}`;
+  bei Geheimnissen ist `default` immer `false`. Grundlage der neuen
+  Einstellungen-Seite (P8).
+- **Export** `{"nightmarecatcher_settings": {...}, "floor_map": {mac: {"floor", "source"}},
+  "exported_at", "app_version"}` – enthält Geheimnisse im Klartext.
+  **Import** nimmt dasselbe Format; nur bekannte Schlüssel werden übernommen.
+- **`floor-map`**: `{mac: floor}` – setzt Etagen manuell (`source = "manual"`);
+  `null`/`""` speichert „bewusst nicht zugeordnet“ (übersteuert die Automatik).
+- **`password`**: `{"password": "..."}`, mindestens 6 Zeichen; leer entfernt das Passwort.
+- **`loops`**: Zustand aller Hintergrund-Loops (`LoopStatus`: `name`, `module`,
+  `running`, `restarts`, `last_error`, `last_error_ts`).
+- **`test/mail`**, **`test/unifi`**: Verbindungstest mit den übergebenen (sonst
+  gespeicherten) Werten. Gespeicherte Passwörter gehen nur an den gespeicherten
+  Server/Nutzer. UniFi-Test höchstens alle 30 s.
+
+### 5.4 Übersicht und Störungen (P3)
+
+#### `GET /api/v2/overview`
+
+```json
+{
+  "ts": 1766500100.0,
+  "diagnosis": {
+    "level": "warning",
+    "text": "Wahrscheinlich: AP 1.OG überlastet (Kanalauslastung 88 %)",
+    "cause_rule": "wifi_congestion_ap",
+    "confidence": 0.72,
+    "since_ts": 1766499500.0,
+    "affected": ["AP 1.OG", "PC-Wohnzimmer"],
+    "evidence": [
+      {"kind": "metric", "text": "Kanalauslastung 5 GHz", "event_id": null,
+       "ts": 1766500080.0, "value": 88.0, "unit": "%"},
+      {"kind": "event", "text": "Paketverlust bei PC-Wohnzimmer", "event_id": 812,
+       "ts": 1766500050.0, "value": null, "unit": null}
+    ],
+    "incident_id": 31
+  },
+  "areas": [
+    {"area": "agents", "label": "Agenten", "level": "warning", "reason": "1 Gerät mit Paketverlust"},
+    {"area": "lan", "label": "LAN", "level": "ok", "reason": null},
+    {"area": "wlan", "label": "WLAN", "level": "warning", "reason": "AP 1.OG ausgelastet"},
+    {"area": "gateway", "label": "Gateway", "level": "ok", "reason": null},
+    {"area": "internet", "label": "Internet-Kontext", "level": "unknown", "reason": "keine Daten vom Speed-Monitor"}
+  ],
+  "open_incidents": [
+    {"id": 31, "opened_ts": 1766499500.0, "closed_ts": null, "status": "open",
+     "title": "WLAN 1.OG ausgelastet", "cause_rule": "wifi_congestion_ap", "confidence": 0.72,
+     "scope": {"floor": "1.OG", "aps": ["aa:bb:cc:dd:ee:01"]}, "event_count": 6}
+  ],
+  "floors": [
+    {"floor": "EG", "level": "ok", "devices": 3, "problems": 0, "reason": null},
+    {"floor": "1.OG", "level": "warning", "devices": 2, "problems": 1, "reason": "AP 1.OG ausgelastet"}
+  ]
+}
+```
+
+`areas[].area` ist fest: `agents` | `lan` | `wlan` | `gateway` | `internet`.
+`evidence[].kind`: `event` | `metric` | `traceroute` | `rule`.
+
+#### `GET /api/v2/incidents?range=&status=`
+
+`IncidentListOut` = `{"items": [IncidentSummary, ...], "total": n}`. `status` optional
+`open` | `closed`.
+
+#### `GET /api/v2/incidents/{incident_id}`
+
+`IncidentDetailOut` = alle Felder von `IncidentSummary` plus `diagnosis`, `events`,
+`traceroutes`:
+
+```json
+{
+  "id": 31,
+  "opened_ts": 1766499500.0,
+  "closed_ts": null,
+  "status": "open",
+  "title": "WLAN 1.OG ausgelastet",
+  "cause_rule": "wifi_congestion_ap",
+  "confidence": 0.72,
+  "scope": {"floor": "1.OG", "aps": ["aa:bb:cc:dd:ee:01"]},
+  "event_count": 2,
+  "diagnosis": {
+    "level": "warning", "text": "Wahrscheinlich: AP 1.OG überlastet", "cause_rule": "wifi_congestion_ap",
+    "confidence": 0.72, "since_ts": 1766499500.0, "affected": ["AP 1.OG"],
+    "evidence": [{"kind": "rule", "text": "Kanalauslastung > 85 % und Verlust bei Clients dieses AP",
+                  "event_id": null, "ts": null, "value": null, "unit": null}],
+    "incident_id": 31
+  },
+  "events": [
+    {"id": 810, "ts": 1766499500.0, "source": "unifi", "severity": "warning", "category": "wifi_congestion",
+     "device_name": "AP 1.OG", "floor": "1.OG", "message": "Kanalauslastung 5 GHz 88 %", "detail": null},
+    {"id": 812, "ts": 1766500050.0, "source": "agent", "severity": "warning", "category": "packet_loss",
+     "device_name": "PC-Wohnzimmer", "floor": "EG", "message": "10 % Paketverlust zu Internet",
+     "detail": {"target": "Internet"}}
+  ],
+  "traceroutes": [
+    {"id": 42, "ts": 1766500020.0, "device_name": "PC-Wohnzimmer", "target": "1.1.1.1", "trigger": "command",
+     "hops": [{"hop": 1, "ip": "192.168.1.1", "host": null, "rtt_ms": [1.1, 0.9, 1.0]}]}
+  ]
+}
+```
+
+#### `POST /api/v2/mark`
+
+Marker „Jetzt ruckelt es“ mit Analyse-Schnappschuss. Body `MarkIn`:
+`{"note": "Videocall hängt", "device_name": "PC-Wohnzimmer"}` (`note` ≤ 200,
+`device_name` optional ≤ 80). Antwort `MarkOut`:
+
+```json
+{
+  "status": "ok",
+  "ts": 1766500100.0,
+  "event_id": 815,
+  "context_count": 4,
+  "incident_id": 31,
+  "commands": [19]
+}
+```
+
+`commands` = IDs der angestoßenen Agent-Aufträge (z. B. Traceroute).
+
+#### `GET /api/v2/patterns?range=`
+
+`PatternsOut`: `range`, `heatmap` (`HeatmapOut`: `days`, `cells[Wochentag Mo=0][Stunde 0..23]`,
+`total`, `max`), `patterns` (`PatternItem`: `text`, `weekdays`, `hour_from`,
+`hour_to`, `floor`, `band`, `category`, `occurrences`, `confidence`).
+
+#### `GET /api/v2/latency/distribution?device=&target=&range=`
+
+`LatencyDistributionOut`: `device`, `target`, `range`, `count`, `p50_ms`, `p95_ms`,
+`p99_ms`, `max_ms`, `loss_percent`, `histogram` (`[{"le_ms": obere Grenze, "count"}]`).
+
+### 5.5 Geräte und Netz (P7)
+
+#### `GET /api/v2/clients`
+
+`ClientListOut` = `{"items": [ClientSummary, ...]}`.
+
+#### `GET /api/v2/clients/{mac}?range=`
+
+```json
+{
+  "client": {
+    "mac": "11:22:33:44:55:66", "name": "PC-Wohnzimmer", "ip": "192.168.1.42",
+    "is_wired": false, "is_agent": true,
+    "ap_mac": "aa:bb:cc:dd:ee:01", "ap_name": "AP 1.OG",
+    "switch_mac": null, "switch_name": null, "switch_port": null,
+    "floor": "EG", "first_seen": 1765000000.0, "last_seen": 1766500090.0, "is_known": true,
+    "rssi": -61, "band": "5", "latency_p95_ms": 21.5, "level": "ok"
+  },
+  "range": "24h",
+  "samples": [
+    {"ts": 1766500000.0, "rssi": -61, "channel": 36, "band": "5", "bssid": "aa:bb:cc:dd:ee:01",
+     "tx_rate_mbps": 866.7, "source": "agent"}
+  ],
+  "latency": [
+    {"device": "PC-Wohnzimmer", "target": "Internet", "range": "24h", "count": 1440,
+     "p50_ms": 15.2, "p95_ms": 21.5, "p99_ms": 48.0, "max_ms": 130.0, "loss_percent": 0.4,
+     "histogram": [{"le_ms": 10, "count": 120}, {"le_ms": 20, "count": 1180}, {"le_ms": 50, "count": 132},
+                   {"le_ms": 200, "count": 8}]}
+  ],
+  "roams": [
+    {"ts": 1766490000.0, "from_ap": "AP EG", "to_ap": "AP 1.OG"}
+  ],
+  "events": []
+}
+```
+
+`samples[].source`: `agent` | `unifi`.
+
+#### `GET /api/v2/topology`
+
+Netzplan als flache Knotenliste mit `parent` (Gateway → Switches → APs → Clients).
+`id` = MAC oder `agent:<name>`; `type`: `gateway` | `switch` | `ap` | `client` |
+`agent` | `unknown`.
+
+```json
+{
+  "ts": 1766500100.0,
+  "nodes": [
+    {"id": "aa:bb:cc:00:00:01", "name": "UDM Pro", "type": "gateway", "parent": null, "port": null,
+     "floor": "Keller", "level": "ok", "utilization_pct": null, "detail": {}},
+    {"id": "aa:bb:cc:00:00:02", "name": "Switch EG", "type": "switch", "parent": "aa:bb:cc:00:00:01",
+     "port": 2, "floor": "EG", "level": "ok", "utilization_pct": 12.5, "detail": {"model": "USW-Lite-8-PoE"}},
+    {"id": "aa:bb:cc:dd:ee:01", "name": "AP 1.OG", "type": "ap", "parent": "aa:bb:cc:00:00:02",
+     "port": 5, "floor": "1.OG", "level": "warning", "utilization_pct": 3.1, "detail": {}},
+    {"id": "agent:PC-Wohnzimmer", "name": "PC-Wohnzimmer", "type": "agent", "parent": "aa:bb:cc:dd:ee:01",
+     "port": null, "floor": "EG", "level": "ok", "utilization_pct": null, "detail": {}}
+  ]
+}
+```
+
+`utilization_pct` ist im Modell nicht näher festgelegt; laut Konzept (Abschnitt 10)
+dient es dazu, die Topologie-Linien nach Auslastung einzufärben (Quelle:
+`lan_throughput`, Uplink des Knotens).
+
+### 5.6 Interner Durchsatz (P2)
+
+Tachos für Switches, Ports und APs im Heimnetz. WAN-Durchsatz liegt beim Speed-Monitor.
+
+#### `GET /api/v2/lan/throughput?range=&scope=`
+
+Query: `range` (Standard `24h`), `scope` = `uplinks` (Standard, nur Geräte-Uplinks) |
+`all` (zusätzlich aktive Ports). `source`: `legacy` (alte API `stat/device`) |
+`integration` (Integration API, nur Uplinks) | `none`. `port_idx: null` = Uplink des
+Geräts. `history` höchstens 120 Punkte. Auslastung = `max(rx_bps, tx_bps) / (link_mbps · 10⁶) · 100`
+(siehe `repo_lan_throughput.utilization_pct`); ohne `link_mbps` ist
+`utilization_pct = null`. Ampel nach `lan_util_warn_pct` / `lan_util_crit_pct`.
+
+```json
+{
+  "ts": 1766500100.0,
+  "source": "legacy",
+  "items": [
+    {"device_mac": "aa:bb:cc:00:00:02", "device_name": "Switch EG", "device_type": "usw",
+     "floor": "EG", "port_idx": null, "port_name": "Uplink", "is_uplink": true,
+     "link_mbps": 1000, "rx_bps": 125000000, "tx_bps": 18000000,
+     "utilization_pct": 12.5, "level": "ok",
+     "history": [{"ts": 1766500000.0, "rx_bps": 118000000, "tx_bps": 17500000},
+                 {"ts": 1766500030.0, "rx_bps": 125000000, "tx_bps": 18000000}]},
+    {"device_mac": "aa:bb:cc:dd:ee:01", "device_name": "AP 1.OG", "device_type": "uap",
+     "floor": "1.OG", "port_idx": null, "port_name": "Uplink", "is_uplink": true,
+     "link_mbps": null, "rx_bps": 4000000, "tx_bps": 31000000,
+     "utilization_pct": null, "level": "unknown", "history": []}
+  ]
+}
+```
+
+#### `GET /api/v2/lan/throughput/{device_mac}?range=`
+
+Gleiches Schema (`LanThroughputOut`), alle aktiven Ports dieses Geräts plus Uplink.
+
+### 5.7 Brücke zum Speed-Monitor (P4)
+
+#### `POST /api/v2/bridge/webhook`
+
+Empfängt den Webhook des Speed-Monitors. Geschützt durch das Token aus der
+Einstellung `bridge_webhook_token` (wie es übertragen wird, legt P4 fest und
+ergänzt es hier). Body `BridgeWebhookIn`, zusätzliche Felder sind erlaubt:
+
+```json
+{
+  "title": "WAN langsam",
+  "message": "Download 120 Mbit/s statt 1000 Mbit/s",
+  "wan": "WAN1",
+  "level": "warning",
+  "content": {"down_mbps": 120.4, "up_mbps": 48.0},
+  "source": "udm-wan-speed-monitor"
+}
+```
+
+Antwort `StatusOut`: `{"status": "ok"}`
+
+#### `GET /api/v2/home-health`
+
+Ampel „Heimnetz“ für den Speed-Monitor.
+
+```json
+{
+  "level": "warning",
+  "label": "Heimnetz",
+  "text": "WLAN 1.OG ausgelastet",
+  "reasons": ["AP 1.OG: Kanalauslastung 88 %", "PC-Wohnzimmer: Paketverlust"],
+  "open_incidents": 1,
+  "incidents": [{"id": 31, "title": "WLAN 1.OG ausgelastet", "opened_ts": 1766499500.0}],
+  "ts": 1766500100.0,
+  "version": "v2.0.0-dev"
+}
+```
+
+---
+
+## 6. Modell-Index (`server/nc/api/models.py`)
+
+| Bereich | Modelle |
+|---|---|
+| Allgemein | `NotImplementedOut`, `StatusOut`, `ResultOut`, `EventOut`, `EventWithRelatedOut` |
+| Ingest | `MeasurementIn`, `EventIn`, `ReportIn`, `ReportOut`, `AgentCommand`, `AgentCommandsOut`, `AgentCommandCreateIn`, `AgentCommandCreateOut`, `AgentCommandResultIn`, `TracerouteHop`, `TracerouteIn`, `TracerouteOut`, `TracerouteCreatedOut` |
+| Übersicht/Störungen (P3) | `Evidence`, `Diagnosis`, `AreaHealth`, `IncidentSummary`, `FloorTile`, `OverviewOut`, `IncidentListOut`, `IncidentDetailOut`, `MarkIn`, `MarkOut` |
+| Geräte (P7) | `ClientSummary`, `ClientListOut`, `ClientSample`, `RoamEntry`, `LatencyBucket`, `LatencyDistributionOut`, `ClientDetailOut` |
+| Netz (P7) | `UnifiDeviceOut`, `TopologyNode`, `TopologyOut` |
+| Interner Durchsatz (P2) | `LanThroughputPoint`, `LanThroughputItem`, `LanThroughputOut` |
+| Muster (P3) | `HeatmapOut`, `PatternItem`, `PatternsOut` |
+| Brücke (P4) | `BridgeWebhookIn`, `HomeHealthIncident`, `HomeHealthOut` |
+| Meta/Basis | `CategoryMeta`, `CategoriesOut`, `VersionOut`, `HealthSummaryOut`, `LoopStatus`, `AdminStatusOut`, `SettingsErrorOut` |
+
+Typen: `Level = ok|warning|critical|unknown`, `Severity = info|warning|critical`,
+`Range = 5m|1h|24h|7d|30d`.

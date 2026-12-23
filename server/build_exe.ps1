@@ -5,6 +5,9 @@
 .venv\Scripts\python -m pip install pyinstaller
 .venv\Scripts\pyinstaller --noconfirm --onefile --windowed --name NightmareCatcher-Server `
     --add-data "static;static" `
+    --paths ..\common `
+    --collect-submodules nc `
+    --collect-submodules ncommon `
     --collect-submodules uvicorn `
     --collect-submodules pystray `
     run.py

@@ -16,10 +16,12 @@ import os
 import sys
 import threading
 import webbrowser
+import logging
 
 import uvicorn
 
-from config import load_config
+import nc  # noqa: F401 - hängt common/ in sys.path ein
+from nc.core.config import load_config
 
 
 def main() -> None:
@@ -38,14 +40,16 @@ def main() -> None:
     if "--no-browser" not in sys.argv:
         threading.Timer(1.5, webbrowser.open, args=(url,)).start()
 
-    from main import app
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from nc.app import create_app
+    app = create_app(cfg)
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.server.host, port=cfg.server.port))
 
     use_tray = "--no-tray" not in sys.argv
     if use_tray:
         try:
             import pystray
-            from tray_icon import make_icon_image
+            from ncommon.tray import make_icon_image
         except Exception:
             use_tray = False
 

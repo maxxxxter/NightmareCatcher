@@ -1,0 +1,117 @@
+"""Tabellen lan_throughput (Rohwerte, 3 Tage) und lan_throughput_5m (5-min-Verdichtung, 30 Tage).
+
+Interner Durchsatz in Bit/s je Gerät; port_idx None = Uplink des Geräts.
+Auslastung = max(rx, tx) / (link_mbps * 1e6) - ohne link_mbps keine Prozentangabe.
+"""
+from __future__ import annotations
+
+import time
+from typing import Optional
+
+from nc.db import repo_settings
+from nc.db.conn import query, tx
+
+BUCKET = 300
+_MARK_KEY = "_lan_throughput_5m_until"
+
+
+def insert(samples: list[dict], ts: Optional[float] = None) -> None:
+    """samples: [{"device_mac", "port_idx" (None=Uplink), "rx_bps", "tx_bps", "link_mbps"}]"""
+    now = ts or time.time()
+    with tx() as c:
+        c.executemany(
+            "INSERT INTO lan_throughput (ts, device_mac, port_idx, rx_bps, tx_bps, link_mbps) VALUES (?, ?, ?, ?, ?, ?)",
+            [(s.get("ts", now), s["device_mac"], s.get("port_idx"), s.get("rx_bps"), s.get("tx_bps"),
+              s.get("link_mbps")) for s in samples],
+        )
+
+
+def utilization_pct(rx_bps: Optional[float], tx_bps: Optional[float], link_mbps: Optional[float]) -> Optional[float]:
+    if not link_mbps or link_mbps <= 0 or (rx_bps is None and tx_bps is None):
+        return None
+    return round(max(rx_bps or 0, tx_bps or 0) / (link_mbps * 1e6) * 100, 1)
+
+
+def latest(device_mac: Optional[str] = None, uplinks_only: bool = False) -> list[dict]:
+    """Letzter Wert je (Gerät, Port)."""
+    sql = """SELECT t.* FROM lan_throughput t
+             JOIN (SELECT device_mac, IFNULL(port_idx, -1) AS p, MAX(ts) AS m
+                   FROM lan_throughput GROUP BY device_mac, p) l
+             ON t.device_mac = l.device_mac AND IFNULL(t.port_idx, -1) = l.p AND t.ts = l.m"""
+    where, params = [], []
+    if device_mac:
+        where.append("t.device_mac = ?")
+        params.append(device_mac)
+    if uplinks_only:
+        where.append("t.port_idx IS NULL")
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    return [dict(r) for r in query(sql, tuple(params))]
+
+
+def query_range(device_mac: str, port_idx: Optional[int], since_ts: float, until_ts: Optional[float] = None,
+                max_points: int = 120) -> list[dict]:
+    """Verlauf eines Uplinks/Ports, höchstens max_points Punkte {"ts", "rx_bps", "tx_bps"}.
+    Nutzt Rohwerte, wo vorhanden, sonst die 5-min-Verdichtung (ältere Zeiträume)."""
+    until_ts = until_ts or time.time()
+    port_sql = "port_idx IS NULL" if port_idx is None else "port_idx = ?"
+    pp: tuple = () if port_idx is None else (port_idx,)
+    raw = query(f"SELECT ts, rx_bps, tx_bps FROM lan_throughput WHERE device_mac = ? AND {port_sql} "
+                f"AND ts >= ? AND ts <= ? ORDER BY ts", (device_mac, *pp, since_ts, until_ts))
+    rows = [dict(r) for r in raw]
+    first_raw = rows[0]["ts"] if rows else until_ts
+    if first_raw - since_ts > BUCKET:
+        old = query(f"SELECT ts, rx_avg_bps AS rx_bps, tx_avg_bps AS tx_bps FROM lan_throughput_5m "
+                    f"WHERE device_mac = ? AND {port_sql} AND ts >= ? AND ts < ? ORDER BY ts",
+                    (device_mac, *pp, since_ts, first_raw))
+        rows = [dict(r) for r in old] + rows
+    return _downsample(rows, since_ts, until_ts, max_points)
+
+
+def _downsample(rows: list[dict], since_ts: float, until_ts: float, max_points: int) -> list[dict]:
+    if len(rows) <= max_points:
+        return rows
+    step = max((until_ts - since_ts) / max_points, 1)
+    buckets: dict[int, list[dict]] = {}
+    for r in rows:
+        buckets.setdefault(min(int((r["ts"] - since_ts) / step), max_points - 1), []).append(r)
+    out = []
+    for idx in sorted(buckets):
+        b = buckets[idx]
+        rx = [x["rx_bps"] for x in b if x["rx_bps"] is not None]
+        txv = [x["tx_bps"] for x in b if x["tx_bps"] is not None]
+        out.append({"ts": round(since_ts + idx * step), "rx_bps": sum(rx) / len(rx) if rx else None,
+                    "tx_bps": sum(txv) / len(txv) if txv else None})
+    return out
+
+
+def compact(now: Optional[float] = None) -> int:
+    """Verdichtet alle abgeschlossenen 5-min-Buckets seit dem letzten Lauf. Gibt die Anzahl neuer Zeilen zurück."""
+    now = now or time.time()
+    until = (int(now) // BUCKET) * BUCKET           # nur abgeschlossene Buckets
+    start = repo_settings.get(_MARK_KEY)
+    if start is None:
+        row = query("SELECT MIN(ts) AS m FROM lan_throughput")[0]
+        if row["m"] is None:
+            return 0
+        start = (int(row["m"]) // BUCKET) * BUCKET
+    if until <= start:
+        return 0
+    with tx() as c:
+        cur = c.execute(
+            f"""INSERT INTO lan_throughput_5m
+                (ts, device_mac, port_idx, rx_avg_bps, tx_avg_bps, rx_max_bps, tx_max_bps, link_mbps)
+                SELECT CAST(ts / {BUCKET} AS INTEGER) * {BUCKET} AS b, device_mac, port_idx,
+                       AVG(rx_bps), AVG(tx_bps), MAX(rx_bps), MAX(tx_bps), MAX(link_mbps)
+                FROM lan_throughput WHERE ts >= ? AND ts < ?
+                GROUP BY b, device_mac, port_idx""", (start, until))
+        added = cur.rowcount
+    repo_settings.set(_MARK_KEY, until)
+    return added
+
+
+def prune(raw_before_ts: float, compact_before_ts: float, now: Optional[float] = None) -> None:
+    compact(now)
+    with tx() as c:
+        c.execute("DELETE FROM lan_throughput WHERE ts < ?", (raw_before_ts,))
+        c.execute("DELETE FROM lan_throughput_5m WHERE ts < ?", (compact_before_ts,))
