@@ -426,3 +426,15 @@ def test_measure_now_queue_capped(make_core, server):
         core.handle_command({"id": 200 + i, "kind": "measure_now", "payload": {}})
     assert len(core._pending_measure) == agent_mod.MAX_PENDING_MEASURE
     assert server.bodies(f"/api/v2/agent/commands/{200 + agent_mod.MAX_PENDING_MEASURE}/result")
+
+
+def test_rate_limited_token_is_buffered_not_dropped(make_core, server, tmp_path):
+    box = Outbox(tmp_path / "o.db")
+    server.status["/api/report"] = 429
+    core = make_core(outbox=box)
+    core.cycle()
+    assert box.count() == 1 and core.status["server"] == "auth"
+    server.status.clear()
+    core.cycle()
+    assert box.count() == 0
+    box.close()

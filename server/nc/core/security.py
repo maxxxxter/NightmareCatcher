@@ -7,6 +7,10 @@
   nicht betroffen; geprüft wird nur, wenn ein Header vorhanden ist.
 - Alle Antworten verbieten das Einbetten in fremde Seiten (Clickjacking):
   ``X-Frame-Options: DENY`` und ``Content-Security-Policy: frame-ancestors 'none'``.
+- Anfrage-Körper sind begrenzt (413): allgemein 512 KB, ``POST /api/report``
+  2 MB. Ein Report hat höchstens 50 Messungen und 50 Ereignisse (je 2000 Zeichen
+  Text und 4 KB detail); der Agent schickt Zwischengespeichertes einzeln nach,
+  so bleibt auch die Nachlieferung weit unter der Grenze.
 """
 from __future__ import annotations
 
@@ -14,6 +18,8 @@ import json
 from typing import Optional
 from urllib.parse import urlsplit
 
+MAX_BODY_BYTES = 512 * 1024
+BODY_LIMITS = {"/api/report": 2 * 1024 * 1024}
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 SECURITY_HEADERS = (
@@ -76,6 +82,10 @@ async def _send_json(send, status: int, detail: str, extra: tuple = ()) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
+def body_limit(path: str) -> int:
+    return BODY_LIMITS.get(path, MAX_BODY_BYTES)
+
+
 class SecurityMiddleware:
     def __init__(self, app):
         self.app = app
@@ -90,6 +100,40 @@ class SecurityMiddleware:
             await _send_json(send, 403, reason)
             return
 
+        limit = body_limit(scope.get("path", ""))
+        try:
+            declared = int(headers.get("content-length", "0") or 0)
+        except ValueError:
+            declared = 0
+        too_large = f"Anfrage zu groß (höchstens {limit // 1024} KB)."
+        if declared > limit:
+            await _send_json(send, 413, too_large)
+            return
+
+        app_receive = receive
+        if scope.get("method", "").upper() in WRITE_METHODS:
+            # Körper vorab lesen (die Grenzen sind klein) und mitzählen - auch ohne
+            # Content-Length (chunked). Danach dem Endpunkt unverändert weiterreichen.
+            chunks, received = [], 0
+            while True:
+                message = await receive()
+                if message["type"] != "http.request":
+                    return  # Client hat abgebrochen
+                body = message.get("body", b"")
+                received += len(body)
+                if received > limit:
+                    await _send_json(send, 413, too_large)
+                    return
+                chunks.append(body)
+                if not message.get("more_body", False):
+                    break
+            replay = [{"type": "http.request", "body": b"".join(chunks), "more_body": False}]
+
+            async def app_receive():
+                if replay:
+                    return replay.pop()
+                return await receive()
+
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
                 existing = {k.lower() for k, _ in message.get("headers") or []}
@@ -98,4 +142,4 @@ class SecurityMiddleware:
                     (k, v) for k, v in SECURITY_HEADERS if k not in existing]
             await send(message)
 
-        await self.app(scope, receive, send_with_headers)
+        await self.app(scope, app_receive, send_with_headers)

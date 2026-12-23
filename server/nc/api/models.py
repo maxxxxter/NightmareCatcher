@@ -10,6 +10,7 @@ Latenzen in ms (*_ms), Anteile in Prozent (*_pct / *_percent), Ampel `level`
 """
 from __future__ import annotations
 
+import json
 from typing import Any, Literal, Optional
 
 from ncommon.categories import AGENT_CATEGORIES
@@ -85,11 +86,26 @@ class MeasurementIn(_Model):
     jitter_ms: Optional[float] = None
 
 
+# Freie dict-Felder von Agenten: serialisiert höchstens so viele Zeichen.
+MAX_DETAIL_CHARS = 4096
+
+
+def _limit_json(v: Optional[dict], what: str) -> Optional[dict]:
+    if v is not None and len(json.dumps(v, default=str)) > MAX_DETAIL_CHARS:
+        raise ValueError(f"{what} zu groß (höchstens {MAX_DETAIL_CHARS} Zeichen als JSON)")
+    return v
+
+
 class EventIn(_Model):
     severity: Severity
     category: str
     message: str = Field(max_length=2000)
     detail: Optional[dict] = None
+
+    @field_validator("detail")
+    @classmethod
+    def _detail_size(cls, v: Optional[dict]) -> Optional[dict]:
+        return _limit_json(v, "detail")
 
     @field_validator("category")
     @classmethod
@@ -176,12 +192,18 @@ class AgentCommandResultIn(_Model):
     device_name: str = Field(min_length=1, max_length=80)
     result: Optional[dict] = None
 
+    @field_validator("result")
+    @classmethod
+    def _result_size(cls, v: Optional[dict]) -> Optional[dict]:
+        return _limit_json(v, "result")
+
 
 class TracerouteHop(_Model):
     hop: int = Field(ge=1, le=64)
-    ip: Optional[str] = None
-    host: Optional[str] = None
-    rtt_ms: list[Optional[float]] = Field(default=[], description="je Versuch, None = Zeitüberschreitung")
+    ip: Optional[str] = Field(default=None, max_length=64)
+    host: Optional[str] = Field(default=None, max_length=255)
+    rtt_ms: list[Optional[float]] = Field(default=[], max_length=10,
+                                          description="je Versuch, None = Zeitüberschreitung")
 
 
 class TracerouteIn(_Model):

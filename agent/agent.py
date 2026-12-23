@@ -173,6 +173,9 @@ def _post(client: httpx.Client, url: str, path: str, payload: dict, headers: dic
     resp = client.post(f"{url}{path}", json=payload, headers=headers)
     if resp.status_code in (401, 403):
         raise AuthError(f"HTTP {resp.status_code}")
+    if resp.status_code == 429:
+        # Server sperrt nach falschen Tokens kurz: Meldung behalten, nicht verwerfen.
+        raise AuthError("HTTP 429, zu viele Fehlversuche")
     if 400 <= resp.status_code < 500:
         log(f"[{time.strftime('%H:%M:%S')}] Server lehnt Meldung an {path} ab "
             f"(HTTP {resp.status_code}) - verworfen")
