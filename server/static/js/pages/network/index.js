@@ -247,13 +247,30 @@ function renderDetail() {
   S.detailSlot.hidden = false;
   if (S.detail && !same(S.detail.mac, S.sel)) destroyDetail();
   if (!S.detail) buildDetail(S.sel);
-  const D = S.detail;
+  let D = S.detail;
   const node = findNode(S.sel);
   const dev = findUnifi(S.sel);
   const portErr = errorOf(S.meta, 'port');
   const { items, loaded } = detailItems();
   const uplinkFromList = uplinks().find(i => same(i.device_mac, S.sel)) || null;
   const uplink = items.find(i => i.port_idx == null) || uplinkFromList;
+
+  // Unbekannte MAC (Adresse von Hand, Gerät inzwischen weg): klarer Hinweis statt leerer Karte.
+  const notFound = !node && !dev && !uplink && portErr && portErr.status === 404;
+  if (notFound) {
+    if (!D.notFound) {
+      D.notFound = true;
+      if (D.chart) { D.chart.destroy(); D.chart = null; }
+      D.card.update({ title: 'Gerät nicht gefunden', subtitle: S.sel, status: { level: 'unknown', label: 'unbekannt' } });
+      D.card.setBody(createEmpty({
+        icon: 'empty', title: 'Gerät nicht gefunden',
+        text: `Zu ${S.sel} kennt der Server weder ein UniFi-Gerät noch Durchsatzwerte. Vielleicht ist die Adresse veraltet.`,
+        action: { label: 'Schließen', onClick: () => S.ctx.navigate('network', [], S.ctx.route.query) },
+      }).el);
+    }
+    return;
+  }
+  if (D.notFound) { destroyDetail(); buildDetail(S.sel); D = S.detail; }
   const ports = items.filter(i => i.port_idx != null).sort((a, b) => a.port_idx - b.port_idx);
   const type = node ? node.type : (dev ? ({ usw: 'switch', uap: 'ap' }[dev.device_type] || (GATEWAY_TYPES.has(dev.device_type) ? 'gateway' : 'unknown')) : (uplink ? ({ usw: 'switch', uap: 'ap' }[uplink.device_type] || 'unknown') : 'unknown'));
   const sig = JSON.stringify([S.sel, S.port, node, dev, items, uplinkFromList, loaded, portErr && portErr.status]);
