@@ -75,3 +75,28 @@ def test_saved_key_never_sent_to_other_controller(fakes, clients):
     r = local.post("/api/v2/admin/test/unifi", json={"unifi_controller_url": "https://evil.example"}).json()
     assert r["success"] is False and calls["integration"] == [] and calls["legacy"] == []
     assert r["integration"]["skipped"] is True
+
+
+def test_saved_secrets_not_used_when_verify_ssl_switched_off(fakes, clients):
+    from nc.settings import store
+    admin, calls, _ = fakes
+    _, local = clients
+    store.update({"unifi_controller_url": "https://192.168.1.1", "unifi_username": "ro", "unifi_password": "pw",
+                  "unifi_api_key": "key-123", "unifi_verify_ssl": True})
+    r = local.post("/api/v2/admin/test/unifi", json={"unifi_verify_ssl": False}).json()
+    assert calls["legacy"] == [] and calls["integration"] == []
+    assert r["legacy"]["skipped"] and r["integration"]["skipped"]
+    # gleiche Einstellung (oder strenger) nutzt die gespeicherten Geheimnisse weiter
+    admin._last_unifi_test_ts = 0
+    local.post("/api/v2/admin/test/unifi", json={"unifi_verify_ssl": "true"})
+    assert calls["integration"] == [("https://192.168.1.1", "key-123")]
+
+
+def test_saved_secrets_used_when_verify_ssl_switched_on(fakes, clients):
+    from nc.settings import store
+    _, calls, _ = fakes
+    _, local = clients
+    store.update({"unifi_controller_url": "https://192.168.1.1", "unifi_api_key": "key-123",
+                  "unifi_verify_ssl": False})
+    local.post("/api/v2/admin/test/unifi", json={"unifi_verify_ssl": True})
+    assert calls["integration"] == [("https://192.168.1.1", "key-123")]
