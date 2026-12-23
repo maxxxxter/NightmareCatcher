@@ -37,7 +37,10 @@ werden. Jede Änderung an `models.py`, `_contract.py` oder dieser Datei gehört 
 | Endpunkt laut Vertrag, aber noch nicht umgesetzt | 501 | `NotImplementedOut` (siehe unten) |
 | Admin: kein Passwort vergeben, Zugriff nicht lokal | 403 | `{"detail": "..."}` |
 | Admin: Passwort fehlt/falsch · Agent-Token fehlt/falsch | 401 | `{"detail": "..."}` |
-| Admin: zu viele Fehlversuche | 429 | `{"detail": "Zu viele falsche Passwörter. Bitte N s warten."}`, Header `Retry-After` |
+| Admin/Agent: zu viele Fehlversuche | 429 | `{"detail": "Zu viele falsche Passwörter. Bitte N s warten."}` bzw. `… Agent-Tokens …`, Header `Retry-After` |
+| Schreibende Anfrage von fremder Webseite (Origin/Sec-Fetch-Site) | 403 | `{"detail": "Anfrage von einer fremden Webseite … abgewiesen."}` |
+| Anfragekörper zu groß | 413 | `{"detail": "Anfrage zu groß (höchstens N KB)."}` |
+| Zu viele offene Agent-Aufträge für ein Gerät | 429 | `{"detail": "Schon 20 offene Aufträge für dieses Gerät."}`, Header `Retry-After` |
 | Agent-Auftrag unbekannt oder schon erledigt | 404 | `{"detail": "Auftrag unbekannt oder schon erledigt."}` |
 
 ```json
@@ -62,13 +65,19 @@ Umsetzung: `server/nc/core/auth.py`.
 
 - **Lokal** (Client-Adresse `127.0.0.1`, `::1` oder `localhost`) ist immer erlaubt –
   **aber nur**, wenn keiner der Proxy-Header `Forwarded`, `X-Forwarded-For`,
-  `X-Real-IP` gesetzt ist.
+  `X-Real-IP` gesetzt ist **und** der `Host`-Header `localhost`, `127.0.0.1` oder
+  `[::1]` (beliebiger Port) lautet. Das verhindert DNS-Rebinding: Eine fremde Webseite,
+  deren Name auf 127.0.0.1 zeigt, schickt ihren eigenen Namen als `Host` und gilt
+  damit nicht als lokal. Das Dashboard am Server-PC daher über
+  `http://localhost:<port>` bzw. `http://127.0.0.1:<port>` öffnen (so startet es auch
+  das Tray-Symbol).
 - **Von anderen Geräten** nur mit Header `X-Admin-Password`, **URL-kodiert**
   (Header erlauben nur ASCII; der Server dekodiert mit `unquote`).
 - Ist kein Admin-Passwort vergeben, wird jeder nicht-lokale Zugriff mit **403** abgewiesen.
 - Falsches/fehlendes Passwort → **401**. Nach **5 Fehlversuchen in 5 Minuten** je
   Client-Adresse → **429** mit `Retry-After` bis zum Ende des Fensters. Ein richtiges
-  Passwort setzt den Zähler zurück.
+  Passwort setzt den Zähler zurück. Ein fehlender oder leerer Header ist 401, zählt
+  aber **nicht** als Fehlversuch (Neuladen der Seite sperrt nicht).
 - Das Passwort liegt nur als PBKDF2-Hash (Schlüssel `admin_password_hash`) in der
   Settings-Tabelle und ist kein Teil von Export/Import.
 - `GET /api/v2/admin/status` meldet `password_set`, `local`, `agent_token_set`.
@@ -81,14 +90,61 @@ Umsetzung: `server/nc/core/auth.py`.
   String behält das Token, siehe 5.3).
 - Der Agent schickt das Token als `X-Agent-Token: <token>` **oder**
   `Authorization: Bearer <token>`. Falsch/fehlend → **401**.
+- Falsche Tokens zählen wie falsche Admin-Passwörter (eigener Zähler je
+  Client-Adresse): nach **5 Fehlversuchen in 5 Minuten** → **429** mit `Retry-After`.
+  Ein fehlendes Token (alter Agent) zählt nicht als Fehlversuch. Der Agent behält
+  Meldungen bei 401/403/429 im Zwischenspeicher.
 - Geschützt: `POST /api/report`, `GET /api/v2/agent/commands`,
   `POST /api/v2/agent/commands/{command_id}/result`, `POST /api/v2/traceroute`.
 
 ### Offen
 
-Alle übrigen Endpunkte (Dashboard-Lesepfade, Vertrags-Endpunkte der Pakete,
-`POST /api/v2/agent/commands`) sind ohne Schutz erreichbar, wie das Dashboard selbst.
-Der Bridge-Webhook prüft laut Vertrag ein eigenes Token (`bridge_webhook_token`, P4).
+Alle übrigen Endpunkte (Dashboard-Lesepfade, Vertrags-Endpunkte der Pakete) sind ohne
+Schutz erreichbar, wie das Dashboard selbst. Der Bridge-Webhook prüft laut Vertrag ein
+eigenes Token (`bridge_webhook_token`, P4). `POST /api/v2/agent/commands` braucht seit
+2.0 **Admin** (Oberfläche und Agent nutzen ihn nicht; der Marker legt seine Aufträge
+serverseitig an).
+
+### Browser-Schutz und Größenlimits (`server/nc/core/security.py`)
+
+- **Origin-Prüfung:** Schreibende Anfragen (`POST`, `PUT`, `PATCH`, `DELETE`) mit
+  `Sec-Fetch-Site: cross-site` oder mit einem `Origin`-Header, dessen Host (samt Port)
+  nicht dem `Host`-Header (bzw. `X-Forwarded-Host`) entspricht – auch `Origin: null` –
+  → **403**. Geprüft wird nur, wenn der Header vorhanden ist; Agenten und der
+  Bridge-Webhook schicken keinen und sind nicht betroffen. Lesende Anfragen werden
+  nicht geprüft.
+- **Clickjacking:** Alle Antworten tragen `X-Frame-Options: DENY`,
+  `Content-Security-Policy: frame-ancestors 'none'` und `X-Content-Type-Options: nosniff`.
+- **Body-Limit:** schreibende Anfragen höchstens **512 KB**, `POST /api/report`
+  höchstens **2 MB** (auch ohne `Content-Length`/chunked) → sonst **413**. Der größte
+  gültige Report (50 Messungen, 50 Ereignisse) liegt darunter; der Agent liefert
+  Zwischengespeichertes einzeln nach.
+- **Feldgrenzen:** `EventIn.detail` und `AgentCommandResultIn.result` höchstens
+  4096 Zeichen als JSON; `TracerouteHop.ip` ≤ 64, `host` ≤ 255 Zeichen, `rtt_ms`
+  ≤ 10 Werte, höchstens 64 Hops → sonst **422**.
+- **Auftrags-Payload** (`POST /api/v2/agent/commands`): je `kind` nur bekannte Felder
+  (sonst **422**). `traceroute`: `target` optional, nur IP-Adresse oder Hostname
+  (gleiche Regel wie der Agent, `ncommon.hosts.is_valid_target`: Buchstaben, Ziffern,
+  `.`, `-`, `:`, nicht mit `-` beginnend), `trigger` optional `mark` | `anomaly` |
+  `manual`. `measure_now`: nur `trigger`. Höchstens **20 offene** (nicht erledigte,
+  nicht verfallene) Aufträge je Gerät, sonst **429**. Der Agent startet eine
+  Traceroute zum selben Ziel nicht doppelt und hält höchstens 8 Traceroutes und
+  20 Messaufträge vor.
+- **Ping-Ziele:** `ping_target_local`, `ping_target_internet` und die `host`-Felder von
+  `watch_targets` werden beim Speichern mit derselben Regel geprüft (422);
+  `ncommon.ping` lehnt Ziele mit führendem `-` zusätzlich selbst ab.
+- **Zugriffslog:** `?token=…` (und ähnliche Query-Parameter) schreibt der
+  uvicorn-Zugriffslog nur als `token=***`.
+
+### Betrieb hinter Proxy oder Portweiterleitung
+
+Läuft auf dem Server-PC selbst ein Reverse-Proxy oder eine Portweiterleitung, die
+**keinen** `X-Forwarded-For`-Header setzt, kommen alle Anfragen von `127.0.0.1` – die
+Lokal-Ausnahme gilt dann für jeden, der den Proxy erreicht (der `Host`-Header schützt
+nur, solange der Proxy ihn nicht auf `localhost` umschreibt). In diesem Fall unbedingt
+ein Admin-Passwort setzen und nur Proxys einsetzen, die `X-Forwarded-For` mitschicken;
+für die Origin-Prüfung muss der Proxy den ursprünglichen `Host` weiterreichen oder
+`X-Forwarded-Host` setzen.
 
 ---
 
@@ -105,7 +161,7 @@ gesetzt) oder offen.
 | POST | `/api/report` | Agent | B1 | `ReportOut` |
 | GET | `/api/v2/agent/commands?device=` | Agent | B1 | `AgentCommandsOut` |
 | POST | `/api/v2/agent/commands/{command_id}/result` | Agent | B1 | `StatusOut` |
-| POST | `/api/v2/agent/commands` | offen | B1 | `AgentCommandCreateOut` |
+| POST | `/api/v2/agent/commands` | Admin | B1 | `AgentCommandCreateOut` |
 | POST | `/api/v2/traceroute` | Agent | B1 | `TracerouteCreatedOut` |
 | GET | `/api/v2/traceroutes?range=&device=` | offen | B1 | `list[TracerouteOut]` |
 
@@ -203,12 +259,13 @@ Der Agent baut nie eine eingehende Verbindung auf; er holt Aufträge ab.
      `"command_id": <id>`. Der Server speichert die Traceroute und schließt den
      Auftrag mit `result = {"traceroute_id": <neue id>}`.
 
-`payload` ist im Modell ein freies `dict`; festgelegt sind diese Inhalte (alle Felder
-optional, unbekannte Felder ignoriert der Agent):
+`payload` ist im Modell ein `dict`; festgelegt sind diese Inhalte (alle Felder
+optional; `POST /api/v2/agent/commands` lehnt andere Felder und ungültige Werte mit
+422 ab, siehe 2.; unbekannte Felder ignoriert der Agent):
 
 | `kind` | `payload` | Wer legt an | Was der Agent tut | Ergebnis |
 |---|---|---|---|---|
-| `traceroute` | `{"target": "<Host/IP>", "trigger": "mark" \| "anomaly"}` | P3: Marker (`mark`), neuer Störungsfall (`anomaly`, je Gerät höchstens alle 15 min, Schalter `traceroute_auto`); Admin/Skript über `POST /api/v2/agent/commands` | Traceroute zu `target`; ohne `target` zum ersten Internet-Ziel des Agenten. Ungültiges Ziel → Ergebnis `{"ok": false, "error": "Ungültiges Ziel"}` | `POST /api/v2/traceroute` mit `"trigger": "command"` und `"command_id"`; der Server schließt den Auftrag mit `{"traceroute_id": <id>}` |
+| `traceroute` | `{"target": "<Host/IP>", "trigger": "mark" \| "anomaly" \| "manual"}` | P3: Marker (`mark`), neuer Störungsfall (`anomaly`, je Gerät höchstens alle 15 min, Schalter `traceroute_auto`); Admin/Skript über `POST /api/v2/agent/commands` | Traceroute zu `target`; ohne `target` zum ersten Internet-Ziel des Agenten. Ungültiges Ziel → Ergebnis `{"ok": false, "error": "Ungültiges Ziel"}`; läuft zum Ziel schon eine Traceroute oder ist die Warteschlange voll → `{"ok": false, "error": "Traceroute läuft bereits oder Warteschlange voll"}` | `POST /api/v2/traceroute` mit `"trigger": "command"` und `"command_id"`; der Server schließt den Auftrag mit `{"traceroute_id": <id>}` |
 | `measure_now` | `{}` bzw. `{"trigger": "mark"}` | P3: Marker | sofort einen Messdurchlauf starten (Report wie sonst) | `POST /api/v2/agent/commands/{id}/result` mit `{"ok": <Report angekommen>, "report_ts", "events", "measurements"}` (Anzahl Ereignisse/Messungen des Durchlaufs, siehe `agent/README.md`) |
 
 Unbekannte `kind`-Werte beantwortet der Agent mit `{"ok": false, "error": "Unbekannter Auftrag '<kind>'"}`.
@@ -300,15 +357,16 @@ Query: `device` (Pflicht, 1–80 Zeichen) = `device_name` des Agenten.
 Body `AgentCommandResultIn`: `{"device_name": "PC-Wohnzimmer", "result": {"ok": true}}`
 (`result` frei, optional). Antwort `{"status": "ok"}` oder 404.
 
-#### `POST /api/v2/agent/commands` (offen)
+#### `POST /api/v2/agent/commands` (Admin)
 
 Body `AgentCommandCreateIn`: `device_name`, `kind` (`traceroute` | `measure_now`,
-andere Werte → 422), `payload` (dict). Antwort `{"id": 19}`.
+andere Werte → 422), `payload` (dict, je `kind` geprüft, siehe 2.). Antwort `{"id": 19}`;
+429 bei 20 offenen Aufträgen für das Gerät.
 
 #### `POST /api/v2/traceroute` (Agent)
 
 Body `TracerouteIn`. `trigger`: `anomaly` (Standard) | `command` | `manual`. Höchstens
-64 Hops, `hop` 1–64. `rtt_ms` je Versuch, `null` = Zeitüberschreitung. `ts` wie beim
+64 Hops, `hop` 1–64, `ip` ≤ 64 und `host` ≤ 255 Zeichen, `rtt_ms` ≤ 10 Werte. `rtt_ms` je Versuch, `null` = Zeitüberschreitung. `ts` wie beim
 Report (fehlend/Zukunft → Serverzeit). Der Server speichert die Traceroute, schließt
 bei `command_id` den Auftrag und erzeugt ein Ereignis (Quelle `agent`, Kategorie
 `traceroute`, Severity `info`, `detail = {"traceroute_id", "trigger"}`).
