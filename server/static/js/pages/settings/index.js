@@ -164,6 +164,7 @@ function build(ctx, schema, values, status) {
     const actions = [];
     if (group === 'unifi') body.push(testRow('Verbindung testen', '/api/v2/admin/test/unifi', () => pick(['unifi_controller_url', 'unifi_username', 'unifi_password', 'unifi_site', 'unifi_verify_ssl']), 'Prüft Controller-URL, Nutzer und Passwort mit einem echten Login (höchstens alle 30 s).'));
     if (group === 'mail') body.push(testRow('Test-Mail senden', '/api/v2/admin/test/mail', () => pick([...form.specs.keys()].filter(k => k.startsWith('mail_'))), 'Schickt eine Test-Mail mit den eingegebenen Werten.'));
+    if (group === 'mqtt') body.push(testRow('Zustand jetzt senden', '/api/v2/notify/mqtt/publish', () => pick([...form.specs.keys()].filter(k => k.startsWith('mqtt_'))), 'Schickt den aktuellen Zustand und die Home-Assistant-Discovery sofort an den Broker.'));
     if (group === 'bridge') body.push(bridgeInfo());
     if (group === 'security') body.push(tokenTools());
     if (group === 'lan') body.push(lanPreview());
@@ -264,12 +265,12 @@ function build(ctx, schema, values, status) {
     const btn = h('button', { type: 'button', class: 'btn', onclick: async () => {
       btn.disabled = true; replace(result, createChip({ level: 'info', label: 'läuft …' }).el);
       try {
-        const r = await admin.post('/api/v2/notify/test', { channel, settings: pick([...form.specs.keys()].filter(k => k.startsWith(sg.prefix))) });
+        const r = await admin.post('/api/v2/notify/test', { channel, ...pick([...form.specs.keys()].filter(k => k.startsWith(sg.prefix))) });
         replace(result, createChip({ level: r.success ? 'ok' : 'error', label: r.success ? 'Gesendet' : 'Fehlgeschlagen' }).el, ' ', r.message || '');
       } catch (e) {
         const soon = e.status === 404 || e.status === 405 || e.notImplemented;
         replace(result, createChip({ level: soon ? 'info' : 'error', label: soon ? 'noch nicht verfügbar' : 'Fehler' }).el, ' ',
-          soon ? 'Der Testversand kommt mit dem Benachrichtigungs-Paket. Erst speichern, dann testen.' : e.message);
+          soon ? 'Der Server kennt den Testversand noch nicht (älterer Stand).' : e.message);
       } finally { btn.disabled = false; }
     } }, 'Test senden');
     return h('div', { class: 'pg-settings-test' }, btn, result);

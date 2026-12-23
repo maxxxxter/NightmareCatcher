@@ -81,6 +81,12 @@ async function json(url, opts) { const r = await fetch(BASE + url, opts); return
     await page.click('.pg-settings-bar button:has-text("Verwerfen")');
     assert.strictEqual(await page.locator('[data-key="ping_target_internet"] input').inputValue(), '1.1.1.1');
 
+    // Testversand eines Kanals (P5-Endpunkt): ntfy ohne Thema ist nicht eingerichtet
+    await page.locator('[data-key="notify_ntfy_enabled"] input').check();
+    await page.click('fieldset:has-text("ntfy") button:has-text("Test senden")');
+    await page.waitForSelector('text=nicht vollständig eingerichtet');
+    await page.click('.pg-settings-bar button:has-text("Verwerfen")');
+
     // Alte Adresse /settings führt zur neuen Seite
     await page.goto(`${BASE}/settings`);
     await page.waitForSelector('.pg-settings-section');
