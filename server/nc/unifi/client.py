@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Optional
@@ -7,6 +8,9 @@ from typing import Optional
 import httpx
 
 log = logging.getLogger("nc.unifi")
+
+RELOGIN_MIN_INTERVAL_S = 60.0   # höchstens ein erneuter Login je Minute
+FORBIDDEN_HOLD_S = 1800.0       # Endpunkt mit dauerhaftem 403: so lange ohne Login-Versuch
 
 
 class UnifiLoginError(Exception):
@@ -36,6 +40,14 @@ class UnifiClient:
         # den Zugang dauerhaft blockiert.
         self._login_blocked_until: float = 0.0
         self._last_login_error: str = ""
+        # Erneuter Login nach 401/403 auf Daten-GETs: höchstens einer je
+        # RELOGIN_MIN_INTERVAL_S (gilt damit auch je Abfragedurchlauf, dessen
+        # GETs parallel laufen); Endpunkte, die auch nach frischem Login 403
+        # liefern, bekommen eine Zeit lang gar keinen Login mehr.
+        self._relogin_lock: Optional[asyncio.Lock] = None
+        self._last_relogin: float = 0.0
+        self._login_generation: int = 0
+        self._forbidden_until: dict[str, float] = {}
 
     def _block_login(self, reason: str, seconds: float) -> None:
         self._login_blocked_until = time.time() + seconds
@@ -58,6 +70,7 @@ class UnifiClient:
             raise UnifiLoginError(self._last_login_error)
 
         if resp.status_code == 200:
+            self._login_generation += 1
             self._is_unifi_os = True
             self._csrf_token = resp.headers.get("x-csrf-token") or resp.headers.get("x-updated-csrf-token")
             self._login_blocked_until = 0.0
@@ -72,6 +85,7 @@ class UnifiClient:
                 self._block_login(f"Controller nicht erreichbar: {e}", 30)
                 raise UnifiLoginError(self._last_login_error)
             if resp2.status_code == 200:
+                self._login_generation += 1
                 self._is_unifi_os = False
                 self._login_blocked_until = 0.0
                 log.info("UniFi-Login erfolgreich (klassischer Controller)")
@@ -100,21 +114,51 @@ class UnifiClient:
     def _api_base(self) -> str:
         return f"{self.base}/proxy/network/api" if self._is_unifi_os else f"{self.base}/api"
 
+    def _headers(self) -> dict:
+        return {"x-csrf-token": self._csrf_token} if self._csrf_token else {}
+
     async def _get(self, path: str) -> dict:
         if self._is_unifi_os is None:
             await self._login()
 
-        headers = {"x-csrf-token": self._csrf_token} if self._csrf_token else {}
         url = f"{self._api_base()}{path}"
-        resp = await self._client.get(url, headers=headers)
+        generation = self._login_generation
+        resp = await self._client.get(url, headers=self._headers())
 
         if resp.status_code in (401, 403):
-            await self._login()
-            headers = {"x-csrf-token": self._csrf_token} if self._csrf_token else {}
-            resp = await self._client.get(url, headers=headers)
+            resp = await self._retry_after_auth_error(path, url, resp, generation)
 
         resp.raise_for_status()
         return resp.json()
+
+    async def _retry_after_auth_error(self, path: str, url: str, resp: httpx.Response,
+                                      generation: int) -> httpx.Response:
+        """401/403 auf einem Daten-GET: höchstens ein neuer Login je Minute, nie
+        für Endpunkte, die auch nach frischem Login 403 liefern."""
+        key = path.split("?", 1)[0]
+        now = time.time()
+        if resp.status_code == 403 and self._forbidden_until.get(key, 0) > now:
+            return resp  # dauerhaft gesperrter Endpunkt: kein Login
+        if self._relogin_lock is None:
+            self._relogin_lock = asyncio.Lock()
+        async with self._relogin_lock:
+            if self._login_generation != generation:
+                pass  # inzwischen neu angemeldet (paralleler GET): nur wiederholen
+            elif time.time() - self._last_relogin < RELOGIN_MIN_INTERVAL_S:
+                log.debug("UniFi: HTTP %s auf %s - erneuter Login erst nach %d s Abstand",
+                          resp.status_code, key, int(RELOGIN_MIN_INTERVAL_S))
+                return resp
+            else:
+                self._last_relogin = time.time()
+                await self._login()
+        retry = await self._client.get(url, headers=self._headers())
+        if retry.status_code == 403:
+            self._forbidden_until[key] = time.time() + FORBIDDEN_HOLD_S
+            log.info("UniFi: %s liefert auch nach frischem Login HTTP 403 - "
+                     "Endpunkt wird %d min ohne Login-Versuch abgefragt", key, int(FORBIDDEN_HOLD_S // 60))
+        elif retry.status_code < 400:
+            self._forbidden_until.pop(key, None)
+        return retry
 
     async def get_devices(self) -> list[dict]:
         """Liefert Switches/APs/Gateway inkl. port_table, Fehlerzählern, Status."""
