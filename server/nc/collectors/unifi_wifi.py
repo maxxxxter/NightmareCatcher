@@ -8,6 +8,9 @@ from nc.collectors import ap_names
 from nc.core.events import emit
 from nc.core.grading import grade
 
+#: Funk-Code der alten API -> Band (GHz) wie in den Diagnose-Regeln ("2.4", "5", "6").
+RADIO_BAND = {"ng": "2.4", "na": "5", "6e": "6"}
+
 ROAM_PINGPONG_COUNT = 4          # ab so vielen AP-Wechseln ...
 ROAM_PINGPONG_WINDOW = 600       # ... innerhalb dieses Fensters (s) wird gewarnt
 
@@ -25,7 +28,11 @@ def reset() -> None:
 def check_radios(dev: dict, name: str, mac: str, floor: Optional[str], s: dict, now: float) -> None:
     cooldown = s["event_cooldown_seconds"]
     for radio in (dev.get("radio_table_stats") or []):
-        radio_name = radio.get("name") or radio.get("radio") or "?"
+        # Alte API: name = Schnittstelle ("wifi0"), radio = Funk-Code ("ng"/"na"/"6e").
+        radio_code = str(radio.get("radio") or radio.get("name") or "?")
+        band = RADIO_BAND.get(radio_code.lower())
+        radio_name = f"{band.replace('.', ',')} GHz" if band else radio_code
+        base = {"radio": radio_code, "radio_name": radio.get("name") or radio_code, "band": band}
         satisfaction = radio.get("satisfaction")
         cu_total = radio.get("cu_total")
         # -1 bedeutet bei UniFi "keine Daten/keine Clients", nicht "schlecht"
@@ -34,14 +41,14 @@ def check_radios(dev: dict, name: str, mac: str, floor: Optional[str], s: dict, 
             if level in ("warning", "critical"):
                 text = "Zufriedenheit nur" if level == "critical" else "Zufriedenheit"
                 emit("unifi", level, "wifi_quality", f"WLAN-Funk {radio_name} an '{name}': {text} {satisfaction}%",
-                     device_name=name, floor=floor, detail={"radio": radio_name, "satisfaction": satisfaction},
-                     ts=now, cooldown_key=(mac, radio_name, "wifi_quality"), cooldown=cooldown)
+                     device_name=name, floor=floor, detail={**base, "satisfaction": satisfaction},
+                     ts=now, cooldown_key=(mac, base["radio_name"], "wifi_quality"), cooldown=cooldown)
         if cu_total is not None:
             level = grade(cu_total, s["wifi_cu_warn"], s["wifi_cu_crit"])
             if level in ("warning", "critical"):
                 emit("unifi", level, "wifi_congestion", f"WLAN-Funk {radio_name} an '{name}': Kanalauslastung {cu_total}%",
-                     device_name=name, floor=floor, detail={"radio": radio_name, "cu_total": cu_total},
-                     ts=now, cooldown_key=(mac, radio_name, "wifi_congestion"), cooldown=cooldown)
+                     device_name=name, floor=floor, detail={**base, "cu_total": cu_total},
+                     ts=now, cooldown_key=(mac, base["radio_name"], "wifi_congestion"), cooldown=cooldown)
 
 
 def _ap_label(ap_key: str, bssid: Optional[str], names: dict[str, str], ap_macs: Optional[set]) -> str:
