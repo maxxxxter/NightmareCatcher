@@ -140,8 +140,8 @@ def stack(tmp_path_factory):
 
         # Grundzustand abwarten: UniFi (alte API), beide Agenten, Speed-Monitor
         wait_until(lambda: st.api.json("/api/v2/lan/throughput")["source"] == "legacy", 40, what="UniFi-Abruf")
-        wait_until(lambda: {r["device_name"] for r in st.api.json("/api/status")} >= {"PC-Buero", "PC-Wohnzimmer"},
-                   30, what="Agenten-Reports")
+        wait_until(lambda: all(st.api.json(f"/api/v2/latency/distribution?device={n}&range=1h")["count"] > 0
+                               for n in ("PC-Buero", "PC-Wohnzimmer")), 30, what="Agenten-Reports")
         wait_until(lambda: (st.api.json("/api/v2/bridge/status").get("prometheus") or {}).get("last_ok_ts"),
                    30, what="Speed-Monitor-Abruf")
         yield st
@@ -187,11 +187,14 @@ def test_02_grundzustand_gruen(stack):
     floors = {d["device_name"]: d["floor"] for d in devs}
     assert floors["Switch 1.OG"] == "1.OG" and floors["AP EG"] == "EG"
 
-    status = api.json("/api/status")
-    rows = {(r["device_name"], r["target_label"]): r for r in status}
-    assert rows[("PC-Buero", "Gateway")]["loss_percent"] == 0
-    assert rows[("PC-Buero", "Gateway")]["rssi_dbm"] == -67          # WLAN-Werte aus dem Report
-    assert rows[("PC-Wohnzimmer", "Internet-2")]["level"] == "ok"
+    # Agenten-Messungen (v2: Latenz-Verteilung je Gerät und Ziel; /api/status gibt es nicht mehr)
+    gw = api.json("/api/v2/latency/distribution?device=PC-Buero&target=Gateway&range=1h")
+    validate("LatencyDistributionOut", gw)
+    assert gw["count"] >= 1 and gw["loss_percent"] == 0 and gw["p50_ms"] == pytest.approx(0.6, abs=0.2)
+    i2 = api.json("/api/v2/latency/distribution?device=PC-Wohnzimmer&target=Internet-2&range=1h")
+    assert i2["count"] >= 1 and i2["loss_percent"] == 0
+    clients = {c["name"]: c for c in api.json("/api/v2/clients")["items"]}
+    assert clients["PC-Buero"]["rssi"] == -67 and clients["PC-Buero"]["band"] == "5"   # WLAN-Werte aus dem Report
 
     hh = wait_until(lambda: (lambda h: h if h["level"] == "ok" else None)(api.json("/api/v2/home-health")), 25,
                     what="Heimnetz grün", show=lambda: api.json("/api/v2/home-health"))
@@ -492,18 +495,21 @@ def test_16_muster_und_latenz(stack, stoerung):
     assert det["client"]["ap_mac"] == uc.AP_OG
 
 
-def test_17_v1_endpunkte_weiter_da(stack, stoerung):
-    """Alte Lesepfade, die v1.4-Agenten/-Skripte nutzen (soweit nicht bewusst entfernt)."""
+def test_17_basis_endpunkte_und_dauerping(stack, stoerung):
+    """Verbliebene Basis-Pfade; Dauerping/Geräte-Wächter über den Marker-Schnappschuss
+    (die v1-Lesepfade /api/status, /api/server-pings usw. sind seit b9d3b90 entfernt)."""
     api = stack.api
     assert api.json("/api/ping")["status"] == "ok"
     validate("HealthSummaryOut", api.json("/api/health-summary"))
-    pings = api.json("/api/server-pings")
-    labels = {p["label"] for p in pings}
-    assert {"Gateway", "Internet", "Attrappen-Dienst"} <= labels
-    gw = next(p for p in pings if p["label"] == "Gateway")
-    assert gw["current_ms"] is not None and gw["loss_percent"] == 0
-    watch = next(p for p in pings if p["label"] == "Attrappen-Dienst")
-    assert watch["current_ms"] is not None  # TCP-Dienst-Check (echter Socket)
+    for gone in ("/api/status", "/api/server-pings", "/api/events"):
+        assert api.get(gone).status_code in (404, 410), gone
+    marker = api.json("/api/v2/events?range=1h&category=user_marker")[0]
+    pings = marker["detail"]["server_pings"]
+    assert {"Gateway", "Internet", "Attrappen-Dienst"} <= set(pings), pings
+    assert pings["Gateway"]["rtt"] is not None and pings["Gateway"]["loss_percent"] == 0
+    assert pings["Attrappen-Dienst"]["rtt"] is not None   # TCP-Dienst-Check (echter Socket)
+    evs = api.json("/api/v2/events?range=1h&category=watch_timeout,ping_timeout")
+    assert not evs, evs
     validate("VersionOut", api.json("/api/version"))
     validate("CategoriesOut", api.json("/api/v2/meta/categories"))
 

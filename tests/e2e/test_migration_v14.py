@@ -6,7 +6,7 @@
    Ereignisse, Einstellungen (inkl. UniFi-Zugang, Mail, Admin-Passwort), Etagen und
    Speedtest-Altdaten sind übernommen; die Oberfläche lädt.
 3. v1.4-Agent (``agent/agent.py`` aus origin/main, unverändert) meldet sich beim neuen
-   Server; seine Daten erscheinen in ``/api/status``, ``/api/v2/overview``,
+   Server; seine Daten erscheinen in ``/api/v2/clients``, ``/api/v2/overview``,
    ``/api/v2/latency/distribution``.
 """
 from __future__ import annotations
@@ -73,10 +73,9 @@ def test_schema_migriert_und_nichts_verloren(migrated):
 
 def test_messwerte_und_ereignisse_uebernommen(migrated):
     api, exp = migrated["api"], migrated["expected"]
-    status = api.json("/api/status")
-    old_rows = {(r["device_name"], r["target_label"]) for r in exp["status"]}
-    new_rows = {(r["device_name"], r["target_label"]) for r in status}
-    assert old_rows <= new_rows
+    for r in exp["status"]:     # letzter Stand je Agent und Ziel aus v1.4
+        d = api.json(f"/api/v2/latency/distribution?device={r['device_name']}&target={r['target_label']}&range=7d")
+        assert d["count"] == 6, (r, d)
     hist = api.json("/api/v2/events?range=7d&limit=2000")
     ids = {e["id"] for e in hist}
     assert {e["id"] for e in exp["events"]} <= ids
@@ -86,12 +85,10 @@ def test_messwerte_und_ereignisse_uebernommen(migrated):
     assert loss["severity"] == "critical" and loss["detail"]["loss_percent"] == 25.0
     dist = api.json("/api/v2/latency/distribution?device=PC-Alt&target=Internet-1&range=7d")
     assert dist["count"] == 6
-    heat = api.json("/api/heatmap?days=30")
+    heat = api.json("/api/v2/patterns?range=7d")["heatmap"]
     assert heat["total"] >= 1
-    speed = api.json("/api/speedtest?days=7")
-    assert speed.get("removed") is True
-    results = speed.get("results") or speed.get("items") or speed.get("history") or []
-    assert len(results) == 2, speed
+    # Speedtest-Altdaten: Endpunkt seit b9d3b90 entfernt, Tabelle bleibt (siehe test_schema_migriert…)
+    assert api.get("/api/speedtest?days=7").status_code in (404, 410)
 
 
 def test_einstellungen_uebernommen(migrated):
@@ -149,13 +146,13 @@ def test_alter_agent_v14_meldet_an_neuen_server(migrated):
                        gateway="192.168.1.1", internet=["1.1.1.1", "192.0.2.55"], interval=3)
     proc = start_agent(tmp, migrated["logs"], cfg, "agent-v14", agent_dir=old_agent, wrapper=False)
     try:
-        rows = wait_until(lambda: [r for r in api.json("/api/status") if r["device_name"] == "PC-Alt-Agent"], 30,
-                          what="Report des v1.4-Agenten", show=proc.log)
-        labels = {r["target_label"]: r for r in rows}
-        assert set(labels) == {"Gateway", "Internet-1", "Internet-2"}
-        assert labels["Gateway"]["loss_percent"] == 0 and labels["Gateway"]["avg_latency_ms"] is not None
-        assert labels["Internet-2"]["loss_percent"] == 100       # 192.0.2.55 unerreichbar
-        assert labels["Gateway"]["floor"] == "2.OG"
+        def dist(target):
+            return api.json(f"/api/v2/latency/distribution?device=PC-Alt-Agent&target={target}&range=1h")
+        wait_until(lambda: dist("Gateway")["count"] >= 1, 30, what="Report des v1.4-Agenten", show=proc.log)
+        gw, i1, i2 = dist("Gateway"), dist("Internet-1"), dist("Internet-2")
+        assert gw["loss_percent"] == 0 and gw["p50_ms"] is not None
+        assert i1["count"] >= 1 and i1["loss_percent"] == 0
+        assert i2["loss_percent"] == 100                          # 192.0.2.55 unerreichbar
         # Ereignis des alten Agenten (100 % Verlust) inkl. alter Traceroute im detail
         ev = wait_until(lambda: [e for e in api.json("/api/v2/events?range=1h&device=PC-Alt-Agent")
                                  if e["category"] == "packet_loss"], 20, what="Ereignis des v1.4-Agenten")[0]
@@ -163,14 +160,13 @@ def test_alter_agent_v14_meldet_an_neuen_server(migrated):
         ov = api.json("/api/v2/overview")
         agents = next(a for a in ov["areas"] if a["area"] == "agents")
         assert agents["level"] in ("warning", "critical"), agents
-        dist = api.json("/api/v2/latency/distribution?device=PC-Alt-Agent&target=Gateway&range=1h")
-        assert dist["count"] >= 1
+        ev_floor = ev["floor"]
+        assert ev_floor == "2.OG"
         # Befehlskanal: v1.4-Agent kennt keine Aufträge, Report-Antwort darf sie trotzdem enthalten
         api.post("/api/v2/agent/commands", json={"device_name": "PC-Alt-Agent", "kind": "measure_now",
                                                  "payload": {}})
-        n = len(rows)
-        wait_until(lambda: len([r for r in api.json("/api/status") if r["device_name"] == "PC-Alt-Agent"]) >= n,
-                   10)
+        n = dist("Gateway")["count"]
+        wait_until(lambda: dist("Gateway")["count"] > n, 15, what="weitere Reports trotz Auftrag")
         assert proc.alive(), proc.log()[-3000:]
         assert "Traceback" not in proc.log(), proc.log()[-3000:]
     finally:
