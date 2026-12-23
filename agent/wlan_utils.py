@@ -2,6 +2,8 @@
 
 Liest je Messung SSID, BSSID, Signal (%), RSSI (dBm), Kanal, Band,
 Übertragungs- und Empfangsrate sowie die MAC-Adresse des WLAN-Adapters.
+Die Ausgabe wird in der OEM-Codepage gelesen (ncommon.console); die Zeile
+„Übertragungsrate“ wird auch mit verstümmeltem Umlaut erkannt.
 Versteht deutsche und englische Windows-Ausgaben, ältere (``BSSID``) und neuere
 (``AP BSSID``, ``Band``, ``Rssi``) Formate.
 
@@ -15,10 +17,14 @@ sie, liefert ``get_wlan_info`` None und ``last_problem()`` den Wert
 """
 from __future__ import annotations
 
+import _paths  # noqa: F401  - macht ncommon importierbar
+
 import platform
 import re
 import subprocess
 from typing import Optional, TypedDict
+
+from ncommon.console import console_encoding
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -55,7 +61,7 @@ _FIELDS = {
     "channel": re.compile(r"^\s*(?:Channel|Kanal)\s*:\s*(\d+)", re.M | re.I),
     "band": re.compile(r"^\s*Band\s*:\s*([\d.,]+)\s*GHz", re.M | re.I),
     "radio": re.compile(r"^\s*(?:Radio type|Funktyp)\s*:\s*(.+)$", re.M | re.I),
-    "tx": re.compile(r"^\s*(?:Transmit rate|Übertragungsrate|Uebertragungsrate|Senderate)\s*\((?:Mbps|MBit/s)\)\s*:\s*([\d.,]+)", re.M | re.I),
+    "tx": re.compile(r"^\s*(?:Transmit rate|\S?bertragungsrate|Uebertragungsrate|Senderate)\s*\((?:Mbps|MBit/s)\)\s*:\s*([\d.,]+)", re.M | re.I),
     "rx": re.compile(r"^\s*(?:Receive rate|Empfangsrate)\s*\((?:Mbps|MBit/s)\)\s*:\s*([\d.,]+)", re.M | re.I),
 }
 _LOCATION_RE = re.compile(r"location permission|location services|Standortberechtigung|Ortungsdienst|Standortdienst", re.I)
@@ -181,7 +187,8 @@ def get_wlan_info() -> Optional[WlanInfo]:
     try:
         proc = subprocess.run(
             ["netsh", "wlan", "show", "interfaces"],
-            capture_output=True, text=True, errors="replace", timeout=5,
+            # netsh schreibt in der OEM-Codepage (deutsch: cp850), nicht cp1252
+            capture_output=True, text=True, errors="replace", encoding=console_encoding(), timeout=5,
             creationflags=NO_WINDOW,  # kein aufblitzendes Konsolenfenster in der EXE
         )
         text = (proc.stdout or "") + "\n" + (proc.stderr or "")

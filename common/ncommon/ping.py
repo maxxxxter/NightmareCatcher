@@ -13,6 +13,8 @@ import subprocess
 import time
 from typing import Optional, TypedDict
 
+from ncommon.console import console_encoding
+
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _RTT_RE = re.compile(r"(?:zeit|time)[=<]([\d.]+)\s*ms", re.IGNORECASE)
 
@@ -47,9 +49,9 @@ def ping_once(ip: str, timeout_ms: int = 1000) -> Optional[float]:
     else:
         cmd = ["ping", "-c", "1", "-W", str(max(1, timeout_ms // 1000)), ip]
     try:
-        # errors="replace": deutsche Windows-Ausgabe ist cp850.
+        # Windows-Ausgabe kommt in der OEM-Codepage (deutsch: cp850).
         proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                              timeout=timeout_ms / 1000 + 2, creationflags=NO_WINDOW)
+                              encoding=console_encoding(), timeout=timeout_ms / 1000 + 2, creationflags=NO_WINDOW)
     except Exception:
         return None
     m = _RTT_RE.search(proc.stdout)
@@ -67,7 +69,7 @@ def ping_host(ip: str, count: int = 8, timeout_ms: int = 1000) -> PingResult:
         cmd = ["ping", "-c", str(count), "-W", str(max(1, timeout_ms // 1000)), ip]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                              timeout=count * (timeout_ms / 1000 + 1) + 5, creationflags=NO_WINDOW)
+                              encoding=console_encoding(), timeout=count * (timeout_ms / 1000 + 1) + 5, creationflags=NO_WINDOW)
         text = proc.stdout
     except Exception:
         return {"sent": count, "received": 0, "avg_latency_ms": None, "jitter_ms": None, "rtts": []}
@@ -101,7 +103,7 @@ def traceroute(ip: str, max_hops: int = 15) -> str:
         cmd = ["traceroute", "-n", "-m", str(max_hops), ip]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=60,
-                              creationflags=NO_WINDOW)
+                              encoding=console_encoding(), creationflags=NO_WINDOW)
         return proc.stdout
     except Exception as e:
         return f"Traceroute fehlgeschlagen: {e}"
