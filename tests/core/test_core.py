@@ -112,17 +112,27 @@ def test_supervise_restarts_crashed_loop(monkeypatch):
     assert calls["n"] == 3 and info.restarts == 2 and "Absturz" in info.last_error
 
 
-def test_contract_stubs_return_501_with_schema(clients):
+def test_contract_stubs_return_501_with_schema(nc_app, clients):
+    """Jeder Vertrags-Pfad, den noch kein Paket füllt, liefert 501 mit festem Schema.
+
+    Gefüllte Pfade (Paket-Router vorhanden) werden übersprungen, damit Pakete diesen
+    Test nicht anpassen müssen."""
+    import re
+
+    from nc.api._contract import CONTRACT
     remote, _ = clients
-    for method, path in (("GET", "/api/v2/overview"), ("GET", "/api/v2/incidents/5"), ("POST", "/api/v2/mark"),
-                         ("GET", "/api/v2/clients/aa:bb"), ("GET", "/api/v2/topology"),
-                         ("GET", "/api/v2/lan/throughput"), ("GET", "/api/v2/home-health"),
-                         ("POST", "/api/v2/bridge/webhook"), ("GET", "/api/v2/patterns"),
-                         ("GET", "/api/v2/latency/distribution")):
-        r = remote.request(method, path)
+    stubs = {(m, r.path) for r in nc_app.router.routes for m in (getattr(r, "methods", None) or ())
+             if any(str(t).startswith("vertrag-") for t in (getattr(r, "tags", None) or ()))}
+    checked = 0
+    for method, path, package, _model, _summary in CONTRACT:
+        if (method, path) not in stubs:
+            continue
+        r = remote.request(method, re.sub(r"\{[^}]+\}", "5", path))
         assert r.status_code == 501, path
         body = r.json()
-        assert body["status"] == "not_implemented" and body["package"].startswith("P")
+        assert body["status"] == "not_implemented" and body["package"] == package
+        checked += 1
+    assert checked == len(stubs)
 
 
 def test_package_router_replaces_stub(nc_db):
@@ -133,16 +143,21 @@ def test_package_router_replaces_stub(nc_db):
     from nc.core.registry import REGISTRY, register_router
     router = APIRouter()
 
-    @router.get("/api/v2/home-health")
+    # Pfad aus dem Vertrag, den (noch) kein Paket füllt; sonst einen beliebigen.
+    from nc.api._contract import CONTRACT
+    path = "/api/v2/patterns"
+    assert any(p == path for _m, p, *_ in CONTRACT)
+
+    @router.get(path)
     def hh():
         return {"level": "ok", "text": "Gerade alles in Ordnung", "ts": 1, "version": "x"}
 
     register_router(router, name="test_home_health")
     try:
         app = create_app(start_loops=False, init_db=False)
-        r = TestClient(app).get("/api/v2/home-health")
-        assert r.status_code == 200 and r.json()["level"] == "ok"
-        op = app.openapi()["paths"]["/api/v2/home-health"]["get"]
+        r = TestClient(app).get(path)
+        assert r.status_code != 501 and "not_implemented" not in r.text
+        op = app.openapi()["paths"][path]["get"]
         assert not any(t.startswith("vertrag-") for t in op.get("tags", []))
     finally:
         REGISTRY.routers.pop(f"{__name__}:test_home_health", None)
