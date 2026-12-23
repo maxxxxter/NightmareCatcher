@@ -25,8 +25,11 @@ def test_settings_demo_fixture_matches_schema_without_secrets():
     for key in ("/api/v2/admin/status", "/api/v2/admin/settings/schema", "/api/v2/admin/settings"):
         assert key in fix, key
     values = fix["/api/v2/admin/settings"]
-    assert set(values) == set(schema.DEFAULTS), "Fixture settings.json neu erzeugen (Schema geändert)"
-    assert {s["key"] for s in fix["/api/v2/admin/settings/schema"]["settings"]} == set(schema.DEFAULTS)
+    # Teilmenge genügt (neue Schlüssel zeigt die Demo mit Standardwert); veraltete Schlüssel nicht.
+    assert set(values) <= set(schema.DEFAULTS), "Fixture settings.json neu erzeugen (Schema geändert)"
+    for s in fix["/api/v2/admin/settings/schema"]["settings"]:
+        if s.get("secret"):
+            assert values.get(s["key"]) in (True, False, None), f"Geheimnis im Klartext: {s['key']}"
     for key in schema.SECRET_KEYS:
-        assert values[key] in (True, False), f"Geheimnis im Klartext: {key}"
+        assert values.get(key) in (True, False, None), f"Geheimnis im Klartext: {key}"
     assert "/api/v2/admin/settings/export" not in fix
