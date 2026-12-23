@@ -141,7 +141,7 @@ def test_tcp_check_reachable_and_unreachable():
 
 
 def test_roaming_pingpong_detection(nc_db):
-    from nc.collectors import unifi_legacy
+    from nc.collectors import unifi_wifi
     from nc.db import repo_events
     from nc.settings import store
     s = store.get_all(mask_secrets=False)
@@ -151,9 +151,9 @@ def test_roaming_pingpong_detection(nc_db):
         return [{"mac": "cc:dd", "ap_mac": ap, "is_wired": False, "hostname": "Notebook"}]
 
     now = 1000.0
-    unifi_legacy.check_roaming(on("ap-a"), names, s, now)
+    unifi_wifi.check_roaming(on("ap-a"), names, s, now)
     for i in range(1, 5):
-        unifi_legacy.check_roaming(on("ap-b" if i % 2 else "ap-a"), names, s, now + i * 60)
+        unifi_wifi.check_roaming(on("ap-b" if i % 2 else "ap-a"), names, s, now + i * 60)
     roams = [e for e in repo_events.since(0) if e["category"] == "wifi_roaming"]
     assert any(e["severity"] == "warning" and "Ping-Pong" in e["message"] for e in roams)
     assert any("AP EG" in e["message"] for e in roams)

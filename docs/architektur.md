@@ -39,7 +39,7 @@ server/
       models.py               Pydantic-Modelle des Vertrags
       _contract.py            Liste der 501-Platzhalter
       ingest.py, dashboard.py, admin.py   Basis (B1)
-    collectors/               Hintergrund-Abfragen (P2); heute ping.py (Basis), unifi_legacy.py
+    collectors/               Hintergrund-Abfragen (P2): ping.py, unifi_poll.py (Loop) und je Thema ein Modul (siehe __init__.py)
     unifi/                    UniFi-Client (client.py) und gemeinsame Sitzung (session.py); P2 baut den Hybrid-Adapter
     diagnosis/                Diagnose-Engine und Störungsfälle (P3), heute leer
     bridge/                   Brücke zum Speed-Monitor (P4), heute leer
@@ -278,7 +278,7 @@ Nur im Speicher; alles, was einen Neustart überleben muss, gehört in die DB.
 
 | Name | Inhalt | Schreiber heute |
 |---|---|---|
-| `gateway_health: dict` | cpu, mem, temp, uptime, wan_latency_ms, wan_status, www_status, `levels{cpu, mem, temp, wan_latency}` | `collectors/unifi_legacy.py` |
+| `gateway_health: dict` | cpu, mem, temp, uptime, wan_latency_ms, wan_status, www_status, `levels{cpu, mem, temp, wan_latency}` | `collectors/unifi_gateway.py` |
 | `ping_samples: dict[str, RingBuffer]` | je Ziel-Label `{"ts", "rtt"}` (`rtt` None = Timeout); anlegen über `ping_buffer(label, maxlen=150)` | `collectors/ping.py` |
 | `latest_release: dict` | `tag`, `url`, `checked` | `core/maintenance.py` |
 
@@ -292,8 +292,8 @@ leert alles (Tests).
 - Ausführen im Projektordner: `python -m pytest tests -q`.
 - `tests/conftest.py` (Basis) hängt `server/` und `common/` in `sys.path` und stellt bereit:
   - `nc_db` – frische DB in `tmp_path`, Settings neu befüllt, `events.reset()`,
-    `state.reset()`, `auth.reset_rate_limit()`, `unifi_legacy.reset()` (falls das
-    Modul existiert); setzt `NC_NO_LOOPS=1`.
+    `state.reset()`, `auth.reset_rate_limit()`, `nc.collectors.reset_all()` (Zustand
+    der UniFi-Collectors); setzt `NC_NO_LOOPS=1`.
   - `nc_app` – `create_app(start_loops=False, init_db=False)` auf der DB von `nc_db`.
   - `clients` – Tupel `(remote, local)` von `TestClient`s: Anfragen von
     `192.168.1.50` bzw. vom Server-PC `127.0.0.1` (für Admin-Schutz-Tests).
@@ -336,7 +336,6 @@ Frontend-Pakete dürfen Beispieldaten in `static/dev/fixtures/<paket>.json` able
 
 | Teil | Heute | Löst ab |
 |---|---|---|
-| `server/nc/collectors/unifi_legacy.py` (Loop `unifi_poll`) | v1.4-UniFi-Abfrage: Ports, Geräte-Status, WLAN-Funk, Gateway (schreibt `state.gateway_health`, `wan_context` mit `source="unifi_gateway"`), Controller-Log, Roaming, Etagen-Automatik | **P2** (einzelne Collector-Module mit Hybrid-Adapter). `conftest.py` ruft `unifi_legacy.reset()` und fängt `ImportError` und `AttributeError` ab; das Modul darf also wegfallen. |
 | `server/nc/notify/mail_legacy.py` (Loops `mail_report`, `mail_instant`) mit `mailer.py` | Mail-Bericht und Sofort-Alarm aus v1.4, Protokoll in `notify_log`, Zeitmarken in `settings` (`mail_last_report_ts`, `mail_last_report_event_id`, `mail_last_instant_ts`) | **P5** |
 | Alte Admin-Pfade `/api/settings`, `/api/settings/defaults`, `/api/settings/export`, `/api/settings/import`, `/api/unifi/floor-map`, `/api/autostart`, `/api/admin/status`, `/api/admin/password`, `/api/settings/mail/test`, `/api/settings/unifi/test` und `static/settings.html` | Aliase der `/api/v2/admin/*`-Endpunkte für die alte Oberfläche | **P8** (neue Einstellungen-Seite; danach können Aliase und `settings.html` entfallen) |
 | `/api/speedtest` | liefert nur Altdaten aus `speedtest_history` mit `"removed": true` | entfällt mit der alten Oberfläche (Speedtest liegt beim Speed-Monitor) |
