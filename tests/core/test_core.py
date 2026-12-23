@@ -112,22 +112,27 @@ def test_supervise_restarts_crashed_loop(monkeypatch):
     assert calls["n"] == 3 and info.restarts == 2 and "Absturz" in info.last_error
 
 
-def test_contract_stubs_return_501_with_schema(clients):
-    """Jeder Vertrags-Pfad antwortet: entweder mit dem 501-Platzhalter (Schema geprüft)
-    oder - sobald ein Paket ihn füllt - mit der Paket-Route (dann kein not_implemented)."""
+def test_contract_stubs_return_501_with_schema(nc_app, clients):
+    """Jeder Vertrags-Pfad, den noch kein Paket füllt, liefert 501 mit festem Schema.
+
+    Gefüllte Pfade (Paket-Router vorhanden) werden übersprungen, damit Pakete diesen
+    Test nicht anpassen müssen."""
+    import re
+
     from nc.api._contract import CONTRACT
     remote, _ = clients
-    stubs = 0
+    stubs = {(m, r.path) for r in nc_app.router.routes for m in (getattr(r, "methods", None) or ())
+             if any(str(t).startswith("vertrag-") for t in (getattr(r, "tags", None) or ()))}
+    checked = 0
     for method, path, package, _model, _summary in CONTRACT:
-        url = path.replace("{incident_id}", "5").replace("{mac}", "aa:bb").replace("{device_mac}", "aa:bb")
-        r = remote.request(method, url)
-        if r.status_code == 501:
-            body = r.json()
-            assert body["status"] == "not_implemented" and body["package"] == package, path
-            stubs += 1
-        else:
-            assert "not_implemented" not in r.text, path
-    assert stubs <= len(CONTRACT)
+        if (method, path) not in stubs:
+            continue
+        r = remote.request(method, re.sub(r"\{[^}]+\}", "5", path))
+        assert r.status_code == 501, path
+        body = r.json()
+        assert body["status"] == "not_implemented" and body["package"] == package
+        checked += 1
+    assert checked == len(stubs)
 
 
 def test_package_router_replaces_stub(nc_db):
