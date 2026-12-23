@@ -83,3 +83,29 @@ def test_mark_after_auto_trace_does_not_double(diag):
     res = diag.mark("ruckelt", "PC-A")
     after = [c for c in repo_agent_commands.recent() if c["kind"] == "traceroute" and c["device_name"] == "PC-A"]
     assert len(after) == 1 and after[0]["id"] in res["commands"]
+
+
+# --------------------------------------------------------------------------- 2. Marker-Kontext
+
+def test_mark_attaches_only_related_events(diag):
+    from nc.core.events import emit
+    from nc.db import repo_incidents, repo_topology, repo_unifi
+    from tests.diagnosis.test_diagnosis import AP, GW, SW
+    now = time.time()
+    repo_unifi.upsert_device(now, GW, "UDM Pro", "udm", 1, {})
+    repo_unifi.upsert_device(now, SW, "Switch EG", "usw", 1, {})
+    repo_unifi.upsert_device(now, AP, "AP EG", "uap", 1, {})
+    repo_topology.upsert(SW, GW, 2)
+    repo_topology.upsert(AP, SW, 5)
+    measure("PC-A", floor="EG", mac="11:00:00:00:00:01", ap=AP)
+    measure("PC-B", floor="1.OG", mac="11:00:00:00:00:02")
+    own = emit("agent", "warning", "jitter", "PC-A: Jitter 40 ms", device_name="PC-A", floor="EG", ts=now - 5)
+    path = emit("unifi", "warning", "port_errors", "Port 5 an 'Switch EG': +3 Fehler", device_name="Switch EG",
+                ts=now - 4)
+    foreign = emit("agent", "warning", "packet_loss", "PC-B: Verlust 5 %", device_name="PC-B", floor="1.OG",
+                   ts=now - 3)
+    res = diag.mark("ruckelt", "PC-A", now=now)
+    ids = set(repo_incidents.event_ids(res["incident_id"]))
+    assert own in ids and path in ids
+    assert foreign not in ids
+    assert res["context_count"] == 2

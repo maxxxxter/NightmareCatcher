@@ -358,6 +358,21 @@ def incident_detail(incident_id: int, now: Optional[float] = None) -> Optional[d
 
 # --------------------------------------------------------------------------- Marker
 
+def _marker_context(context: list[dict], inc: dict, top: Optional[Finding], chain_names: list[str]) -> list[dict]:
+    """Ereignisse aus dem Korrelationsfenster, die wirklich zum Marker gehören: zum Gerät, seiner
+    Etage oder seinem Uplink-Pfad (über den Fall, dem der Marker zugeordnet ist, siehe _matches) bzw.
+    zum Befund, der den Fall trägt. Fremde Ereignisse anderer Geräte/Etagen bleiben draußen."""
+    top_ids = set(top.event_ids) if top else set()
+    chain = set(chain_names)
+    out = []
+    for e in context:
+        if e["severity"] == "info":
+            continue
+        if e["id"] in top_ids or (e["device_name"] and e["device_name"] in chain) or _matches(inc, e):
+            out.append(e)
+    return out
+
+
 def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float] = None) -> dict:
     """'Jetzt ruckelt es': Schnappschuss sichern, Störungsfall zuordnen, Traceroute/Messung anstoßen."""
     note = (note or "").strip()[:200]
@@ -391,6 +406,8 @@ def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float]
         msg = f"Ruckler gemeldet{where}" + (f": {note}" if note else "")
         event_id = emit("user", "info", "user_marker", msg, device_name=device_name or "Nutzer",
                         floor=agent.floor if agent else None, detail=snapshot, ts=now)
+        # Uplink-Pfad des Geräts (AP/Switch bis zum Gateway), für die Zuordnung von Ereignissen
+        chain_names = [snap.name_of(m) for m in (agent.chain if agent else [])]
         window = snap.settings.get("correlation_window_seconds") or 30
         context = [e for e in repo_events.since(now - window, now + window)
                    if e["category"] not in ("user_marker", "diagnosis")]
@@ -410,7 +427,8 @@ def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float]
                 title = f"Ruckler gemeldet{where}" + (f" ({note[:60]})" if note else "")
                 incident_id = repo_incidents.open_incident(
                     title, "user_marker", None,
-                    {"key": f"user_marker:{event_id}", "marker": True, "devices": [d for d in [device_name] if d],
+                    {"key": f"user_marker:{event_id}", "marker": True,
+                     "devices": list(dict.fromkeys([d for d in [device_name] if d] + chain_names)),
                      "affected": [d for d in [device_name] if d], "floors": [agent.floor] if agent and agent.floor
                      else [], "last_seen_ts": now, "level": "warning", "area": "agents",
                      "evidence": [{"kind": "rule", "text": f"Vom Nutzer gemeldet, Diagnose zu dem Zeitpunkt: "
@@ -419,7 +437,9 @@ def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float]
                     opened_ts=now)
         if event_id:
             repo_incidents.attach_events(incident_id, [event_id])
-        repo_incidents.attach_events(incident_id, [e["id"] for e in context if e["severity"] != "info"])
+        inc = repo_incidents.get(incident_id) or {"scope": {}}
+        relevant = _marker_context(context, inc, top, chain_names)
+        repo_incidents.attach_events(incident_id, [e["id"] for e in relevant])
 
         # Agenten, die jetzt messen und eine Traceroute schicken sollen (je measure_now {"trigger": "mark"}
         # und traceroute {"target", "trigger": "mark"}):
@@ -439,5 +459,5 @@ def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float]
         for name in targets:
             commands.append(repo_agent_commands.create(name, "measure_now", {"trigger": "mark"}))
         commands += _request_traces(snap, targets, "mark", force=True)
-        return {"status": "ok", "ts": now, "event_id": event_id, "context_count": len(context),
+        return {"status": "ok", "ts": now, "event_id": event_id, "context_count": len(relevant),
                 "incident_id": incident_id, "commands": commands}
