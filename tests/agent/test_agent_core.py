@@ -384,3 +384,14 @@ def test_cycle_error_does_not_stop_loop(make_core, server, monkeypatch):
     assert wait_for(lambda: server.bodies("/api/report"))
     core.stop()
     t.join(3)
+
+
+def test_event_message_without_answer_has_no_none(monkeypatch):
+    """Gesamtprobe P10-C: bei 100 % Verlust stand 'Jitter None ms, Latenz None ms' in der Meldung."""
+    monkeypatch.setattr(agent_mod, "ping_host", fake_ping({"192.0.2.1": 4, "1.1.1.1": 2}))
+    cfg = make_cfg()
+    _, ev = agent_mod._measure("Internet-2", "192.0.2.1", cfg)
+    assert "None" not in ev["message"] and "keine Antwort" in ev["message"]
+    assert ev["severity"] == "critical" and ev["detail"]["jitter_ms"] is None
+    _, ev = agent_mod._measure("Internet-1", "1.1.1.1", cfg)
+    assert "Jitter 1.0 ms, Latenz 5.0 ms" in ev["message"]

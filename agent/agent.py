@@ -125,11 +125,14 @@ def _measure(label: str, ip: str, cfg: dict) -> tuple[dict, Optional[dict]]:
         return measurement, None
 
     severity = "critical" if loss >= 2 * thr["loss_percent_trigger"] else "warning"
+    if r["received"] == 0:
+        values = "keine Antwort"   # ohne Antwort gibt es weder Jitter noch Latenz
+    else:
+        values = f"Jitter {r['jitter_ms']} ms, Latenz {r['avg_latency_ms']} ms"
     event = {
         "severity": severity,
         "category": "packet_loss" if loss_anomaly else "jitter",
-        "message": f"Auffällig zu {label} ({ip}): {loss:.1f}% Verlust, "
-                   f"Jitter {r['jitter_ms']} ms, Latenz {r['avg_latency_ms']} ms",
+        "message": f"Auffällig zu {label} ({ip}): {loss:.1f}% Verlust, {values}",
         "detail": {
             "target_label": label, "target_ip": ip,
             "loss_percent": round(loss, 1), "jitter_ms": r["jitter_ms"],
