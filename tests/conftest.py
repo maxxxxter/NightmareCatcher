@@ -31,11 +31,8 @@ def nc_db(tmp_path, monkeypatch):
     events.reset()
     state.reset()
     auth.reset_rate_limit()
-    try:
-        from nc.collectors import unifi_legacy
-        unifi_legacy.reset()
-    except (ImportError, AttributeError):
-        pass
+    from nc.collectors import reset_all
+    reset_all()                    # Zustand der UniFi-Collectors (P2)
     yield db
     db.close()
     store.invalidate_cache()

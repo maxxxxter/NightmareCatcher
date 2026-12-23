@@ -22,9 +22,28 @@ def test_ok_with_data_and_outside_problems_ignored(clients):
     state.gateway_health.update({"cpu": 10, "levels": {"cpu": "ok"}})
     emit("bridge", "critical", "bridge_alert", "Speed-Monitor: WAN1 ausgefallen")
     emit("unifi", "critical", "wan_status", "WAN-Status: offline")
-    emit("server", "critical", "ping_timeout", "Dauerping zu Internet (1.1.1.1): keine Antwort")
+    emit("server", "critical", "internet_ping_timeout", "Dauerping zu Internet (1.1.1.1): keine Antwort")
+    emit("server", "warning", "internet_ping_latency", "Dauerping zu Internet (1.1.1.1): Latenzspitze 300 ms")
     d = _get(clients)
     assert d["level"] == "ok" and d["text"] == "Heimnetz in Ordnung" and d["reasons"] == []
+
+
+def test_internet_ping_detected_by_category_not_text(clients):
+    """Die Kategorie entscheidet, nicht der Text; Gateway-Ping zählt weiter als drinnen."""
+    state.gateway_health.update({"cpu": 10, "levels": {"cpu": "ok"}})
+    emit("server", "critical", "internet_ping_timeout", "irgendein Text ohne Ziel")
+    assert _get(clients)["level"] == "ok"
+    emit("server", "critical", "ping_timeout", "Dauerping zu Gateway (192.168.1.1): keine Antwort")
+    d = _get(clients)
+    assert d["level"] == "critical" and d["reasons"] == ["Dauerping zu Gateway (192.168.1.1): keine Antwort"]
+
+
+def test_legacy_internet_ping_events_still_ignored(clients):
+    """Ereignisse von vor dem Update (alte Kategorie, Text „zu Internet“) zählen als draußen."""
+    state.gateway_health.update({"cpu": 10, "levels": {"cpu": "ok"}})
+    emit("server", "critical", "ping_timeout", "Dauerping zu Internet (1.1.1.1): keine Antwort")
+    emit("server", "warning", "ping_latency", "Dauerping zu Internet (1.1.1.1): Latenzspitze 300 ms (Warnung ab 80 ms)")
+    assert _get(clients)["level"] == "ok"
 
 
 def test_inside_event_and_gateway(clients):
