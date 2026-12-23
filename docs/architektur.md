@@ -20,7 +20,7 @@ common/ncommon/               gemeinsam für Server und Agent (Agent stellt in P
 
 server/
   run.py                      Start (Tray, Browser, uvicorn)
-  static/                     Oberfläche (index.html, settings.html bis P8; B2 baut css/, js/)
+  static/                     Oberfläche (index.html, css/, js/, design/, favicon-32.png); /settings leitet auf /#/settings
   nc/
     __init__.py               hängt common/ in sys.path ein
     app.py                    App-Fabrik: Modul-Discovery, Router, Loops, 501-Platzhalter – kein Paket ändert sie
@@ -206,9 +206,8 @@ event_id = emit("unifi", "warning", "port_errors", "Port 3 an 'Switch EG': +12 F
 | `repo_unifi` | `unifi_devices`, `device_floor_map` | `upsert_device(ts, mac, name, dtype, state, raw)`, `latest_devices()`, `latest_names()`, `set_floor(mac, floor, source)`, `floor_map()`, `floor_entries()` |
 | `repo_ping` | `ping_history` | `insert(ts, samples)`, `raw(target, since_ts, until_ts)`, `history(target, since_ts, max_points)` |
 | `repo_settings` | `settings` | `get(key, default)`, `has(key)`, `set(key, value)`, `Backend` (KV für `ncommon.settings_store`) |
-| `repo_speedtest` | `speedtest_history` | nur noch `history(since_ts)` (Altdaten) |
 
-Jedes Repo hat zusätzlich `prune(...)` für die Bereinigung.
+Jedes Repo hat zusätzlich `prune(...)` für die Bereinigung. Die Alttabelle `speedtest_history` (v1.x) hat kein Repo mehr; sie bleibt stehen (keine destruktive Migration) und läuft über `retention.py` aus.
 
 ### Aufbewahrung (`retention.py`, Loop `prune` stündlich)
 
@@ -338,10 +337,16 @@ Frontend-Pakete dürfen Beispieldaten in `static/dev/fixtures/<paket>.json` able
 |---|---|---|
 | `server/nc/collectors/unifi_legacy.py` (Loop `unifi_poll`) | v1.4-UniFi-Abfrage: Ports, Geräte-Status, WLAN-Funk, Gateway (schreibt `state.gateway_health`, `wan_context` mit `source="unifi_gateway"`), Controller-Log, Roaming, Etagen-Automatik | **P2** (einzelne Collector-Module mit Hybrid-Adapter). `conftest.py` ruft `unifi_legacy.reset()` und fängt `ImportError` und `AttributeError` ab; das Modul darf also wegfallen. |
 | `server/nc/notify/mail_legacy.py` (Loops `mail_report`, `mail_instant`) mit `mailer.py` | Mail-Bericht und Sofort-Alarm aus v1.4, Protokoll in `notify_log`, Zeitmarken in `settings` (`mail_last_report_ts`, `mail_last_report_event_id`, `mail_last_instant_ts`) | **P5** |
-| Alte Admin-Pfade `/api/settings`, `/api/settings/defaults`, `/api/settings/export`, `/api/settings/import`, `/api/unifi/floor-map`, `/api/autostart`, `/api/admin/status`, `/api/admin/password`, `/api/settings/mail/test`, `/api/settings/unifi/test` und `static/settings.html` | Aliase der `/api/v2/admin/*`-Endpunkte für die alte Oberfläche | **P8** (neue Einstellungen-Seite; danach können Aliase und `settings.html` entfallen) |
-| `/api/speedtest` | liefert nur Altdaten aus `speedtest_history` mit `"removed": true` | entfällt mit der alten Oberfläche (Speedtest liegt beim Speed-Monitor) |
-| `/api/unifi/throughput` | leere Antwort mit `"removed": true` | entfällt mit der alten Oberfläche; interner Durchsatz kommt über `/api/v2/lan/throughput` (P2) |
-| `/api/mark`, `/api/heatmap`, `/api/events`, `/api/status`, `/api/server-pings`, `/api/history`, `/api/health-summary`, `/api/gateway/health` | v1-Lesepfade der alten Oberfläche (`static/index.html`) | bleiben, bis die neue Oberfläche (P6–P8) sie ablöst; 2.0-Gegenstücke: `/api/v2/mark`, `/api/v2/patterns`, `/api/v2/events`, `/api/v2/overview` |
+| v1-Pfade `/api/report`, `/api/ping`, `/api/version` | Ingest und Verbindungstest der Agenten | bleiben dauerhaft: auch v1.4-Agenten laufen gegen den 2.0-Server |
+| `/api/mark` | v1-Marker; Rückfall von Agent und Übersicht, wenn `/api/v2/mark` fehlt | bleibt vorerst |
+| `/api/health-summary` | Ampel der Übersicht | bleibt, bis die Übersicht ganz auf `/api/v2/overview` steht |
+
+Entfernt (P10): `static/legacy.html` (alte Übersicht), `static/settings.html` (jetzt Weiterleitung
+`/settings` → `/#/settings`), die v1-Admin-Aliase (`/api/settings…`, `/api/autostart`, `/api/admin/…`,
+`/api/unifi/floor-map`), die v1-Lesepfade `/api/status`, `/api/events`, `/api/unifi/devices`, `/api/floors`,
+`/api/gateway/health`, `/api/server-pings`, `/api/history`, `/api/heatmap`, `/api/speedtest`,
+`/api/unifi/throughput` sowie `repo_speedtest.py`. 2.0-Gegenstücke: `/api/v2/admin/*`, `/api/v2/events`,
+`/api/v2/unifi/devices`, `/api/v2/meta/floors`, `/api/v2/overview`, `/api/v2/patterns`.
 
 ---
 
