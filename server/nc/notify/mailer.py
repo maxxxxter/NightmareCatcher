@@ -7,7 +7,7 @@ import time
 from collections import Counter, defaultdict
 from email.message import EmailMessage
 
-from ncommon.categories import CATEGORY_LABELS, SEVERITY_LABELS  # noqa: E402
+from ncommon.categories import CATEGORY_LABELS, SEVERITY_LABELS
 
 
 def _fmt(ts: float) -> str:
