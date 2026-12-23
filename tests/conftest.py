@@ -34,7 +34,7 @@ def nc_db(tmp_path, monkeypatch):
     try:
         from nc.collectors import unifi_legacy
         unifi_legacy.reset()
-    except ImportError:
+    except (ImportError, AttributeError):
         pass
     yield db
     db.close()

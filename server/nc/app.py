@@ -66,10 +66,14 @@ def _add_contract_stubs(app: FastAPI) -> None:
     from nc.api._contract import CONTRACT
     from nc.api.models import NotImplementedOut
 
+    # Pfade direkt aus den registrierten Routern lesen: neuere FastAPI-Versionen
+    # klappen eingebundene Router nicht mehr in app.router.routes auf.
     existing = set()
-    for r in app.router.routes:
-        for method in getattr(r, "methods", None) or ():
-            existing.add((method, _norm(getattr(r, "path", ""))))
+    route_lists = [app.router.routes] + [r.routes for r in REGISTRY.routers.values()]
+    for routes in route_lists:
+        for r in routes:
+            for method in getattr(r, "methods", None) or ():
+                existing.add((method, _norm(getattr(r, "path", ""))))
     for method, path, package, model, summary in CONTRACT:
         if (method, _norm(path)) in existing:
             continue

@@ -8,10 +8,15 @@ def test_emit_validates_and_notifies_listeners(nc_db):
     from nc.core import events
     from nc.db import repo_events
     seen = []
-    events.add_listener(seen.append)
+
+    def listener(e):
+        seen.append(e)
+
+    events.add_listener(listener)
     eid = events.emit("server", "warning", "ping_latency", "Latenz 80 ms", device_name="X", detail={"rtt_ms": 80})
     assert repo_events.get(eid)["detail"] == {"rtt_ms": 80}
     assert seen and seen[0]["id"] == eid
+    events.remove_listener(listener)
     with pytest.raises(events.InvalidEvent):
         events.emit("server", "fatal", "ping_latency", "x")
     with pytest.raises(events.InvalidEvent):
@@ -34,7 +39,10 @@ def test_listener_errors_do_not_break_emit(nc_db):
         raise RuntimeError("kaputt")
 
     events.add_listener(broken)
-    assert events.emit("user", "info", "user_marker", "m") is not None
+    try:
+        assert events.emit("user", "info", "user_marker", "m") is not None
+    finally:
+        events.remove_listener(broken)
 
 
 def test_categories_cover_all_toggles_and_settings():
@@ -134,8 +142,8 @@ def test_package_router_replaces_stub(nc_db):
         app = create_app(start_loops=False, init_db=False)
         r = TestClient(app).get("/api/v2/home-health")
         assert r.status_code == 200 and r.json()["level"] == "ok"
-        paths = [getattr(rt, "path", "") for rt in app.router.routes]
-        assert paths.count("/api/v2/home-health") == 1
+        op = app.openapi()["paths"]["/api/v2/home-health"]["get"]
+        assert not any(t.startswith("vertrag-") for t in op.get("tags", []))
     finally:
         REGISTRY.routers.pop(f"{__name__}:test_home_health", None)
 

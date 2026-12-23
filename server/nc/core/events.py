@@ -102,7 +102,10 @@ def remove_listener(fn: Listener) -> None:
 
 
 def reset() -> None:
-    """Für Tests: Cooldowns und Listener leeren."""
+    """Für Tests: Cooldowns leeren. Listener bleiben (sie registrieren sich beim Import)."""
     with _lock:
         _last_fired.clear()
+
+
+def clear_listeners() -> None:
     _listeners.clear()
