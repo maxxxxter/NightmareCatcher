@@ -128,3 +128,33 @@ def test_incident_opened_in_first_round_after_start_is_notified(ntfy):
     msg = _d().step()
     assert msg is not None and msg.incident_id == new
     assert old in _d().notified and len(ntfy.requests) == 1
+
+
+# --------------------------------------------------------------------------- 10. Mail-Cooldown
+
+def test_mail_cooldown_holds_and_catches_up(notify_db, monkeypatch):
+    from nc.db import repo_incidents
+    from nc.notify import mailer
+    from nc.settings import store
+    store.update({"mail_enabled": True, "mail_instant_alerts": True, "mail_smtp_host": "smtp.example.invalid",
+                  "mail_to": "a@example.invalid", "notify_bundle_minutes": 0, "mail_instant_cooldown_minutes": 15,
+                  "notify_min_severity": "warning"})
+    sent = []
+    monkeypatch.setattr(mailer, "send_mail", lambda s, subject, body: sent.append((subject, body)))
+    now = time.time()
+    _d().step(now)
+    inc = repo_incidents.open_incident("Switch EG offline", "device_offline", 0.9, {"level": "critical"})
+    assert _d().step(now + 1).incident_id == inc and len(sent) == 1
+    repo_incidents.close(inc, closed_ts=now + 120)
+    msg = _d().step(now + 120)                          # "Behoben" fällt in den Cooldown
+    assert msg.title.startswith("Behoben") and len(sent) == 1
+    inc2 = repo_incidents.open_incident("Router überlastet", "gateway_overload", 0.9, {"level": "critical"})
+    _d().step(now + 200)
+    assert len(sent) == 1
+    _d().step(now + 15 * 60 + 5)                        # Cooldown vorbei -> gesammelt nachholen
+    assert len(sent) == 2
+    subject, body = sent[1]
+    assert "2 Meldungen während der Mail-Pause" in subject and "1 behoben" in subject
+    assert "Behoben" in body and "Router überlastet" in body
+    assert _d().step(now + 15 * 60 + 60) is None and len(sent) == 2
+    assert inc2 in _d().notified

@@ -18,6 +18,8 @@ Ablauf
     Zusammenfassung "Während der Ruhezeit". Mit notify_quiet_critical (Standard an) gehen
     kritische Meldungen trotzdem sofort raus, der Rest wartet auf die Zusammenfassung.
   * notify_dashboard_url: jede Nachricht verlinkt auf das Dashboard bzw. die Störung.
+- Mail-Cooldown (mail_instant_cooldown_minutes): Was in der Pause kommt, wird nicht verworfen,
+  sondern nach Ablauf gesammelt als eine Mail nachgeholt (auch „Behoben“ und Kritisches).
 - Jeder Versuch steht in notify_log (sent | failed | suppressed). Schlägt ein Kanal fehl,
   entsteht ein Ereignis notify_failed (höchstens einmal je Stunde und Kanal).
 """
@@ -334,6 +336,7 @@ class Dispatcher:
     def step(self, now: float | None = None) -> Message | None:
         now = now if now is not None else time.time()
         s = settings.get_all(mask_secrets=False)
+        flush_mail_held(s, now)
         self.collect(s, now)
         msg = self.breakthrough(s, now)
         if msg is not None:
@@ -356,6 +359,51 @@ def _mail_cooldown_active(s: dict, now: float) -> bool:
     return now - float(last) < max(1, int(s["mail_instant_cooldown_minutes"])) * 60
 
 
+# Im Mail-Cooldown zurückgehaltene Meldungen; nach Ablauf gesammelt als eine Mail nachgeholt
+# (nur im Speicher: ein Neustart verwirft sie).
+_mail_held: list[Message] = []
+_mail_lock = threading.Lock()
+MAIL_HELD_MAX = 50
+
+
+def _hold_mail(msg: Message) -> None:
+    with _mail_lock:
+        _mail_held.append(msg)
+        del _mail_held[:-MAIL_HELD_MAX]
+
+
+def flush_mail_held(s: dict, now: float) -> Message | None:
+    """Nach Ablauf des Mail-Cooldowns die zurückgehaltenen Meldungen gesammelt per Mail nachholen."""
+    with _mail_lock:
+        if not _mail_held or _mail_cooldown_active(s, now):
+            return None
+        held = list(_mail_held)
+        _mail_held.clear()
+    if "mail" not in {c.name for c in channels.active(s)}:
+        return None
+    lines: list[str] = []
+    for m in sorted(held, key=lambda m: m.ts):
+        lines.append(f"{_fmt_time(m.ts)}  {m.title}")
+        body = m.body.split("\n\nDashboard:")[0]
+        lines += ["  " + ln for ln in body.splitlines()[:6] if ln.strip() and ln.strip() != m.title]
+    resolved = sum(1 for m in held if m.kind == "resolved")
+    severity = policy.worst(m.severity for m in held if m.kind != "resolved") \
+        if any(m.kind != "resolved" for m in held) else "info"
+    title = f"{len(held)} Meldung{'en' if len(held) > 1 else ''} während der Mail-Pause"
+    if resolved:
+        title += f" ({resolved} behoben)"
+    body = (f"Wegen des Mail-Abstands ({s['mail_instant_cooldown_minutes']} min) gesammelt:\n"
+            + "\n".join(lines))
+    url = dashboard_link(s, held[-1].incident_id if len(held) == 1 else None)
+    if url:
+        body += f"\n\nDashboard: {url}"
+    msg = Message(title=title, body=body, severity=severity, kind="mail_digest",
+                  incident_id=next((m.incident_id for m in held if m.incident_id), None),
+                  events=[e for m in held for e in m.events], ts=now, url=url)
+    deliver(s, msg, only=["mail"])
+    return msg
+
+
 def deliver(s: dict, msg: Message, only: list[str] | None = None) -> dict[str, str]:
     """Verschickt msg über alle eingerichteten Kanäle (oder nur die genannten).
     Gibt {kanal: 'sent' | 'failed: …' | 'suppressed: …'} zurück."""
@@ -363,7 +411,9 @@ def deliver(s: dict, msg: Message, only: list[str] | None = None) -> dict[str, s
     targets = [channels.CHANNELS[n] for n in only] if only else channels.active(s)
     for ch in targets:
         if ch.name == "mail" and msg.kind != "test" and _mail_cooldown_active(s, msg.ts):
-            repo_notify_log.insert("mail", "suppressed", msg.incident_id, f"Cooldown: {msg.title}"[:300])
+            _hold_mail(msg)
+            repo_notify_log.insert("mail", "suppressed", msg.incident_id,
+                                   f"Cooldown, wird nachgeholt: {msg.title}"[:300])
             results["mail"] = "suppressed: Cooldown"
             continue
         try:
@@ -396,6 +446,8 @@ def reset() -> None:
     global DISPATCHER
     DISPATCHER = Dispatcher()
     _drain()
+    with _mail_lock:
+        _mail_held.clear()
 
 
 def status() -> dict:
