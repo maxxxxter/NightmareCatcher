@@ -52,8 +52,14 @@ def get_settings() -> dict:
 
 @route("PUT", "settings", "/api/settings")
 def update_settings(payload: dict = Body(...)):
+    """Teil-Objekt übernehmen. "" behält Geheimnisse; zum Leeren eines Geheimnisses
+    {"_clear": ["agent_token", ...]} mitschicken (nur Geheimnis-Schlüssel, sonst 422)."""
+    payload = dict(payload)
+    clear = payload.pop(settings.CLEAR_KEY, None)
     try:
+        clear = settings.validate_clear(clear, payload)   # vor dem Schreiben: alles oder nichts
         settings.update(payload)
+        settings.clear_secrets(clear)
     except SettingsError as e:
         return _settings_error(e)
     return settings.get_all(mask_secrets=True)
