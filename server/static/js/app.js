@@ -105,7 +105,15 @@ function makeCtx(route) {
   return { route, range, navigate, setQuery, api, refresh: () => poller.refresh() };
 }
 
+let navSeq = 0;   // Navigationszähler: verwirft veraltete Seitenwechsel (Rennen bei schnellem Klicken)
+
+function unmountCurrent() {
+  if (offData) { try { offData(); } catch (e) { console.error(e); } offData = null; }
+  if (current) { const old = current; current = null; try { old.mod.unmount && old.mod.unmount(); } catch (e) { console.error(e); } }
+}
+
 async function show(route) {
+  const seq = ++navSeq;
   if (!PAGES.some(pg => pg.id === route.page)) { navigate(DEFAULT_PAGE, [], route.query, { replace: true }); return; }
   for (const a of links) { if (a.dataset.page === route.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   const ctx = makeCtx(route);
@@ -124,18 +132,23 @@ async function show(route) {
     poller.setSources(current.mod.sources ? current.mod.sources(ctx) : {});
     return;
   }
-  if (current) { try { current.mod.unmount && current.mod.unmount(); } catch (e) { console.error(e); } }
-  if (offData) offData();
+  unmountCurrent();
+  poller.setSources({});
   pageEl.replaceChildren();
 
   let mod;
   try { mod = (await import(`./pages/${route.page}/index.js`)).default; } catch (e) {
+    if (seq !== navSeq) return;
     console.error(e); showBanner('error', 'Seite konnte nicht geladen werden.'); return;
   }
+  // Inzwischen wurde weiter navigiert: diese Seite nicht mehr aufbauen.
+  if (seq !== navSeq) return;
+  unmountCurrent();
   current = { id: route.page, mod, ctx };
   document.title = `${mod.title || route.page} · NightmareCatcher`;
   document.getElementById('nav-range').hidden = !mod.ranges;
   if (mod.fixtures) registerFixtures(mod.fixtures);
+  pageEl.replaceChildren();
   try { mod.mount(pageEl, ctx); } catch (e) { console.error(e); showBanner('error', 'Fehler beim Aufbau der Seite.'); }
   offData = poller.subscribe((data, meta) => {
     if (!current || current.mod !== mod) return;
