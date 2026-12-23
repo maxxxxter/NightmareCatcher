@@ -144,3 +144,21 @@ def test_fixture_files_are_json():
     for f in (STATIC / "dev" / "fixtures").glob("*.json"):
         data = json.loads(f.read_text(encoding="utf-8"))
         assert all(k.startswith("/api/") for k in data), f.name
+
+
+def test_fallback_categories_cover_backend():
+    """format.js kennt alle Kategorien aus ncommon.categories als Rückfall (ohne geladenes /meta/categories)."""
+    from ncommon.categories import CATEGORIES
+    src = (STATIC / "js" / "core" / "format.js").read_text(encoding="utf-8")
+    block = re.search(r"const FALLBACK_CATEGORIES = \{(.*?)\n\};", src, re.S).group(1)
+    keys = set(re.findall(r"(\w+):\s*'", block))
+    assert set(CATEGORIES) <= keys, set(CATEGORIES) - keys
+    for k in ("internet_ping_timeout", "internet_ping_latency", "port_speed", "wifi_signal"):
+        assert k in keys
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node nicht installiert")
+def test_core_js_node():
+    r = subprocess.run([shutil.which("node"), "--test", str(Path(__file__).with_name("core.test.mjs"))],
+                       capture_output=True, text=True, cwd=STATIC.parents[1], check=False)
+    assert r.returncode == 0, r.stdout + r.stderr
