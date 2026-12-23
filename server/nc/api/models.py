@@ -43,6 +43,20 @@ class ResultOut(_Model):
     message: str
 
 
+class UnifiTestPart(_Model):
+    """Ergebnis eines Teiltests von POST /api/v2/admin/test/unifi."""
+    success: bool
+    message: str
+    skipped: bool = Field(default=False, description="nicht geprüft, weil Zugangsdaten fehlen")
+
+
+class UnifiTestOut(ResultOut):
+    """Verbindungstest UniFi: alte API (Nutzer/Passwort) und Integration API (API-Key) getrennt.
+    success = alle geprüften Teile erfolgreich und mindestens einer geprüft."""
+    legacy: Optional[UnifiTestPart] = None
+    integration: Optional[UnifiTestPart] = None
+
+
 class EventOut(_Model):
     id: int
     ts: float

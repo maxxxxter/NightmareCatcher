@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from ncommon import autostart
 from ncommon.version import APP_VERSION
 
-from nc.api.models import AdminStatusOut, LoopStatus, ResultOut
+from nc.api.models import AdminStatusOut, LoopStatus, ResultOut, UnifiTestOut, UnifiTestPart
 from nc.core import auth
 from nc.core.registry import loop_status, register_router
 from nc.db import repo_unifi
@@ -24,6 +24,7 @@ from nc.settings import schema
 from nc.settings import store as settings
 from nc.settings.store import SettingsError
 from nc.unifi.client import UnifiClient
+from nc.unifi.integration import IntegrationClient
 
 router = APIRouter(tags=["admin"])
 register_router(router)
@@ -166,34 +167,68 @@ async def test_mail(payload: dict = Body(default={})) -> ResultOut:
 _last_unifi_test_ts: float = 0.0
 
 
-@route("POST", "test/unifi", "/api/settings/unifi/test", response_model=ResultOut)
-async def test_unifi(payload: dict = Body(default={})) -> ResultOut:
+@route("POST", "test/unifi", "/api/settings/unifi/test", response_model=UnifiTestOut)
+async def test_unifi(payload: dict = Body(default={})) -> UnifiTestOut:
+    """Prüft die alte API (Login mit Nutzer/Passwort) und - falls ein API-Key gesetzt ist - die
+    Integration API getrennt. Gespeicherte Geheimnisse gehen nur an den gespeicherten Controller."""
     # Jeder Test ist ein echter Login - zu schnelles Wiederholen löst das Rate-Limit des Controllers aus.
     global _last_unifi_test_ts
     now = time.time()
     if now - _last_unifi_test_ts < 30:
-        return ResultOut(success=False, message=f"Bitte {int(30 - (now - _last_unifi_test_ts))} s warten - zu "
-                                                f"häufige Login-Versuche lösen das Rate-Limit des Controllers aus.")
+        return UnifiTestOut(success=False, message=f"Bitte {int(30 - (now - _last_unifi_test_ts))} s warten - zu "
+                                                   f"häufige Login-Versuche lösen das Rate-Limit des Controllers aus.")
     _last_unifi_test_ts = now
 
     saved = settings.get_all(mask_secrets=False)
     url = payload.get("unifi_controller_url") or saved["unifi_controller_url"]
     username = payload.get("unifi_username") or saved["unifi_username"]
+    same_controller = url.rstrip("/") == (saved["unifi_controller_url"] or "").rstrip("/")
     password = payload.get("unifi_password")
-    if not password and url.rstrip("/") == (saved["unifi_controller_url"] or "").rstrip("/") \
-            and username == saved["unifi_username"]:
+    if not password and same_controller and username == saved["unifi_username"]:
         # Gespeichertes Passwort nur für den gespeicherten Controller verwenden.
         password = saved["unifi_password"]
+    api_key = payload.get("unifi_api_key")
+    if not api_key and same_controller:
+        api_key = saved["unifi_api_key"]          # gespeicherter Key ebenso nur für den gespeicherten Controller
     site = payload.get("unifi_site") or saved["unifi_site"]
     verify_ssl = payload.get("unifi_verify_ssl", saved["unifi_verify_ssl"])
+
+    legacy = await _test_unifi_legacy(url, username, password, site, verify_ssl)
+    integration = await _test_unifi_integration(url, api_key, site, verify_ssl)
+    tested = [p for p in (legacy, integration) if not p.skipped]
+    success = bool(tested) and all(p.success for p in tested)
+    if not tested:
+        message = legacy.message
+    else:
+        message = " · ".join(f"{name}: {p.message}" for name, p in (("Alte API", legacy), ("API-Key", integration))
+                             if not p.skipped)
+    return UnifiTestOut(success=success, message=message, legacy=legacy, integration=integration)
+
+
+async def _test_unifi_legacy(url: str, username: str, password: str, site: str, verify_ssl: bool) -> UnifiTestPart:
     if not url or not username or not password:
-        return ResultOut(success=False, message="Controller-URL, Nutzername und Passwort erforderlich (bei "
-                                                "geänderter URL oder geändertem Nutzer das Passwort neu eingeben).")
+        return UnifiTestPart(success=False, skipped=True,
+                             message="Controller-URL, Nutzername und Passwort erforderlich (bei geänderter URL "
+                                     "oder geändertem Nutzer das Passwort neu eingeben).")
     client = UnifiClient(url, username, password, site=site, verify_ssl=verify_ssl)
     try:
         devices = await client.get_devices()
-        return ResultOut(success=True, message=f"Verbindung erfolgreich, {len(devices)} Gerät(e) gefunden.")
+        return UnifiTestPart(success=True, message=f"Verbindung erfolgreich, {len(devices)} Gerät(e) gefunden.")
     except Exception as e:  # noqa: BLE001
-        return ResultOut(success=False, message=f"Verbindung fehlgeschlagen: {str(e) or type(e).__name__}")
+        return UnifiTestPart(success=False, message=f"Verbindung fehlgeschlagen: {str(e) or type(e).__name__}")
+    finally:
+        await client.close()
+
+
+async def _test_unifi_integration(url: str, api_key: str, site: str, verify_ssl: bool) -> UnifiTestPart:
+    if not url or not api_key:
+        return UnifiTestPart(success=False, skipped=True,
+                             message="Kein API-Key gesetzt (bei geänderter URL den Key neu eingeben).")
+    client = IntegrationClient(url, api_key, site=site, verify_ssl=verify_ssl)
+    try:
+        devices = await client.get_devices()
+        return UnifiTestPart(success=True, message=f"Integration API erreichbar, {len(devices)} Gerät(e) gefunden.")
+    except Exception as e:  # noqa: BLE001
+        return UnifiTestPart(success=False, message=f"Integration API fehlgeschlagen: {str(e) or type(e).__name__}")
     finally:
         await client.close()
