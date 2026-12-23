@@ -35,6 +35,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -64,6 +65,7 @@ MAX_TRACE_QUEUE = 8              # laufende + wartende Traceroutes (je Ziel höc
 MAX_PENDING_MEASURE = 20         # gesammelte measure_now-Aufträge bis zur nächsten Messung
 COMMAND_POLL_SECONDS = 5         # Zusatzabfrage der Aufträge bei langen Meldeintervallen
 TRACE_MAX_HOPS = 20
+CLOSE_WAIT_S = 5.0               # beim Stoppen so lange auf laufende Traceroutes warten
 
 
 class AuthError(Exception):
@@ -99,16 +101,33 @@ def local_mac() -> Optional[str]:
     return ":".join(f"{(node >> s) & 0xff:02x}" for s in range(40, -1, -8))
 
 
-def _level(loss: float, jitter: float, received: int, thr: dict) -> str:
-    if received == 0 or loss >= 2 * thr["loss_percent_trigger"]:
+def _is_critical(loss: float, sent: int, received: int, thr: dict, prev_over: bool = False) -> bool:
+    """Kritisch erst bei Totalausfall, bei mindestens zwei verlorenen Pings in
+    einem Durchlauf oder im zweiten Durchlauf in Folge über der kritischen
+    Schwelle. Ein einzelner verlorener Ping (1 von 8 = 12,5 %) ist höchstens
+    eine Warnung."""
+    if sent and received == 0:
+        return True
+    if loss < 2 * thr["loss_percent_trigger"]:
+        return False
+    return (sent - received) >= 2 or prev_over
+
+
+def _level(loss: float, jitter: float, received: int, thr: dict,
+           sent: Optional[int] = None, prev_over: bool = False) -> str:
+    if received == 0 or _is_critical(loss, sent if sent is not None else received + 2,
+                                     received, thr, prev_over):
         return "critical"
     if loss >= thr["loss_percent_trigger"] or jitter >= thr["jitter_ms_trigger"]:
         return "warning"
     return "ok"
 
 
-def _measure(label: str, ip: str, cfg: dict) -> tuple[dict, Optional[dict]]:
-    """Misst ein Ziel und liefert (Messwert, Ereignis oder None)."""
+def _measure(label: str, ip: str, cfg: dict, prev_over: bool = False) -> tuple[dict, Optional[dict]]:
+    """Misst ein Ziel und liefert (Messwert, Ereignis oder None).
+
+    ``prev_over``: lag der vorige Durchlauf zu diesem Ziel schon über der
+    kritischen Verlustschwelle?"""
     a = cfg["agent"]
     thr = cfg["anomaly"]
     r = ping_host(ip, count=a.get("ping_count", 8))
@@ -126,7 +145,8 @@ def _measure(label: str, ip: str, cfg: dict) -> tuple[dict, Optional[dict]]:
     if not (loss_anomaly or jitter_anomaly):
         return measurement, None
 
-    severity = "critical" if loss >= 2 * thr["loss_percent_trigger"] else "warning"
+    critical = _is_critical(loss, r["sent"], r["received"], thr, prev_over)
+    severity = "critical" if critical else "warning"
     if r["received"] == 0:
         values = "keine Antwort"   # ohne Antwort gibt es weder Jitter noch Latenz
     else:
@@ -211,7 +231,8 @@ class AgentCore:
                  trace_fn: Optional[Callable[[str], list]] = None,
                  wlan_fn: Optional[Callable[[], Optional[dict]]] = None,
                  mac_fn: Callable[[], Optional[str]] = local_mac,
-                 trace_workers: int = 2) -> None:
+                 trace_workers: int = 2,
+                 wlan_problem_fn: Optional[Callable[[], Optional[str]]] = None) -> None:
         self.cfg = cfg
         self.a = cfg["agent"]
         self.url = str(self.a["server_url"]).rstrip("/")
@@ -223,6 +244,9 @@ class AgentCore:
         self.headers = auth_headers(cfg)
         self.trace_fn = trace_fn or (lambda target: tracer.trace(target, max_hops=TRACE_MAX_HOPS))
         self.wlan_fn = wlan_fn or get_wlan_info
+        if wlan_problem_fn is None and self.wlan_fn is get_wlan_info:
+            wlan_problem_fn = wlan_utils.last_problem
+        self.wlan_problem_fn = wlan_problem_fn
         self._mac_fallback = mac_fn() if mac_fn else None
 
         self.wake = threading.Event()
@@ -233,10 +257,12 @@ class AgentCore:
         self._seen_commands: collections.deque = collections.deque(maxlen=500)
         self._pending_measure: list[int] = []
         self._tracing: set[str] = set()
+        self._trace_futures: set = set()
         self._last_anomaly_trace: dict[str, float] = {}
         self._poll_supported = True
         self._auth_logged = False
         self._last_wlan_problem: Optional[str] = None
+        self._over_crit: dict[str, bool] = {}  # Ziel -> voriger Durchlauf über kritischer Schwelle
 
         self.status: dict = {
             "running": False,
@@ -371,14 +397,20 @@ class AgentCore:
         ts = time.time()
         with ThreadPoolExecutor(max_workers=len(self.targets) + 1) as pool:
             wlan_future = pool.submit(self.wlan_fn)
-            results = list(pool.map(lambda t: _measure(t[0], t[1], self.cfg), self.targets))
+            prev = dict(self._over_crit)
+            results = list(pool.map(lambda t: _measure(t[0], t[1], self.cfg, prev.get(t[1], False)),
+                                    self.targets))
             try:
                 wlan = wlan_future.result()
             except Exception:
                 wlan = None
 
         payload = build_payload(self.cfg, ts, results, wlan, self._mac_fallback)
-        problem = wlan_utils.last_problem() if wlan is None and self.wlan_fn is get_wlan_info else None
+        problem = self.wlan_problem_fn() if wlan is None and self.wlan_problem_fn else None
+        if problem == wlan_utils.PROBLEM_LOCATION:
+            # WLAN-Adapter vorhanden, Werte aber gesperrt (Windows 11 24H2 ohne
+            # Ortungsfreigabe): nicht als LAN melden, WLAN-Felder bleiben leer.
+            payload["connection_type"] = "WLAN"
         if problem == wlan_utils.PROBLEM_LOCATION and self._last_wlan_problem != problem:
             self.log(f"[{self._now()}] WLAN-Werte gesperrt: Windows verlangt die Ortungsfreigabe "
                      "(Einstellungen > Datenschutz > Ortung, 'Desktop-Apps Zugriff erlauben').")
@@ -391,8 +423,10 @@ class AgentCore:
             rows.append({
                 "label": m["target_label"], "ip": m["target_ip"], "loss_percent": loss,
                 "avg_latency_ms": m["avg_latency_ms"], "jitter_ms": m["jitter_ms"],
-                "level": _level(loss, m["jitter_ms"] or 0, m["received"], thr),
+                "level": _level(loss, m["jitter_ms"] or 0, m["received"], thr,
+                                sent=m["sent"], prev_over=prev.get(m["target_ip"], False)),
             })
+            self._over_crit[m["target_ip"]] = loss >= 2 * thr["loss_percent_trigger"]
         self._set_status(last_cycle_ts=ts, connection_type=payload["connection_type"],
                          wlan=dict(wlan) if wlan else None, wlan_problem=problem,
                          measurements=rows, events_last_cycle=len(payload["events"]))
@@ -515,7 +549,28 @@ class AgentCore:
             self._tracing.add(target)
             running = len(self._tracing)
         self._set_status(traces_running=running)
-        return self._pool.submit(self._trace_job, target, trigger, command_id)
+        fut = self._pool.submit(self._trace_job_safe, target, trigger, command_id)
+        with self._state_lock:
+            self._trace_futures.add(fut)
+        fut.add_done_callback(self._forget_future)
+        return fut
+
+    def _forget_future(self, fut) -> None:
+        with self._state_lock:
+            self._trace_futures.discard(fut)
+
+    def _trace_job_safe(self, target: str, trigger: str, command_id: Optional[int]) -> Optional[int]:
+        """Wie ``_trace_job``, aber Fehler (z. B. beim Beenden schon geschlossener
+        Zwischenspeicher) landen im Protokoll statt still im Future."""
+        try:
+            return self._trace_job(target, trigger, command_id)
+        except Exception as e:
+            self.log(f"[{self._now()}] Traceroute zu {target} fehlgeschlagen: {type(e).__name__}: {e}")
+            with self._state_lock:
+                self._tracing.discard(target)
+                running = len(self._tracing)
+            self._set_status(traces_running=running)
+            return None
 
     def _trace_job(self, target: str, trigger: str, command_id: Optional[int]) -> Optional[int]:
         started = time.time()
@@ -612,8 +667,22 @@ class AgentCore:
         self.stop_event.set()
         self.wake.set()
 
-    def close(self) -> None:
+    def close(self, timeout: float = CLOSE_WAIT_S) -> bool:
+        """Beendet den Traceroute-Pool: wartende Aufträge verfallen, laufende
+        bekommen bis zu ``timeout`` Sekunden, um ihr Ergebnis noch zu senden.
+        Erst danach dürfen Client und Zwischenspeicher geschlossen werden.
+        Liefert False, wenn noch Traceroutes liefen."""
         self._pool.shutdown(wait=False, cancel_futures=True)
+        with self._state_lock:
+            pending = [f for f in self._trace_futures if not f.done()]
+        if not pending:
+            return True
+        _, not_done = wait_futures(pending, timeout=max(0.0, timeout))
+        if not_done:
+            self.log(f"[{self._now()}] Beenden: {len(not_done)} Traceroute(s) nach {timeout:.0f} s "
+                     "noch nicht fertig - Ergebnis wird verworfen")
+            return False
+        return True
 
 
 def main() -> None:

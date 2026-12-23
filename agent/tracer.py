@@ -10,14 +10,16 @@ Server keine Kommandozeilen-Optionen einschleusen kann.
 """
 from __future__ import annotations
 
+import _paths  # noqa: F401  - macht ncommon importierbar
+
 import ipaddress
 import platform
 import re
 import subprocess
 from typing import Optional
 
-import _paths  # noqa: F401  - macht ncommon importierbar
 from ncommon.hosts import is_valid_target  # noqa: F401  - gemeinsame Regel mit dem Server
+from ncommon.console import console_encoding
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MAX_HOPS_LIMIT = 64  # Obergrenze laut Vertrag
@@ -128,8 +130,9 @@ def run_traceroute(target: str, max_hops: int = 20, timeout_s: float = 90.0) -> 
         cmd = ["tracert", "-d", "-h", str(max_hops), "-w", "1000", target]
     else:
         cmd = ["traceroute", "-n", "-m", str(max_hops), "-w", "1", target]
+    # tracert schreibt in der OEM-Codepage (deutsch: cp850)
     proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                          timeout=timeout_s, creationflags=NO_WINDOW)
+                          encoding=console_encoding(), timeout=timeout_s, creationflags=NO_WINDOW)
     return proc.stdout or ""
 
 

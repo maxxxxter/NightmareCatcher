@@ -28,7 +28,7 @@ import httpx
 import agent_settings
 import status_view
 import theme
-from agent import OUTBOX_PATH, AgentCore, build_targets
+from agent import CLOSE_WAIT_S, OUTBOX_PATH, AgentCore, build_targets
 from ncommon import autostart
 from ncommon.version import APP_VERSION
 from outbox import Outbox
@@ -611,9 +611,18 @@ class AgentGUI:
         else:
             self.root.iconify()
 
+    def _join_worker(self, timeout: float = CLOSE_WAIT_S + 1.0) -> None:
+        """Wartet nach dem Stopp kurz auf den Mess-Thread, damit laufende
+        Traceroutes noch gesendet werden, bevor Client und Zwischenspeicher
+        schließen."""
+        t = self.worker_thread
+        if t and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout)
+
     def _quit_app(self) -> None:
         if self.core:
             self.core.stop()
+            self._join_worker()
         if self.tray:
             self.tray.stop()
         self.root.destroy()
@@ -695,12 +704,15 @@ class AgentGUI:
                 try:
                     core.run()
                 finally:
-                    core.close()
+                    core.close()  # wartet bis zu 5 s auf laufende Traceroutes
         except Exception as e:
             self.log_queue.put(f"Agent-Fehler: {e}")
         finally:
             ready.set()
-            outbox.close()
+            try:
+                outbox.close()
+            except Exception as e:
+                self.log_queue.put(f"Zwischenspeicher konnte nicht geschlossen werden: {e}")
             self.log_queue.put(_STOPPED)
 
     # --- Protokoll -------------------------------------------------------------
@@ -748,6 +760,7 @@ class AgentGUI:
                 return
             if self.core:
                 self.core.stop()
+                self._join_worker()
         self.root.destroy()
 
 

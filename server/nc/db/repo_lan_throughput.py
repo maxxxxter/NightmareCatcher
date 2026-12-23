@@ -9,7 +9,7 @@ import time
 from typing import Optional
 
 from nc.db import repo_settings
-from nc.db.conn import query, tx
+from nc.db.conn import connection, lock, query, tx
 
 BUCKET = 300
 _MARK_KEY = "_lan_throughput_5m_until"
@@ -33,20 +33,44 @@ def utilization_pct(rx_bps: Optional[float], tx_bps: Optional[float], link_mbps:
 
 
 def latest(device_mac: Optional[str] = None, uplinks_only: bool = False) -> list[dict]:
-    """Letzter Wert je (Gerät, Port)."""
-    sql = """SELECT t.* FROM lan_throughput t
-             JOIN (SELECT device_mac, IFNULL(port_idx, -1) AS p, MAX(ts) AS m
-                   FROM lan_throughput GROUP BY device_mac, p) l
-             ON t.device_mac = l.device_mac AND IFNULL(t.port_idx, -1) = l.p AND t.ts = l.m"""
-    where, params = [], []
-    if device_mac:
-        where.append("t.device_mac = ?")
-        params.append(device_mac)
-    if uplinks_only:
-        where.append("t.port_idx IS NULL")
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    return [dict(r) for r in query(sql, tuple(params))]
+    """Letzter Wert je (Gerät, Port).
+
+    Index-freundlich ("loose index scan" über idx_lan_throughput): Geräte und
+    Ports werden per MIN(...) > vorheriger Wert ermittelt, der letzte Wert je
+    Paar per MAX(ts) mit Gleichheit auf (device_mac, port_idx). Das sind einige
+    hundert Index-Suchen statt eines vollen Scans (vorher ~0,35 s bei 1 Mio.
+    Zeilen wegen IFNULL im JOIN). Bei gleichem Zeitstempel kommen wie bisher
+    alle Zeilen mit diesem Zeitstempel zurück."""
+    conn = connection()
+    out: list[dict] = []
+    with lock:
+        if device_mac:
+            macs = [device_mac]
+        else:
+            macs = []
+            row = conn.execute("SELECT MIN(device_mac) FROM lan_throughput").fetchone()
+            while row is not None and row[0] is not None:
+                macs.append(row[0])
+                row = conn.execute("SELECT MIN(device_mac) FROM lan_throughput WHERE device_mac > ?",
+                                   (row[0],)).fetchone()
+        for mac in macs:
+            ports: list[Optional[int]] = []
+            if conn.execute("SELECT 1 FROM lan_throughput WHERE device_mac = ? AND port_idx IS NULL LIMIT 1",
+                            (mac,)).fetchone():
+                ports.append(None)
+            if not uplinks_only:
+                row = conn.execute("SELECT MIN(port_idx) FROM lan_throughput "
+                                   "WHERE device_mac = ? AND port_idx IS NOT NULL", (mac,)).fetchone()
+                while row is not None and row[0] is not None:
+                    ports.append(row[0])
+                    row = conn.execute("SELECT MIN(port_idx) FROM lan_throughput "
+                                       "WHERE device_mac = ? AND port_idx > ?", (mac, row[0])).fetchone()
+            for port in ports:
+                out.extend(dict(r) for r in conn.execute(
+                    """SELECT * FROM lan_throughput WHERE device_mac = ? AND port_idx IS ? AND ts =
+                           (SELECT MAX(ts) FROM lan_throughput WHERE device_mac = ? AND port_idx IS ?)""",
+                    (mac, port, mac, port)))
+    return out
 
 
 def query_range(device_mac: str, port_idx: Optional[int], since_ts: float, until_ts: Optional[float] = None,
