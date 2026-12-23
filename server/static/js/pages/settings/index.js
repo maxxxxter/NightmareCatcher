@@ -337,7 +337,7 @@ function build(ctx, schema, values, status) {
     } }, 'Zufälliges Token erzeugen');
     return h('div', { class: 'pg-settings-info' },
       h('div', { class: 'row' }, btn),
-      h('p', { class: 'muted' }, 'Nach dem Speichern dasselbe Token in jedem Agenten eintragen. Agenten ohne passendes Token werden dann abgewiesen. Ein gesetztes Token lässt sich hier ändern, aber noch nicht wieder ganz entfernen.'));
+      h('p', { class: 'muted' }, 'Nach dem Speichern dasselbe Token in jedem Agenten eintragen. Agenten ohne passendes Token werden dann abgewiesen.'));
   }
 
   function lanPreview() {
