@@ -76,3 +76,13 @@ def test_unconfigured_channels_inactive(s):
     assert channels.active(s) == []
     s.update(mail_instant_alerts=True)
     assert [c.name for c in channels.active(s)] == ["mail"]
+
+
+def test_error_message_has_status_only():
+    import httpx
+    import pytest
+    from nc.notify import channels
+    r = httpx.Response(403, text="token=GEHEIM <html>boese</html>")
+    with pytest.raises(RuntimeError) as e:
+        channels._check(r, "ntfy")
+    assert str(e.value) == "ntfy antwortet mit HTTP 403"

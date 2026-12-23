@@ -48,7 +48,9 @@ def _client() -> httpx.Client:
 
 def _check(r: httpx.Response, name: str) -> None:
     if r.status_code >= 300:
-        raise RuntimeError(f"{name} antwortet mit HTTP {r.status_code}: {r.text[:200]}")
+        # Nur der Status: der Antworttext fremder Server kann Tokens oder beliebigen Inhalt
+        # enthalten und landet sonst im Versandprotokoll und in der Oberfläche.
+        raise RuntimeError(f"{name} antwortet mit HTTP {r.status_code}")
 
 
 # --- ntfy --------------------------------------------------------------------
