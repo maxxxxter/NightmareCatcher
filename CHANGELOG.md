@@ -35,6 +35,9 @@ tauschen Daten aus. Update-Hinweise: [docs/migration-1.4-nach-2.0.md](docs/migra
   neues App-Icon (Tray, Fenster, Web).
 - Geheimnisse (z. B. Agent-Token, API-Key) lassen sich in den Einstellungen
   wieder entfernen; der UniFi-Test prüft Login und API-Key getrennt.
+- Sicherheit: Schutz gegen DNS-Rebinding und fremde Webseiten (Host- und
+  Origin-Prüfung, Clickjacking-Schutz), Größenlimits, Rate-Limit auch für das
+  Agent-Token, Zertifikatsprüfung beim Mailversand, Agent-Aufträge nur als Admin.
 - Die Datenbank wird vor einer Migration automatisch gesichert
   (`netdiag.db.v0-backup` beim Update von 1.x).
 - API v2 unter `/api/v2/…`, beschrieben in `docs/api-v2.md`.

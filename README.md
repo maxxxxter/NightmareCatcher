@@ -148,8 +148,13 @@ Home Assistant (Discovery optional).
 ## Zugangsschutz
 
 - **Admin-Passwort:** Einstellungen sind von anderen Geräten nur mit Passwort
-  änderbar, am Server-PC selbst ohne. Ohne Passwort sind sie nur am Server-PC
+  änderbar. Am Server-PC selbst geht es ohne, wenn die Oberfläche über
+  `http://localhost:8000` oder `http://127.0.0.1:8000` geöffnet wird (so öffnet
+  sie auch das Tray-Symbol). Ohne Passwort sind die Einstellungen nur dort
   änderbar. Die Oberfläche selbst bleibt lesbar.
+- Läuft auf dem Server-PC eine Weiterleitung (Reverse-Proxy, Portweiterleitung),
+  unbedingt ein Admin-Passwort setzen und nur mit `X-Forwarded-For` weiterleiten,
+  sonst gelten alle Zugriffe darüber als „am Server-PC“.
 - **Agent-Token (optional):** Ist es gesetzt, nimmt der Server Messungen nur von
   Agenten mit diesem Token an. Über „Entfernen“ lässt es sich wieder abschalten.
 
