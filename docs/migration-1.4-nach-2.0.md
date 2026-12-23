@@ -33,6 +33,14 @@
   CHANGELOG). Wer eigene Skripte darauf hatte, nimmt die `/api/v2/…`-Gegenstücke
   aus `docs/api-v2.md`.
 
+## Was sich beim Zugangsschutz ändert
+
+Am Server-PC sind die Einstellungen nur noch ohne Passwort änderbar, wenn die
+Oberfläche über `http://localhost:8000` oder `http://127.0.0.1:8000` geöffnet
+ist (das Tray-Symbol tut das). Über die LAN-IP fragt auch der Server-PC nach dem
+Admin-Passwort. Geräte-Wächter-Hosts mit ungültigen Zeichen (z. B. `_`) müssen vor
+dem nächsten Speichern korrigiert werden.
+
 ## Alte Agenten am neuen Server
 
 v1.4-Agenten melden weiter über `/api/report` und laufen ohne Änderung. Ihnen
