@@ -16,6 +16,8 @@ Agenten (POST /api/report, /api/v2/traceroute, /api/v2/agent/*):
 - Ist in den Einstellungen ein agent_token gesetzt, müssen Agenten ihn als
   Header X-Agent-Token (oder Authorization: Bearer ...) mitschicken.
 - Ohne Token bleibt der Empfang offen (abwärtskompatibel zu v1.x-Agenten).
+- Falsche Tokens zählen wie falsche Admin-Passwörter (eigener Zähler je
+  Adresse): nach 5 Fehlversuchen in 5 Minuten 429 mit Retry-After.
 
 Das Admin-Passwort liegt nur als gesalzener PBKDF2-Hash in der DB und ist
 kein Teil der normalen Einstellungen (kein Export/Import).
@@ -105,14 +107,14 @@ def _prune_failures(host: str, now: float) -> deque:
     return dq
 
 
-def _check_rate_limit(host: str) -> None:
+def _check_rate_limit(host: str, what: str = "Passwörter") -> None:
     now = time.time()
     with _fail_lock:
         dq = _prune_failures(host, now)
         if len(dq) >= LOGIN_MAX_FAILURES:
             wait = int(LOGIN_WINDOW_SECONDS - (now - dq[0])) + 1
             raise HTTPException(status_code=429, headers={"Retry-After": str(wait)},
-                                detail=f"Zu viele falsche Passwörter. Bitte {wait} s warten.")
+                                detail=f"Zu viele falsche {what}. Bitte {wait} s warten.")
 
 
 def _record_failure(host: str) -> None:
@@ -165,5 +167,10 @@ def require_agent(request: Request) -> None:
     expected = store.get("agent_token") or ""
     if not expected:
         return
+    # Eigener Zähler je Adresse (gleiche Regel wie beim Admin-Passwort: 5 Fehler in 5 Minuten).
+    key = f"agent:{client_host(request)}"
+    _check_rate_limit(key, "Agent-Tokens")
     if not hmac.compare_digest(_agent_token_from(request).encode(), str(expected).encode()):
+        _record_failure(key)
         raise HTTPException(status_code=401, detail="Agent-Token fehlt oder ist falsch.")
+    _clear_failures(key)
