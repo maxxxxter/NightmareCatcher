@@ -150,7 +150,7 @@ def test_package_router_replaces_stub(nc_db):
 
 def test_all_base_loops_registered(nc_app):
     from nc.core.registry import REGISTRY
-    assert {"unifi_poll", "server_ping", "mail_report", "mail_instant", "prune", "update_check"} <= set(REGISTRY.loops)
+    assert {"unifi_poll", "server_ping", "mail_report", "notify_dispatch", "prune", "update_check"} <= set(REGISTRY.loops)
     assert not {"speedtest", "throughput_poll"} & set(REGISTRY.loops)
 
 
