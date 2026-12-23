@@ -1,0 +1,134 @@
+name: Windows-Build
+
+# Baut Server- und Agent-EXE auf Windows und prüft, dass beide starten.
+# Läuft auf jedem Pull Request und auf main; der Release-Workflow ruft ihn
+# als wiederverwendbaren Workflow auf.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    outputs:
+      version:
+        description: "APP_VERSION aus common/ncommon/version.py"
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: EXEs bauen und starten
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            server/requirements.txt
+            agent/requirements.txt
+
+      - name: Version lesen
+        id: version
+        run: |
+          $v = python -c "import sys; sys.path.insert(0, 'common'); from ncommon.version import APP_VERSION; print(APP_VERSION)"
+          if ($LASTEXITCODE -ne 0 -or -not $v) { throw "APP_VERSION nicht lesbar" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $v"
+
+      - name: Abhängigkeiten installieren
+        run: |
+          python -m pip install --disable-pip-version-check --upgrade pip
+          python -m pip install --disable-pip-version-check -r server/requirements.txt -r agent/requirements.txt pyinstaller
+
+      - name: Server-EXE bauen
+        run: ./server/build_exe.ps1 -Python python
+
+      - name: Agent-EXE bauen
+        run: ./agent/build_exe.ps1 -Python python
+
+      - name: Server-EXE starten und abfragen
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "smoke-server"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item server/dist/NightmareCatcher-Server.exe $dir
+          Set-Content -Path (Join-Path $dir "config.yaml") -Encoding utf8 -Value @"
+          server:
+            host: "127.0.0.1"
+            port: 8765
+          "@
+          $p = Start-Process -FilePath (Join-Path $dir "NightmareCatcher-Server.exe") `
+                -ArgumentList "--no-browser", "--no-tray" -WorkingDirectory $dir -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            if ($p.HasExited) { break }
+            try {
+              $r = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/version" -TimeoutSec 3
+            } catch {
+              continue  # Server entpackt sich noch oder startet gerade
+            }
+            Write-Host "Antwort /api/version: $($r | ConvertTo-Json -Compress)"
+            if ($r.current -ne "${{ steps.version.outputs.version }}") { Stop-Process -Id $p.Id -Force; throw "Falsche Version: $($r.current)" }
+            $page = Invoke-WebRequest -Uri "http://127.0.0.1:8765/" -TimeoutSec 5 -UseBasicParsing
+            if ($page.StatusCode -ne 200) { Stop-Process -Id $p.Id -Force; throw "Startseite liefert $($page.StatusCode)" }
+            $ok = $true
+            break
+          }
+          $log = Join-Path $dir "nightmarecatcher-server.log"
+          if (Test-Path $log) { Write-Host "--- Server-Log ---"; Get-Content $log -Tail 60 }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          if (-not $ok) { throw "Server-EXE hat nicht geantwortet (beendet: $($p.HasExited), Code: $($p.ExitCode))" }
+          Write-Host "Server-EXE startet und antwortet."
+
+      - name: Agent-EXE starten
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "smoke-agent"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item agent/dist/NightmareCatcher-Agent.exe $dir
+          $p = Start-Process -FilePath (Join-Path $dir "NightmareCatcher-Agent.exe") -WorkingDirectory $dir -PassThru
+          # Der Agent legt beim Start agent.db neben der EXE an. Erscheint sie,
+          # sind alle Importe durch und das Programm läuft.
+          $db = Join-Path $dir "agent.db"
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            if ($p.HasExited) { break }
+            if (Test-Path $db) { $ok = $true; break }
+          }
+          if ($ok) {
+            # Noch einige Sekunden laufen lassen: stürzt das Fenster danach ab,
+            # fällt es hier auf. Ein Fehlerdialog von PyInstaller hieße
+            # "Unhandled exception" - der würde ebenfalls als Fehler zählen.
+            Start-Sleep -Seconds 8
+            $p.Refresh()
+            if ($p.HasExited) { $ok = $false }
+            elseif ($p.MainWindowTitle -match "exception|error|fehler") { $ok = $false; Write-Host "Fenstertitel: $($p.MainWindowTitle)" }
+            else { Write-Host "Fenstertitel: '$($p.MainWindowTitle)'" }
+          }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          if (-not $ok) { throw "Agent-EXE ist nicht sauber gestartet (beendet: $($p.HasExited), agent.db: $(Test-Path $db))" }
+          Write-Host "Agent-EXE startet und läuft."
+
+      - name: EXEs hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightmarecatcher-windows-${{ steps.version.outputs.version }}
+          path: |
+            server/dist/NightmareCatcher-Server.exe
+            agent/dist/NightmareCatcher-Agent.exe
+          if-no-files-found: error
+          retention-days: 14

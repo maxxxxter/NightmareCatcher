@@ -277,25 +277,5 @@ def test_unifi_device_upsert_keeps_one_row(nc_db):
     assert len(devices) == 1 and devices[0]["ts"] == 3.0 and devices[0]["num_sta"] == 3
 
 
-def test_instant_alert_includes_backfilled_agent_events(nc_db, monkeypatch):
-    """Nachgelieferte Agent-Meldungen mit altem Zeitstempel lösen trotzdem den Sofort-Alarm aus."""
-    from nc.core.events import emit
-    from nc.notify import mail_legacy, mailer
-    from nc.settings import store
-    store.update({"mail_enabled": True, "mail_instant_alerts": True, "mail_smtp_host": "smtp.example.invalid"})
-    sent: list[str] = []
-    monkeypatch.setattr(mailer, "send_mail", lambda s, subject, body: sent.append(body))
-    calls = {"n": 0}
-
-    async def fake_sleep(_seconds):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            emit("agent", "critical", "disconnect", "Diagnose-Server 120 s nicht erreichbar",
-                 device_name="Notebook", ts=time.time() - 600)
-        elif calls["n"] > 2:
-            raise asyncio.CancelledError
-
-    monkeypatch.setattr(mail_legacy.asyncio, "sleep", fake_sleep)
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(mail_legacy.instant_alert_loop())
-    assert len(sent) == 1 and "nicht erreichbar" in sent[0]
+# test_instant_alert_includes_backfilled_agent_events liegt seit P5 in tests/notify/test_dispatcher.py
+# (test_backfilled_agent_event_is_notified), weil der alte Loop mail_instant entfallen ist.
