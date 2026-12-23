@@ -27,8 +27,10 @@ def upsert(mac: str, seen_ts: Optional[float] = None, **fields) -> bool:
         exists = c.execute("SELECT 1 FROM clients WHERE mac = ?", (mac,)).fetchone()
         if exists:
             sets = ", ".join(f"{k} = ?" for k in data)
-            c.execute(f"UPDATE clients SET {sets + ', ' if sets else ''}last_seen = ? WHERE mac = ?",
-                      (*data.values(), ts, mac))
+            # Nachgelieferte (ältere) Meldungen dürfen last_seen nicht zurücksetzen.
+            c.execute(f"UPDATE clients SET {sets + ', ' if sets else ''}"
+                      f"last_seen = MAX(IFNULL(last_seen, ?), ?) WHERE mac = ?",
+                      (*data.values(), ts, ts, mac))
             return False
         cols = ["mac", "first_seen", "last_seen", *data.keys()]
         c.execute(f"INSERT INTO clients ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
