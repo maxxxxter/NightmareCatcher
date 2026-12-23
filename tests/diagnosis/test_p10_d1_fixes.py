@@ -227,3 +227,17 @@ def test_home_health_incident_level_matches_overview(nc_db):
     repo_incidents.update(inc, confidence=0.8)
     summary = engine.incident_summaries(repo_incidents.list_open())[0]
     assert summary["level"] == "critical" and home_health.compute()["level"] == "critical"
+
+
+# --------------------------------------------------------------------------- 11. Muster über Mitternacht
+
+def test_pattern_across_midnight_is_one_window(clients):
+    from tests.diagnosis.test_diagnosis import _evening_events
+    remote, _ = clients
+    _evening_events(6, hours=(22, 23, 24, 25))          # 22–2 Uhr (24/25 = 0/1 Uhr am Folgetag)
+    res = remote.get("/api/v2/patterns?range=7d").json()
+    p = res["patterns"][0]
+    assert (p["hour_from"], p["hour_to"]) == (22, 2), res["patterns"]
+    assert p["text"] == "jede Nacht 22–2 Uhr, 2,4 GHz, 1.OG"
+    assert p["occurrences"] == 6
+    assert not any(x["hour_from"] == 0 for x in res["patterns"])
