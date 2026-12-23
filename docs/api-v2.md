@@ -652,6 +652,22 @@ Netzplan als flache Knotenliste mit `parent` (Gateway → Switches → APs → C
 dient es dazu, die Topologie-Linien nach Auslastung einzufärben (Quelle:
 `lan_throughput`, Uplink des Knotens).
 
+**Kennzahlen in `detail` (Infrastruktur-Knoten):** Gateway, Switch, AP und `unknown`
+tragen immer die folgenden Schlüssel; fehlt die Quelle, ist der Wert `null`
+(die Oberfläche zeigt dann „–“).
+
+| Feld | Quelle | Bedeutung |
+|---|---|---|
+| `channel_util_pct` | `radio_table_stats[].cu_total` | höchste Kanalauslastung über alle Funkbänder (%), Werte < 0 werden ignoriert |
+| `ports_up` | `port_table[].up` | Anzahl verbundener Ports |
+| `ports_total` | `port_table` | Anzahl Ports |
+| `cpu` | `system-stats.cpu` (Gateway ersatzweise letzter Gateway-Abruf) | CPU-Auslastung (%) |
+| `mem` | `system-stats.mem` (Gateway ersatzweise letzter Gateway-Abruf) | Speicher-Auslastung (%) |
+
+Die Werte stammen aus dem letzten UniFi-Abruf und liegen nur im Speicher
+(`state.device_stats`); nach einem Neustart sind sie bis zum nächsten Abruf `null`.
+Die Integration API liefert keine Funkwerte (`channel_util_pct` bleibt `null`).
+
 ### 5.6 Interner Durchsatz (P2)
 
 Tachos für Switches, Ports und APs im Heimnetz. WAN-Durchsatz liegt beim Speed-Monitor.

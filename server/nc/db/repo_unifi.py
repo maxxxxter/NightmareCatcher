@@ -4,7 +4,42 @@ from __future__ import annotations
 import sqlite3
 from typing import Optional
 
+from nc.core import state as _state
 from nc.db.conn import query, tx
+
+
+def _num(v) -> Optional[float]:
+    try:
+        return float(v) if v is not None and v != "" else None
+    except (TypeError, ValueError):
+        return None
+
+
+def device_stats(raw: dict) -> dict:
+    """Kennzahlen aus einem Gerät im alten Format (auch normalisierte Integration API).
+
+    - ``channel_util_pct``: höchste Kanalauslastung über ``radio_table_stats[].cu_total``
+    - ``ports_up`` / ``ports_total``: aus ``port_table`` (``up``)
+    - ``cpu`` / ``mem``: aus ``system-stats``
+    Fehlt die Quelle, ist der Wert ``None``.
+    """
+    cus = [_num(r.get("cu_total")) for r in (raw.get("radio_table_stats") or []) if isinstance(r, dict)]
+    cus = [c for c in cus if c is not None and c >= 0]
+    ports = [p for p in (raw.get("port_table") or []) if isinstance(p, dict)]
+    stats = raw.get("system-stats") if isinstance(raw.get("system-stats"), dict) else {}
+    return {
+        "channel_util_pct": max(cus) if cus else None,
+        "ports_up": sum(1 for p in ports if p.get("up")) if ports else None,
+        "ports_total": len(ports) if ports else None,
+        "cpu": _num(stats.get("cpu")),
+        "mem": _num(stats.get("mem")),
+    }
+
+
+def live_stats() -> dict[str, dict]:
+    """Letzte Laufzeitwerte je MAC (klein geschrieben), nur im Speicher: nach einem
+    Neustart leer bis zum nächsten UniFi-Abruf (siehe ``state.device_stats``)."""
+    return {k: dict(v) for k, v in _state.device_stats.items()}
 
 
 def _upsert_device_sql(conn: sqlite3.Connection, ts, mac, name, dtype, state, raw: dict) -> None:
@@ -25,6 +60,8 @@ def upsert_device(ts: float, mac: str, name: Optional[str], dtype: Optional[str]
                   state: Optional[int], raw: dict) -> None:
     with tx() as c:
         _upsert_device_sql(c, ts, mac, name, dtype, state, raw)
+    if mac:
+        _state.device_stats[str(mac).lower()] = device_stats(raw or {})
 
 
 def latest_devices() -> list[dict]:
