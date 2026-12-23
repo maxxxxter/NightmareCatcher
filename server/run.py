@@ -43,7 +43,11 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     from nc.app import create_app
     app = create_app(cfg)
-    server = uvicorn.Server(uvicorn.Config(app, host=cfg.server.host, port=cfg.server.port))
+    uv_config = uvicorn.Config(app, host=cfg.server.host, port=cfg.server.port)
+    # Erst nach uvicorn.Config (das richtet die Logger ein): ?token=... nicht im Klartext loggen.
+    from nc.core import logfilter
+    logfilter.install()
+    server = uvicorn.Server(uv_config)
 
     use_tray = "--no-tray" not in sys.argv
     if use_tray:
