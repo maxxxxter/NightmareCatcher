@@ -109,3 +109,19 @@ def test_fetch_errors_are_readable():
         asyncio.run(run(boom))
     with pytest.raises(p.BridgeError, match="zu groß"):
         asyncio.run(run(lambda r: httpx.Response(200, content=b"x" * (p.MAX_BYTES + 10))))
+
+
+def test_event_detail_has_no_userinfo():
+    from nc.db import repo_events
+    assert p.safe_url("http://user:pw@sm:9877/metrics?token=x") == "http://***@sm:9877/metrics"
+    assert p.safe_url("http://sm:9877/metrics") == "http://sm:9877/metrics"
+    responses = iter([httpx.Response(500)] * 3 + [httpx.Response(200, text=SAMPLE)])
+
+    async def run():
+        async with _client(lambda req: next(responses)) as c:
+            return [await p.poll_once("http://admin:geheim@sm:9877/metrics", c) for _ in range(4)]
+    asyncio.run(run())
+    evs = [e for e in repo_events.since(0) if e["source"] == "bridge"]
+    assert len(evs) == 2
+    for e in evs:
+        assert "geheim" not in str(e) and "admin" not in str(e)
