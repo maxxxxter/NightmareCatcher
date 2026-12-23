@@ -4,6 +4,8 @@ Kategorien je Ziel (Feld ``categories`` in :func:`check_targets`):
 - Gateway:  ``ping_timeout`` / ``ping_latency`` (Bereich lan),
 - Internet: ``internet_ping_timeout`` / ``internet_ping_latency`` (Bereich internet),
 - Wächter:  ``watch_timeout`` / ``watch_latency``.
+
+Timeouts: ein einzelner zählt nicht, ab 2 in Folge warning, ab 3 in Folge critical.
 """
 from __future__ import annotations
 
@@ -55,6 +57,30 @@ def check_targets(s: dict) -> list[dict]:
     return targets
 
 
+# Einzelne Timeouts sind normal (ein verlorenes Paket). Erst ab WARN_TIMEOUTS in Folge gibt es
+# eine Warnung, ab CRIT_TIMEOUTS in Folge ein kritisches Ereignis.
+WARN_TIMEOUTS = 2
+CRIT_TIMEOUTS = 3
+
+
+def timeouts_in_row(label: str) -> int:
+    """Aufeinanderfolgende Timeouts am Ende des Puffers (einschließlich des gerade gespeicherten)."""
+    n = 0
+    for x in reversed(state.ping_buffer(label).items()):
+        if x["rtt"] is not None:
+            break
+        n += 1
+    return n
+
+
+def timeout_level(in_row: int) -> Optional[str]:
+    if in_row >= CRIT_TIMEOUTS:
+        return "critical"
+    if in_row >= WARN_TIMEOUTS:
+        return "warning"
+    return None
+
+
 def run_check(t: dict) -> Optional[float]:
     return tcp_check(t["host"], t["port"]) if t["kind"] == "tcp" else ping_once(t["host"])
 
@@ -77,9 +103,13 @@ def record(targets: list[dict], results: list[Optional[float]], s: dict, now: fl
         device = label if is_watch else "Diagnose-Server"
         cat_timeout, cat_latency = t["categories"]
         if rtt is None:
-            emit("server", "critical", cat_timeout,
-                 f"{check_desc} zu {label} ({target_desc}): keine Antwort", device_name=device, ts=now,
-                 cooldown_key=("srvping", label, "timeout"), cooldown=cooldown)
+            in_row = timeouts_in_row(label)
+            level = timeout_level(in_row)
+            if level:
+                emit("server", level, cat_timeout,
+                     f"{check_desc} zu {label} ({target_desc}): keine Antwort ({in_row}× in Folge)",
+                     device_name=device, detail={"timeouts_in_row": in_row}, ts=now,
+                     cooldown_key=("srvping", label, "timeout", level), cooldown=cooldown)
         else:
             level = grade(rtt, t["warn"], t["crit"])
             if level in ("warning", "critical"):

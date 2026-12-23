@@ -45,12 +45,23 @@ GROUP_CATEGORIES_INFO = {"user_marker", "traceroute"}   # Info-Ereignisse, die t
 
 _lock = threading.RLock()
 _last_event_id: Optional[int] = None
+# Für den Dispatcher (notify): Start der letzten abgeschlossenen Runde (snap.now) und die IDs der Fälle,
+# die vor der ersten Runde nach dem Start schon offen waren (wann erfasst, welche IDs).
+last_cycle_started_ts: float = 0.0
+startup_open: Optional[tuple[float, frozenset[int]]] = None
 
 
 def reset() -> None:
     """Für Tests."""
-    global _last_event_id
+    global _last_event_id, last_cycle_started_ts, startup_open
     _last_event_id = None
+    last_cycle_started_ts = 0.0
+    startup_open = None
+
+
+def startup_open_ids() -> Optional[tuple[float, frozenset[int]]]:
+    """(Zeitpunkt, IDs) der beim Start offenen Fälle, sobald die erste Runde gelaufen ist, sonst None."""
+    return startup_open
 
 
 def min_confidence(s: dict) -> float:
@@ -116,7 +127,7 @@ def diagnosis_from(findings: list[Finding], snap: Snapshot, area_list: list[dict
             "since_ts": None, "affected": [], "evidence": [], "incident_id": None}
 
 
-def _critical_incidents(ids: list[int]) -> set[int]:
+def critical_incidents(ids: list[int]) -> set[int]:
     """IDs der Fälle, denen mindestens ein kritisches Ereignis zugeordnet ist (eine Abfrage)."""
     if not ids:
         return set()
@@ -124,6 +135,9 @@ def _critical_incidents(ids: list[int]) -> set[int]:
     rows = query(f"SELECT DISTINCT ie.incident_id FROM incident_events ie JOIN events e ON e.id = ie.event_id "
                  f"WHERE ie.incident_id IN ({marks}) AND e.severity = 'critical'", tuple(ids))
     return {r["incident_id"] for r in rows}
+
+
+_critical_incidents = critical_incidents        # alter Name
 
 
 def incident_level(inc: dict, has_critical_event: bool = False) -> str:
@@ -141,6 +155,19 @@ def incident_level(inc: dict, has_critical_event: bool = False) -> str:
     if level == "critical" and conf is not None and conf < LIKELY_CONFIDENCE:
         level = "warning"
     return level
+
+
+def open_incident_levels(incidents: list[dict]) -> dict[int, str]:
+    """Stufe je offenem Fall wie in der Übersicht (IncidentSummary.level), mit einer Abfrage.
+    Gemeinsame Grundlage für Übersicht, Heimnetz-Ampel (home-health) und MQTT-Zustand."""
+    crit = critical_incidents([i["id"] for i in incidents if i.get("status") == "open"])
+    return {i["id"]: incident_level(i, i["id"] in crit) for i in incidents}
+
+
+def is_outside_incident(inc: dict) -> bool:
+    """Fall betrifft die Leitung nach draußen (Bereich internet bzw. scope.outside)."""
+    scope = inc.get("scope") or {}
+    return scope.get("area") in ("internet", "outside") or scope.get("outside") is True
 
 
 def incident_summary(inc: dict, counts: Optional[dict] = None, critical: Optional[set] = None) -> dict:
@@ -197,12 +224,17 @@ def _trace_target(snap: Snapshot, agent_name: str) -> str:
 
 
 def _request_traces(snap: Snapshot, names: list[str], trigger: str, force: bool = False) -> list[int]:
+    """Traceroute-Aufträge anlegen. Liegt für dasselbe Gerät und Ziel schon ein offener Auftrag
+    (noch nicht erledigt, nicht verfallen), wird dessen ID zurückgegeben statt einen zweiten anzulegen,
+    z. B. Marker kurz nach einer automatisch angestoßenen Traceroute."""
     ids = []
     for name in names:
         if not force and not core_events.should_fire(("diagnosis_trace", name), TRACE_COOLDOWN_SECONDS, snap.now):
             continue
-        ids.append(repo_agent_commands.create(name, "traceroute",
-                                              {"target": _trace_target(snap, name), "trigger": trigger}))
+        target = _trace_target(snap, name)
+        existing = repo_agent_commands.find_open(name, "traceroute", target)
+        ids.append(existing if existing is not None else
+                   repo_agent_commands.create(name, "traceroute", {"target": target, "trigger": trigger}))
     return ids
 
 
@@ -277,10 +309,13 @@ def _close(inc: dict, now: float, reason: str) -> None:
 
 def run_cycle(now: Optional[float] = None) -> dict:
     """Eine Diagnose-Runde. Gibt eine kleine Zusammenfassung zurück (für Tests und Log)."""
+    global last_cycle_started_ts, startup_open
     with _lock:
         snap = build(now)
         findings = evaluate(snap)
         open_incidents = repo_incidents.list_open()
+        if startup_open is None:
+            startup_open = (time.time(), frozenset(i["id"] for i in open_incidents))
         open_by_key = {(i["scope"] or {}).get("key"): i for i in open_incidents if (i["scope"] or {}).get("key")}
         opened, updated, closed = [], [], []
         min_conf, close_s = min_confidence(snap.settings), close_after(snap.settings)
@@ -301,6 +336,7 @@ def run_cycle(now: Optional[float] = None) -> dict:
             if snap.now - last >= hold:
                 _close(inc, snap.now, "seit einigen Minuten unauffällig")
                 closed.append(inc["id"])
+        last_cycle_started_ts = snap.now
         return {"findings": len(findings), "opened": opened, "updated": updated, "closed": closed}
 
 
@@ -353,6 +389,21 @@ def incident_detail(incident_id: int, now: Optional[float] = None) -> Optional[d
 
 # --------------------------------------------------------------------------- Marker
 
+def _marker_context(context: list[dict], inc: dict, top: Optional[Finding], chain_names: list[str]) -> list[dict]:
+    """Ereignisse aus dem Korrelationsfenster, die wirklich zum Marker gehören: zum Gerät, seiner
+    Etage oder seinem Uplink-Pfad (über den Fall, dem der Marker zugeordnet ist, siehe _matches) bzw.
+    zum Befund, der den Fall trägt. Fremde Ereignisse anderer Geräte/Etagen bleiben draußen."""
+    top_ids = set(top.event_ids) if top else set()
+    chain = set(chain_names)
+    out = []
+    for e in context:
+        if e["severity"] == "info":
+            continue
+        if e["id"] in top_ids or (e["device_name"] and e["device_name"] in chain) or _matches(inc, e):
+            out.append(e)
+    return out
+
+
 def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float] = None) -> dict:
     """'Jetzt ruckelt es': Schnappschuss sichern, Störungsfall zuordnen, Traceroute/Messung anstoßen."""
     note = (note or "").strip()[:200]
@@ -386,6 +437,8 @@ def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float]
         msg = f"Ruckler gemeldet{where}" + (f": {note}" if note else "")
         event_id = emit("user", "info", "user_marker", msg, device_name=device_name or "Nutzer",
                         floor=agent.floor if agent else None, detail=snapshot, ts=now)
+        # Uplink-Pfad des Geräts (AP/Switch bis zum Gateway), für die Zuordnung von Ereignissen
+        chain_names = [snap.name_of(m) for m in (agent.chain if agent else [])]
         window = snap.settings.get("correlation_window_seconds") or 30
         context = [e for e in repo_events.since(now - window, now + window)
                    if e["category"] not in ("user_marker", "diagnosis")]
@@ -405,7 +458,8 @@ def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float]
                 title = f"Ruckler gemeldet{where}" + (f" ({note[:60]})" if note else "")
                 incident_id = repo_incidents.open_incident(
                     title, "user_marker", None,
-                    {"key": f"user_marker:{event_id}", "marker": True, "devices": [d for d in [device_name] if d],
+                    {"key": f"user_marker:{event_id}", "marker": True,
+                     "devices": list(dict.fromkeys([d for d in [device_name] if d] + chain_names)),
                      "affected": [d for d in [device_name] if d], "floors": [agent.floor] if agent and agent.floor
                      else [], "last_seen_ts": now, "level": "warning", "area": "agents",
                      "evidence": [{"kind": "rule", "text": f"Vom Nutzer gemeldet, Diagnose zu dem Zeitpunkt: "
@@ -414,7 +468,9 @@ def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float]
                     opened_ts=now)
         if event_id:
             repo_incidents.attach_events(incident_id, [event_id])
-        repo_incidents.attach_events(incident_id, [e["id"] for e in context if e["severity"] != "info"])
+        inc = repo_incidents.get(incident_id) or {"scope": {}}
+        relevant = _marker_context(context, inc, top, chain_names)
+        repo_incidents.attach_events(incident_id, [e["id"] for e in relevant])
 
         # Agenten, die jetzt messen und eine Traceroute schicken sollen (je measure_now {"trigger": "mark"}
         # und traceroute {"target", "trigger": "mark"}):
@@ -434,5 +490,5 @@ def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float]
         for name in targets:
             commands.append(repo_agent_commands.create(name, "measure_now", {"trigger": "mark"}))
         commands += _request_traces(snap, targets, "mark", force=True)
-        return {"status": "ok", "ts": now, "event_id": event_id, "context_count": len(context),
+        return {"status": "ok", "ts": now, "event_id": event_id, "context_count": len(relevant),
                 "incident_id": incident_id, "commands": commands}

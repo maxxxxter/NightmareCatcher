@@ -326,11 +326,16 @@ def rule_wan_outside(snap: Snapshot) -> list[Finding]:
                            value=snap.wan.get("loss_percent"), unit="%"))
     if local_bad:
         conf -= 0.15
+    if srv_says_wan and not (inet_bad or wan_events or wan_ctx_bad):
+        # Nur der Dauerping des Servers spricht dafür: allein reicht das für keinen sicheren Fall,
+        # nur ein anhaltender Ausfall (kritisch) hebt ihn knapp über die Schwelle.
+        conf = 0.35 + (0.1 if srv_inet.get("level") == "critical" else 0)
+    home_bad = bool(local_bad) or srv_local.get("level") in ("warning", "critical")
+    title = "Internetleitung (draußen) gestört" if home_bad else "Internetleitung (draußen), Heimnetz unauffällig"
     level = _level(*(a.level for a in inet_bad), _sev_level(wan_events) if wan_events else "warning",
                    srv_inet.get("level", "warning"), "critical" if wan_ctx_bad and snap.wan.get("up") is False
                    else "warning")
-    return [Finding("wan_outside", "wan_outside", level, clamp(conf),
-                    "Internetleitung (draußen), Heimnetz unauffällig", "internet",
+    return [Finding("wan_outside", "wan_outside", level, clamp(conf), title, "internet",
                     affected=["Internet"] + [a.name for a in inet_bad], evidence=ev + _agent_evidence(inet_bad),
                     scope={"devices": ["Internet", "Gateway"] + [a.name for a in inet_bad], "outside": True},
                     event_ids=[e["id"] for e in wan_events] + [e["id"] for a in inet_bad for e in a.events],
@@ -484,5 +489,15 @@ def evaluate(snap: Snapshot) -> list[Finding]:
     # Ein Gerät, das schon durch eine spezifischere Regel erklärt ist, braucht kein "single_device".
     explained = {n for f in findings if f.cause_rule != "single_device" and f.confidence >= 0.5 for n in f.agents}
     findings = [f for f in findings if not (f.cause_rule == "single_device" and set(f.agents) <= explained)]
+    # "Heimnetz unauffällig" nur behaupten, wenn keine andere Regel drinnen etwas Belastbares findet.
+    try:
+        min_conf = float(snap.settings.get("diagnosis_min_confidence") or 0.4)
+    except (TypeError, ValueError):
+        min_conf = 0.4
+    home = [f for f in findings if f.area != "internet" and f.confidence >= min_conf]
+    for f in findings:
+        if f.cause_rule == "wan_outside" and home:
+            f.title = "Internetleitung (draußen) gestört"
+            f.evidence.append(Evidence("rule", f"Heimnetz ebenfalls auffällig: {home[0].title}"))
     findings.sort(key=lambda f: f.rank, reverse=True)
     return findings

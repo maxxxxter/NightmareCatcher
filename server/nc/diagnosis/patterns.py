@@ -3,7 +3,8 @@
 Grundlage sind Warnungen und kritische Ereignisse plus Nutzer-Marker im
 Zeitraum. Ein Muster ist ein zusammenhängendes Stundenfenster, in dem an
 genügend verschiedenen Tagen Probleme auftraten, wahlweise eingegrenzt auf
-Etage und Funkband. Zeiten sind Ortszeit des Servers.
+Etage und Funkband. Zeiten sind Ortszeit des Servers. Ein Fenster über
+Mitternacht (z. B. 22–2 Uhr) ist ein Muster mit hour_from > hour_to.
 """
 from __future__ import annotations
 
@@ -89,7 +90,20 @@ def _windows(hour_dates: dict[int, set[str]], need: int) -> list[tuple[int, int]
         elif not ok and start is not None:
             out.append((start, h))
             start = None
+    # Über Mitternacht: 22–24 und 0–2 sind ein Fenster 22–2 (von > bis).
+    if len(out) >= 2 and out[0][0] == 0 and out[-1][1] == 24:
+        out = [(out[-1][0], out[0][1])] + out[1:-1]
     return out
+
+
+def _in_window(hour: int, h_from: int, h_to: int) -> bool:
+    if h_from < h_to:
+        return h_from <= hour < h_to
+    return hour >= h_from or hour < h_to            # über Mitternacht
+
+
+def _hours(h_from: int, h_to: int) -> set[int]:
+    return {h for h in range(24) if _in_window(h, h_from, h_to)}
 
 
 def find_patterns(events: list[dict], span_days: int, device_band: Optional[dict] = None) -> list[dict]:
@@ -101,6 +115,7 @@ def find_patterns(events: list[dict], span_days: int, device_band: Optional[dict
     for e in events:
         lt = time.localtime(e["ts"])
         enriched.append({"e": e, "hour": lt.tm_hour, "wday": lt.tm_wday, "date": time.strftime("%Y-%m-%d", lt),
+                         "night": time.strftime("%Y-%m-%d", time.localtime(e["ts"] - (lt.tm_hour + 1) * 3600)),
                          "floor": e.get("floor"), "band": _band_of(e, device_band)})
     groups: dict[tuple, list[dict]] = {(None, None): enriched}
     for x in enriched:
@@ -117,11 +132,14 @@ def find_patterns(events: list[dict], span_days: int, device_band: Optional[dict
         for x in items:
             hour_dates.setdefault(x["hour"], set()).add(x["date"])
         for h_from, h_to in _windows(hour_dates, need):
-            inside = [x for x in items if h_from <= x["hour"] < h_to]
-            dates = {x["date"] for x in inside}
-            weekdays = {x["wday"] for x in inside}
+            inside = [x for x in items if _in_window(x["hour"], h_from, h_to)]
+            wraps = h_from > h_to
+            # Über Mitternacht zählt eine Nacht einmal: Ereignisse nach 0 Uhr gehören zum Vortag.
+            dates = {x["night"] if wraps and x["hour"] < h_to else x["date"] for x in inside}
+            weekdays = {(x["wday"] - 1) % 7 if wraps and x["hour"] < h_to else x["wday"] for x in inside}
             category = Counter(x["e"]["category"] for x in inside).most_common(1)[0][0]
-            parts = [f"{_weekday_text(weekdays, h_from)} {h_from}–{h_to} Uhr"]
+            when = _weekday_text(weekdays, 23 if wraps else h_from)
+            parts = [f"{when} {h_from}–{h_to} Uhr"]
             if band:
                 parts.append(f"{band.replace('.', ',')} GHz")
             if floor:
@@ -137,7 +155,7 @@ def find_patterns(events: list[dict], span_days: int, device_band: Optional[dict
     result = []
     for c in sorted(candidates, key=lambda c: (-c["_specific"], -c["occurrences"], -c["_events"])):
         covered = any(
-            r["_specific"] > c["_specific"] and r["hour_from"] < c["hour_to"] and c["hour_from"] < r["hour_to"]
+            r["_specific"] > c["_specific"] and _hours(r["hour_from"], r["hour_to"]) & _hours(c["hour_from"], c["hour_to"])
             and (c["floor"] in (None, r["floor"])) and (c["band"] in (None, r["band"]))
             and r["_events"] >= 0.8 * c["_events"]
             for r in result)

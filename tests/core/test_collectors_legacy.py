@@ -82,6 +82,10 @@ def test_ping_record_emits_and_buffers(nc_db):
     ping.record(targets, [None, 300.0], s, 1000.0)
     assert state.ping_samples["Gateway"].last()["rtt"] is None
     cats = {e["category"] for e in repo_events.since(0)}
+    assert cats == {"internet_ping_latency"}            # ein einzelner Timeout zählt noch nicht
+    ping.record(targets, [None, 20.0], s, 1002.0)
+    ping.record(targets, [None, 20.0], s, 1004.0)
+    cats = {e["category"] for e in repo_events.since(0)}
     assert cats == {"ping_timeout", "internet_ping_latency"}
     assert repo_ping.raw("Internet", 0)[0]["rtt_ms"] == 300.0
 
@@ -93,7 +97,8 @@ def test_ping_record_internet_and_watch_categories(nc_db):
     from nc.db import repo_events
     s = dict(_settings(), watch_targets=[{"name": "NAS", "host": "192.168.1.5"}])
     targets = ping.check_targets(s)
-    ping.record(targets, [300.0, None, None], s, 1000.0)
+    for i in range(3):                                  # Timeouts zählen erst in Folge
+        ping.record(targets, [300.0, None, None], s, 1000.0 + i)
     by_cat = {e["category"]: e for e in repo_events.since(0)}
     assert set(by_cat) == {"ping_latency", "internet_ping_timeout", "watch_timeout"}
     assert "zu Gateway" in by_cat["ping_latency"]["message"]
