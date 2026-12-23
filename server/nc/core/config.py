@@ -1,5 +1,10 @@
+"""config.yaml: nur Start-Werte (Host/Port, DB-Pfad) und einmalige Startbefüllung.
+
+Alle übrigen Einstellungen werden über die Oberfläche gepflegt und liegen in der DB.
+"""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -47,12 +52,13 @@ class Config:
     database: DatabaseCfg = field(default_factory=DatabaseCfg)
 
 
-def load_config(path: str = "config.yaml") -> Config:
-    p = Path(path)
+def config_path() -> str:
+    return os.environ.get("NETDIAG_CONFIG", "config.yaml")
+
+
+def load_config(path: str | None = None) -> Config:
+    p = Path(path or config_path())
     if not p.exists():
-        # Kein Fehler: ohne config.yaml starten wir mit Standardwerten
-        # (Port 8000, SQLite im Arbeitsverzeichnis). Alle weiteren Einstellungen
-        # werden ohnehin über die Einstellungen-Seite gepflegt.
         return Config()
     raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     return Config(

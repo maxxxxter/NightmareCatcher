@@ -1,0 +1,193 @@
+"""Admin-Bereich: Einstellungen, Sicherung, Verbindungstests, Zugangsschutz.
+
+Neue Pfade unter /api/v2/admin/*; die v1-Pfade bleiben als Alias, bis P8 die
+neue Einstellungen-Seite fertig hat. Alles außer status/schema/defaults ist
+durch core.auth.require_admin geschützt.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Callable
+
+from fastapi import APIRouter, Body, Depends, Request
+from fastapi.responses import JSONResponse
+from ncommon import autostart
+from ncommon.version import APP_VERSION
+
+from nc.api.models import AdminStatusOut, LoopStatus, ResultOut
+from nc.core import auth
+from nc.core.registry import loop_status, register_router
+from nc.db import repo_unifi
+from nc.notify import mailer
+from nc.settings import schema
+from nc.settings import store as settings
+from nc.settings.store import SettingsError
+from nc.unifi.client import UnifiClient
+
+router = APIRouter(tags=["admin"])
+register_router(router)
+ADMIN = [Depends(auth.require_admin)]
+AUTOSTART_NAME = "NightmareCatcher-Server"
+
+
+def route(method: str, v2: str, *aliases: str, protected: bool = True, **kw) -> Callable:
+    """Registriert einen Endpunkt unter /api/v2/admin/<v2> und den alten Pfaden."""
+    def deco(fn):
+        for i, path in enumerate((f"/api/v2/admin/{v2}", *aliases)):
+            router.add_api_route(path, fn, methods=[method], dependencies=ADMIN if protected else [],
+                                 include_in_schema=(i == 0), **kw)
+        return fn
+    return deco
+
+
+def _settings_error(e: SettingsError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": "Ungültige Einstellungen", "errors": e.errors})
+
+
+@route("GET", "settings", "/api/settings")
+def get_settings() -> dict:
+    return settings.get_all(mask_secrets=True)
+
+
+@route("PUT", "settings", "/api/settings")
+def update_settings(payload: dict = Body(...)):
+    try:
+        settings.update(payload)
+    except SettingsError as e:
+        return _settings_error(e)
+    return settings.get_all(mask_secrets=True)
+
+
+@route("GET", "settings/defaults", "/api/settings/defaults", protected=False)
+def get_defaults() -> dict:
+    return settings.get_recommended()
+
+
+@route("GET", "settings/schema", protected=False)
+def get_schema() -> dict:
+    """Alle Schlüssel mit Typ, Empfehlung, Gruppe, Grenzen - für die Einstellungen-Seite (P8)."""
+    return schema.describe()
+
+
+@route("GET", "settings/export", "/api/settings/export")
+def export_settings() -> dict:
+    """Sicherung inkl. Zugangsdaten im Klartext - Datei sorgsam aufbewahren."""
+    return {"nightmarecatcher_settings": settings.get_all(mask_secrets=False),
+            "floor_map": repo_unifi.floor_entries(), "exported_at": time.time(), "app_version": APP_VERSION}
+
+
+@route("POST", "settings/import", "/api/settings/import")
+def import_settings(payload: dict = Body(...)):
+    data = payload.get("nightmarecatcher_settings")
+    if not isinstance(data, dict):
+        return {"success": False, "message": "Keine gültige NightmareCatcher-Sicherungsdatei."}
+    known = {k: v for k, v in data.items() if k in schema.BY_KEY}
+    try:
+        settings.update(known)
+    except SettingsError as e:
+        return _settings_error(e)
+    floor_map = payload.get("floor_map")
+    if isinstance(floor_map, dict):
+        for mac, entry in floor_map.items():
+            if isinstance(entry, dict):
+                repo_unifi.set_floor(mac, entry.get("floor") or None, source=entry.get("source") or "manual")
+    return {"success": True, "message": f"{len(known)} Einstellung(en) importiert. Seite neu laden, um sie zu sehen."}
+
+
+@route("PUT", "floor-map", "/api/unifi/floor-map")
+def update_floor_map(payload: dict = Body(...)) -> dict:
+    # GUI-Änderungen sind immer manuell und übersteuern die Automatik.
+    for mac, floor in payload.items():
+        repo_unifi.set_floor(mac, floor or None, source="manual")
+    return {"status": "ok"}
+
+
+@route("GET", "autostart", "/api/autostart")
+def get_autostart() -> dict:
+    return {"supported": autostart.is_supported(), "enabled": autostart.is_enabled(AUTOSTART_NAME)}
+
+
+@route("PUT", "autostart", "/api/autostart")
+def set_autostart(payload: dict = Body(...)) -> dict:
+    enabled = autostart.set_enabled(AUTOSTART_NAME, bool(payload.get("enabled")))
+    return {"supported": autostart.is_supported(), "enabled": enabled}
+
+
+@route("GET", "status", "/api/admin/status", protected=False, response_model=AdminStatusOut)
+def admin_status(request: Request) -> AdminStatusOut:
+    return AdminStatusOut(password_set=auth.has_password(), local=auth.is_local(request),
+                          agent_token_set=bool(settings.get("agent_token")))
+
+
+@route("PUT", "password", "/api/admin/password", response_model=ResultOut)
+def set_admin_password(payload: dict = Body(...)) -> ResultOut:
+    password = str(payload.get("password") or "")
+    if password and len(password) < 6:
+        return ResultOut(success=False, message="Das Passwort muss mindestens 6 Zeichen lang sein.")
+    auth.set_password(password or None)
+    return ResultOut(success=True, message="Admin-Passwort gespeichert." if password else "Admin-Passwort entfernt.")
+
+
+@route("GET", "loops", response_model=list[LoopStatus])
+def loops() -> list[dict]:
+    """Zustand der Hintergrund-Loops (läuft, Neustarts, letzter Fehler)."""
+    return loop_status()
+
+
+@route("POST", "test/mail", "/api/settings/mail/test", response_model=ResultOut)
+async def test_mail(payload: dict = Body(default={})) -> ResultOut:
+    saved = settings.get_all(mask_secrets=False)
+    s = dict(saved)
+    for key, value in payload.items():
+        if key in schema.BY_KEY and value not in (None, ""):
+            s[key] = value
+    # Gespeichertes Passwort nur an den gespeicherten SMTP-Server schicken.
+    if not payload.get("mail_password") and (s["mail_smtp_host"] != saved["mail_smtp_host"]
+                                              or s["mail_username"] != saved["mail_username"]):
+        s["mail_password"] = ""
+    if not s["mail_smtp_host"] or not s["mail_to"]:
+        return ResultOut(success=False, message="SMTP-Server und Empfängeradresse erforderlich.")
+    try:
+        await asyncio.to_thread(mailer.send_mail, s, "NightmareCatcher: Test-Mail",
+                                "Diese Test-Mail bestätigt, dass der Mail-Versand der NightmareCatcher "
+                                "korrekt eingerichtet ist.")
+        return ResultOut(success=True, message=f"Test-Mail an {s['mail_to']} versendet.")
+    except Exception as e:  # noqa: BLE001
+        return ResultOut(success=False, message=f"Versand fehlgeschlagen: {str(e) or type(e).__name__}")
+
+
+_last_unifi_test_ts: float = 0.0
+
+
+@route("POST", "test/unifi", "/api/settings/unifi/test", response_model=ResultOut)
+async def test_unifi(payload: dict = Body(default={})) -> ResultOut:
+    # Jeder Test ist ein echter Login - zu schnelles Wiederholen löst das Rate-Limit des Controllers aus.
+    global _last_unifi_test_ts
+    now = time.time()
+    if now - _last_unifi_test_ts < 30:
+        return ResultOut(success=False, message=f"Bitte {int(30 - (now - _last_unifi_test_ts))} s warten - zu "
+                                                f"häufige Login-Versuche lösen das Rate-Limit des Controllers aus.")
+    _last_unifi_test_ts = now
+
+    saved = settings.get_all(mask_secrets=False)
+    url = payload.get("unifi_controller_url") or saved["unifi_controller_url"]
+    username = payload.get("unifi_username") or saved["unifi_username"]
+    password = payload.get("unifi_password")
+    if not password and url.rstrip("/") == (saved["unifi_controller_url"] or "").rstrip("/") \
+            and username == saved["unifi_username"]:
+        # Gespeichertes Passwort nur für den gespeicherten Controller verwenden.
+        password = saved["unifi_password"]
+    site = payload.get("unifi_site") or saved["unifi_site"]
+    verify_ssl = payload.get("unifi_verify_ssl", saved["unifi_verify_ssl"])
+    if not url or not username or not password:
+        return ResultOut(success=False, message="Controller-URL, Nutzername und Passwort erforderlich (bei "
+                                                "geänderter URL oder geändertem Nutzer das Passwort neu eingeben).")
+    client = UnifiClient(url, username, password, site=site, verify_ssl=verify_ssl)
+    try:
+        devices = await client.get_devices()
+        return ResultOut(success=True, message=f"Verbindung erfolgreich, {len(devices)} Gerät(e) gefunden.")
+    except Exception as e:  # noqa: BLE001
+        return ResultOut(success=False, message=f"Verbindung fehlgeschlagen: {str(e) or type(e).__name__}")
+    finally:
+        await client.close()

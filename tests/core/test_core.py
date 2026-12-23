@@ -1,0 +1,172 @@
+"""Kern: Ereignisse, Settings-Schema, Registrierung, Loop-Aufsicht."""
+import asyncio
+
+import pytest
+
+
+def test_emit_validates_and_notifies_listeners(nc_db):
+    from nc.core import events
+    from nc.db import repo_events
+    seen = []
+    events.add_listener(seen.append)
+    eid = events.emit("server", "warning", "ping_latency", "Latenz 80 ms", device_name="X", detail={"rtt_ms": 80})
+    assert repo_events.get(eid)["detail"] == {"rtt_ms": 80}
+    assert seen and seen[0]["id"] == eid
+    with pytest.raises(events.InvalidEvent):
+        events.emit("server", "fatal", "ping_latency", "x")
+    with pytest.raises(events.InvalidEvent):
+        events.emit("server", "warning", "gibt_es_nicht", "x")
+
+
+def test_emit_cooldown(nc_db):
+    from nc.core.events import emit
+    assert emit("unifi", "critical", "device_offline", "a", cooldown_key="sw1", cooldown=60, ts=1000) is not None
+    assert emit("unifi", "critical", "device_offline", "a", cooldown_key="sw1", cooldown=60, ts=1001) is None
+    # anderer Schlüssel oder andere Kategorie zählt getrennt
+    assert emit("unifi", "critical", "device_offline", "b", cooldown_key="sw2", cooldown=60) is not None
+    assert emit("unifi", "warning", "port_errors", "c", cooldown_key="sw1", cooldown=60) is not None
+
+
+def test_listener_errors_do_not_break_emit(nc_db):
+    from nc.core import events
+
+    def broken(_e):
+        raise RuntimeError("kaputt")
+
+    events.add_listener(broken)
+    assert events.emit("user", "info", "user_marker", "m") is not None
+
+
+def test_categories_cover_all_toggles_and_settings():
+    from ncommon.categories import AGENT_CATEGORIES, CATEGORIES, SEVERITIES
+    from nc.settings.schema import BY_KEY
+    for key, c in CATEGORIES.items():
+        assert c["label"] and c["area"]
+        if c["toggle"]:
+            assert c["toggle"] in BY_KEY, f"{key}: Schalter {c['toggle']} fehlt im Settings-Schema"
+    assert AGENT_CATEGORIES <= set(CATEGORIES)
+    assert SEVERITIES == ("info", "warning", "critical")
+
+
+def test_settings_schema_types_and_new_keys():
+    from nc.settings.schema import BY_KEY, DEFAULTS, REMOVED_KEYS, coerce
+    for key in ("unifi_api_key", "bridge_prom_url", "bridge_webhook_token", "notify_ntfy_topic",
+                "notify_telegram_chat_id", "notify_gotify_url", "notify_webhook_url", "notify_quiet_hours_start",
+                "mqtt_host", "theme", "agent_token", "lan_util_warn_pct", "lan_util_crit_pct",
+                "monitor_lan_throughput"):
+        assert key in BY_KEY, key
+    assert not REMOVED_KEYS & set(DEFAULTS)
+    assert coerce("jitter_ms_warn", "12,5") == 12.5
+    assert coerce("watch_warn_ms", "100") == 100
+    assert coerce("mail_enabled", "ja") is True
+    for key, bad in (("watch_warn_ms", "1.5"), ("theme", "lila"), ("mail_smtp_port", 70000),
+                     ("monitor_wifi", "vielleicht"), ("watch_targets", "x")):
+        with pytest.raises(ValueError):
+            coerce(key, bad)
+    for s in BY_KEY.values():  # Defaults passen zum eigenen Typ
+        if s.default not in ("", None):
+            assert coerce(s.key, s.default) == s.default
+
+
+def test_settings_update_is_atomic(nc_db):
+    from nc.settings import store
+    with pytest.raises(store.SettingsError) as exc:
+        store.update({"watch_warn_ms": 150, "theme": "lila"})
+    assert "theme" in exc.value.errors
+    assert store.get("watch_warn_ms") == 100  # nichts übernommen
+    store.update({"theme": "radler", "unbekannt": 1})
+    assert store.get("theme") == "radler"
+
+
+def test_removed_speedtest_keys_are_gone(nc_db):
+    from nc.settings import store
+    s = store.get_all()
+    assert "speedtest_interval_hours" not in s and "wan_max_mbps" not in s
+
+
+def test_supervise_restarts_crashed_loop(monkeypatch):
+    from nc.core import registry
+    calls = {"n": 0}
+
+    async def flaky():
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise RuntimeError("Absturz")
+        raise asyncio.CancelledError
+
+    info = registry.LoopInfo(name="t", fn=flaky, module="test")
+
+    async def run():
+        await registry.supervise(info, min_backoff=0.001, max_backoff=0.002)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run())
+    assert calls["n"] == 3 and info.restarts == 2 and "Absturz" in info.last_error
+
+
+def test_contract_stubs_return_501_with_schema(clients):
+    remote, _ = clients
+    for method, path in (("GET", "/api/v2/overview"), ("GET", "/api/v2/incidents/5"), ("POST", "/api/v2/mark"),
+                         ("GET", "/api/v2/clients/aa:bb"), ("GET", "/api/v2/topology"),
+                         ("GET", "/api/v2/lan/throughput"), ("GET", "/api/v2/home-health"),
+                         ("POST", "/api/v2/bridge/webhook"), ("GET", "/api/v2/patterns"),
+                         ("GET", "/api/v2/latency/distribution")):
+        r = remote.request(method, path)
+        assert r.status_code == 501, path
+        body = r.json()
+        assert body["status"] == "not_implemented" and body["package"].startswith("P")
+
+
+def test_package_router_replaces_stub(nc_db):
+    """Ein Paket, das einen Vertrags-Pfad bereitstellt, verdrängt den Platzhalter."""
+    from fastapi import APIRouter
+    from fastapi.testclient import TestClient
+    from nc.app import create_app
+    from nc.core.registry import REGISTRY, register_router
+    router = APIRouter()
+
+    @router.get("/api/v2/home-health")
+    def hh():
+        return {"level": "ok", "text": "Gerade alles in Ordnung", "ts": 1, "version": "x"}
+
+    register_router(router, name="test_home_health")
+    try:
+        app = create_app(start_loops=False, init_db=False)
+        r = TestClient(app).get("/api/v2/home-health")
+        assert r.status_code == 200 and r.json()["level"] == "ok"
+        paths = [getattr(rt, "path", "") for rt in app.router.routes]
+        assert paths.count("/api/v2/home-health") == 1
+    finally:
+        REGISTRY.routers.pop(f"{__name__}:test_home_health", None)
+
+
+def test_all_base_loops_registered(nc_app):
+    from nc.core.registry import REGISTRY
+    assert {"unifi_poll", "server_ping", "mail_report", "mail_instant", "prune", "update_check"} <= set(REGISTRY.loops)
+    assert not {"speedtest", "throughput_poll"} & set(REGISTRY.loops)
+
+
+def test_app_lifespan_starts_and_stops_loops(tmp_path, monkeypatch):
+    """Server startet mit echter Lifespan (DB-Init, Loops unter Aufsicht) und fährt sauber herunter."""
+    from fastapi.testclient import TestClient
+    from nc.app import create_app
+    from nc.core.config import Config, DatabaseCfg
+    from nc.core.registry import REGISTRY
+    started = []
+
+    async def fake_loop():
+        started.append(1)
+        await asyncio.sleep(3600)
+
+    saved = {k: (v.fn) for k, v in REGISTRY.loops.items()}
+    for info in REGISTRY.loops.values():
+        info.fn = fake_loop
+    try:
+        app = create_app(Config(database=DatabaseCfg(path=str(tmp_path / "l.db"))), start_loops=True)
+        with TestClient(app) as c:
+            assert c.get("/api/ping").status_code == 200
+            assert c.get("/api/v2/admin/loops").status_code in (200, 403)
+        assert len(started) == len(REGISTRY.loops)
+    finally:
+        for k, fn in saved.items():
+            REGISTRY.loops[k].fn = fn

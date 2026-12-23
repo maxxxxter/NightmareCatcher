@@ -7,31 +7,7 @@ import time
 from collections import Counter, defaultdict
 from email.message import EmailMessage
 
-CATEGORY_LABELS = {
-    "packet_loss": "Paketverlust",
-    "jitter": "Jitter",
-    "disconnect": "Verbindungsabbruch",
-    "port_errors": "Port-Fehler",
-    "device_offline": "Gerät offline",
-    "wifi_quality": "WLAN-Qualität",
-    "wifi_congestion": "WLAN-Auslastung",
-    "gateway_load": "Router-Auslastung",
-    "gateway_reboot": "Router-Neustart",
-    "wan_latency": "Internet-Latenz",
-    "wan_status": "WAN-Status",
-    "ping_timeout": "Ping-Ausfall",
-    "ping_latency": "Ping-Latenz",
-    "watch_timeout": "Wächter: Ausfall",
-    "watch_latency": "Wächter: Latenz",
-    "wifi_roaming": "WLAN-Roaming",
-    "speedtest": "Speedtest",
-    "controller_log": "UniFi-Log",
-    "controller_alarm": "UniFi-Alarm",
-    "device_renamed": "Namensänderung",
-    "user_marker": "Marker",
-}
-
-SEVERITY_LABELS = {"critical": "KRITISCH", "warning": "Warnung", "info": "Hinweis"}
+from ncommon.categories import CATEGORY_LABELS, SEVERITY_LABELS  # noqa: E402
 
 
 def _fmt(ts: float) -> str:

@@ -1,4 +1,7 @@
-"""Erzeugt das Tray-Symbol für NightmareCatcher (lila Kreis mit weißem N)."""
+"""Erzeugt das Tray-Symbol für NightmareCatcher (lila Kreis mit weißem N).
+
+P9 ersetzt das Motiv durch das neue App-Icon; die Funktion bleibt.
+"""
 from __future__ import annotations
 
 
