@@ -149,6 +149,24 @@ export function buildTimeline(inc) {
   return out.sort((a, b) => (a.ts - b.ts) || (order[a.kind] - order[b.kind]));
 }
 
+/** Lokaler Kalendertag eines Zeitstempels (Sekunden oder Millisekunden) als Schlüssel „JJJJ-M-T“. */
+export function dayKey(ts) {
+  if (ts == null || !isFinite(ts)) return null;
+  const d = new Date(ts >= 1e12 ? ts : ts * 1000);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+/**
+ * Für eine aufsteigende Zeitachse: an welchen Einträgen das Datum stehen soll.
+ * Liegt alles an einem Tag, nirgends; sonst beim ersten Eintrag und bei jedem Tageswechsel.
+ * → boolean[] (gleiche Länge wie timestamps)
+ */
+export function dateMarks(timestamps) {
+  const keys = (timestamps || []).map(dayKey);
+  if (new Set(keys.filter(Boolean)).size <= 1) return keys.map(() => false);
+  return keys.map((k, i) => k != null && (i === 0 || k !== keys[i - 1]));
+}
+
 /** Position 0..100 % eines Zeitpunkts auf der Zeitleiste [from, to]. */
 export function timelinePos(ts, from, to) {
   if (to <= from) return 0;

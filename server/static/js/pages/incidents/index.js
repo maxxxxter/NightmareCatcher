@@ -5,12 +5,12 @@
 import { h, replace } from '../../core/dom.js';
 import { pageHeader } from '../../core/page.js';
 import {
-  fmtDateTime, fmtTime, fmtDuration, fmtMs, fmtNumber, categoryLabel, severityLevel, severityLabel, RANGE_LABELS, DASH,
+  fmtDate, fmtDateTime, fmtTime, fmtDuration, fmtMs, fmtNumber, categoryLabel, severityLevel, severityLabel, RANGE_LABELS, DASH,
 } from '../../core/format.js';
 import { createCard, createChip, createEmpty, createEventList, createMetric, createTable } from '../../components/index.js';
 import { createDiagnosis, demoTime, useStyle } from '../overview/shared.js';
 import {
-  analyzeHops, buildTimeline, confidenceInfo, filterEvents, filterIncidents, incidentDuration, incidentFloor, incidentLevel, mergeOptions, timelinePos, worstIncidentLevel,
+  analyzeHops, buildTimeline, confidenceInfo, filterEvents, filterIncidents, incidentDuration, dateMarks, dayKey, incidentFloor, incidentLevel, mergeOptions, timelinePos, worstIncidentLevel,
 } from '../overview/logic.js';
 
 const STATUS_FILTERS = [{ id: '', label: 'Alle' }, { id: 'open', label: 'Offen' }, { id: 'closed', label: 'Behoben' }];
@@ -270,10 +270,12 @@ function renderTimeline(inc) {
       const label = x.kind === 'event' ? `${fmtTime(x.ts)} ${categoryLabel(x.item.category)}${x.item.device_name ? ` · ${x.item.device_name}` : ''}` : `${fmtTime(x.ts)} Traceroute ${x.item.device_name} → ${x.item.target}`;
       return h('span', { class: `pg-incidents-strip__dot pg-incidents-strip__dot--${lvl}${x.kind === 'traceroute' ? ' is-tr' : ''}`, style: { left: `${timelinePos(x.ts, from, to)}%` }, title: label });
     }));
-  const axis = h('div', { class: 'pg-incidents-axis' }, h('span', null, fmtDateTime(from)), h('span', null, inc.closed_ts != null ? fmtTime(to) : 'jetzt'));
+  const endLabel = dayKey(to) === dayKey(from) ? fmtTime(to) : fmtDateTime(to);
+  const axis = h('div', { class: 'pg-incidents-axis' }, h('span', null, fmtDateTime(from)), h('span', null, inc.closed_ts != null ? endLabel : 'jetzt'));
+  const marks = dateMarks(tl.map(x => x.ts));
 
   // Liste
-  const list = h('ol', { class: 'pg-incidents-tl' }, tl.map((x) => {
+  const list = h('ol', { class: 'pg-incidents-tl' }, tl.map((x, i) => {
     let lvl; let title; let text = null; let meta = null;
     if (x.kind === 'open') { lvl = 'warning'; title = 'Störung beginnt'; }
     else if (x.kind === 'close') { lvl = 'ok'; title = 'Störung beendet'; text = 'Keine passenden Auffälligkeiten mehr.'; }
@@ -289,7 +291,10 @@ function renderTimeline(inc) {
       text = e.message; meta = [severityLabel(e.severity), e.floor].filter(Boolean).join(' · ');
     }
     return h('li', { class: `pg-incidents-tl__item pg-incidents-tl__item--${lvl}`, 'data-kind': x.kind },
-      h('time', { class: 'pg-incidents-tl__time' }, fmtTime(x.ts, { seconds: true })),
+      // Datum dazu, sobald die Störung über Mitternacht geht (erster Eintrag und jeder Tageswechsel).
+      h('time', { class: 'pg-incidents-tl__time', datetime: new Date(x.ts * 1000).toISOString() },
+        marks[i] ? h('span', { class: 'pg-incidents-tl__date' }, fmtDate(x.ts)) : null,
+        fmtTime(x.ts, { seconds: true })),
       h('span', { class: 'pg-incidents-tl__mark', 'aria-hidden': 'true' }),
       h('div', { class: 'pg-incidents-tl__body' },
         h('div', { class: 'pg-incidents-tl__title' }, title),

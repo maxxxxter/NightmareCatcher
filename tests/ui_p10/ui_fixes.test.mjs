@@ -49,3 +49,12 @@ test('errorMessage: FastAPI-422 mit detail-Array liefert die erste msg', async (
   assert.equal(errorMessage('<html>', 502), 'HTTP 502');
   assert.equal(errorMessage(null, 500), 'HTTP 500');
 });
+
+import { dateMarks } from '../../server/static/js/pages/overview/logic.js';
+
+test('dateMarks: Datum nur bei Tageswechsel', () => {
+  const day = (d, hh) => new Date(2026, 11, d, hh, 0, 0).getTime() / 1000;
+  assert.deepEqual(dateMarks([day(23, 8), day(23, 9)]), [false, false]);
+  assert.deepEqual(dateMarks([day(22, 23), day(22, 23), day(23, 0), day(23, 1), day(24, 2)]), [true, false, true, false, true]);
+  assert.deepEqual(dateMarks([]), []);
+});
