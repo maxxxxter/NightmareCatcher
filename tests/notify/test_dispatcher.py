@@ -109,12 +109,52 @@ def _hhmm(ts):
 def test_quiet_hours_hold_and_summarize(ntfy):
     from nc.settings import store
     now = time.time()
-    store.update({"notify_quiet_hours_start": _hhmm(now - 3600), "notify_quiet_hours_end": _hhmm(now + 3600)})
+    store.update({"notify_quiet_hours_start": _hhmm(now - 3600), "notify_quiet_hours_end": _hhmm(now + 3600),
+                  "notify_quiet_critical": False})
     _emit(msg="nachts")
     assert _d().step(now) is None and ntfy.requests == []
     store.update({"notify_quiet_hours_start": _hhmm(now + 3600), "notify_quiet_hours_end": _hhmm(now + 7200)})
     msg = _d().step(now + 10)
     assert msg.kind == "quiet_summary" and "Während der Ruhezeit" in msg.body and "nachts" in msg.body
+
+
+def test_quiet_hours_critical_breaks_through(ntfy):
+    """notify_quiet_critical (Standard an): Kritisches sofort, Warnungen gesammelt danach."""
+    from nc.db import repo_incidents
+    from nc.settings import store
+    now = time.time()
+    store.update({"notify_quiet_hours_start": _hhmm(now - 3600), "notify_quiet_hours_end": _hhmm(now + 3600)})
+    _emit(sev="warning", cat="jitter", msg="nur wackelig")
+    _emit(sev="critical", msg="ganz weg")
+    msg = _d().step(now)
+    assert msg is not None and msg.severity == "critical" and msg.kind != "quiet_summary"
+    assert "ganz weg" in msg.body and "nur wackelig" not in msg.body and "trotz Ruhezeit" in msg.body
+    assert _d().step(now + 600) is None and len(ntfy.requests) == 1      # Warnung bleibt liegen
+    # kritischer Störungsfall bricht ebenfalls durch und wird danach nicht wiederholt
+    inc = repo_incidents.open_incident("Switch EG weg", scope={"severity": "critical"})
+    msg = _d().step(now + 620)
+    assert msg.incident_id == inc and len(ntfy.requests) == 2
+    store.update({"notify_quiet_hours_start": _hhmm(now + 7200), "notify_quiet_hours_end": _hhmm(now + 9000)})
+    msg = _d().step(now + 700)
+    assert msg.kind == "quiet_summary" and "nur wackelig" in msg.body and "Switch EG weg" not in msg.body
+
+
+def test_dashboard_url_links_message(ntfy):
+    from nc.db import repo_incidents
+    from nc.notify import channels
+    from nc.settings import store
+    _emit(msg="ohne Link")
+    msg = _d().step(time.time())
+    assert msg.url is None and "Dashboard:" not in msg.body and "click" not in ntfy.requests[-1]["json"]
+    store.update({"notify_dashboard_url": "http://192.168.1.10:8000/", "notify_bundle_minutes": 0})
+    inc = repo_incidents.open_incident("Uplink voll", scope={"severity": "critical"})
+    msg = _d().step(time.time() + 10)
+    assert msg.url == f"http://192.168.1.10:8000/#/incidents/{inc}"
+    assert msg.url in msg.body and ntfy.requests[-1]["json"]["click"] == msg.url
+    assert channels.webhook_payload(msg)["url"] == msg.url
+    store.update({"notify_dashboard_url": "javascript:alert(1)"})
+    _emit(msg="kein gültiger Link")
+    assert _d().step(time.time() + 20).url is None
 
 
 def test_failure_logged_and_reported_once(ntfy):

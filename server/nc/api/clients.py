@@ -12,6 +12,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Path, Query
 
 from nc.api.models import ClientDetailOut, ClientListOut
+from nc.collectors import ap_names
 from nc.core import timerange
 from nc.core.grading import grade, worst
 from nc.core.registry import register_router
@@ -181,12 +182,12 @@ def _agent_samples(name: str, since_ts: float) -> list[dict]:
     return out
 
 
-def roams_from_samples(samples: list[dict], names: dict[str, str]) -> list[dict]:
-    """Wechsel der BSSID zwischen zwei Messungen = Roaming. BSSID → AP-Name, wo bekannt."""
+def roams_from_samples(samples: list[dict], names: dict[str, str],
+                       ap_macs: Optional[set] = None) -> list[dict]:
+    """Wechsel der BSSID zwischen zwei Messungen = Roaming. BSSID → AP-Name, wo bekannt
+    (Geräte-MAC, vap_table oder MAC-Nähe, siehe nc.collectors.ap_names), sonst die BSSID."""
     def label(bssid: Optional[str]) -> Optional[str]:
-        if not bssid:
-            return None
-        return names.get(bssid.lower()) or bssid
+        return ap_names.label(bssid, names, ap_macs) if bssid else None
     out, last = [], None
     for smp in samples:
         b = (smp.get("bssid") or "").lower() or None
@@ -223,7 +224,8 @@ def client_detail(mac: str = Path(..., min_length=1, max_length=100),
         samples = _agent_samples(summary["name"], since_ts)
     else:
         samples = [{**r, "band": _band(r.get("band"))} for r in repo_clients.samples(summary["mac"], since_ts)]
-    roams = roams_from_samples(samples, names)
+    aps = {d["device_mac"].lower() for d in repo_unifi.latest_devices() if d.get("device_type") == "uap"}
+    roams = roams_from_samples(samples, names, aps or None)
 
     latency = []
     if summary["is_agent"] and summary["name"]:

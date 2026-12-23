@@ -165,9 +165,10 @@ def floors(snap: Snapshot, findings: list) -> list[dict]:
         if offline:
             t["problems"] += 1
             t["reasons"].append(f"{snap.label_of(mac)} offline")
+    min_conf = float(snap.settings.get("diagnosis_min_confidence") or 0.4)   # wie engine.min_confidence
     for f in findings:
         for fl in (f.scope.get("floors") or []):
-            if fl in tiles and f.confidence >= 0.4:
+            if fl in tiles and f.confidence >= min_conf:
                 t = tiles[fl]
                 t["level"] = worst([t["level"], f.level])
                 t["reasons"].insert(0, f.title)

@@ -2,7 +2,7 @@
 // Programm (Autostart), Sicherung und Hintergrunddienste.
 import { h, replace, uid } from '../../core/dom.js';
 import { fmtDateTime, deviceTypeLabel, DASH } from '../../core/format.js';
-import { THEMES, setTheme, getChosenTheme } from '../../core/theme.js';
+import { THEMES, previewTheme, getChosenTheme } from '../../core/theme.js';
 import { createCard, createChip, createEmpty, createTable } from '../../components/index.js';
 import { setPassword } from './admin-api.js';
 
@@ -16,7 +16,7 @@ export function createThemePicker({ form, spec }) {
   const label = (id) => (THEMES.find(t => t.id === id) || { label: id }).label;
   const tiles = choices.map(id => {
     const input = h('input', { type: 'radio', name, value: id, class: 'pg-settings-theme__radio',
-      onchange: () => { form.set('theme', id); setTheme(id); } });
+      onchange: () => { form.set('theme', id); previewTheme(getChosenTheme() ? null : id); } });
     const preview = h('span', { class: 'pg-settings-theme__preview', 'data-theme': id, 'aria-hidden': 'true' },
       h('span', { class: 'pg-settings-theme__bar' }, h('span', { class: 'pg-settings-theme__dot' }), h('span', { class: 'pg-settings-theme__line' })),
       h('span', { class: 'pg-settings-theme__card' },

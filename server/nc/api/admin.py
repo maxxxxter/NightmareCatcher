@@ -1,8 +1,9 @@
 """Admin-Bereich: Einstellungen, Sicherung, Verbindungstests, Zugangsschutz.
 
-Neue Pfade unter /api/v2/admin/*; die v1-Pfade bleiben als Alias, bis P8 die
-neue Einstellungen-Seite fertig hat. Alles außer status/schema/defaults ist
-durch core.auth.require_admin geschützt.
+Alle Pfade liegen unter /api/v2/admin/*. Die v1-Aliase (/api/settings …) sind
+entfallen: Die alte Einstellungsseite ist weg, und v1.4-Agenten rufen nur
+/api/report, /api/ping und /api/version auf. Alles außer status/schema/defaults
+ist durch core.auth.require_admin geschützt.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from fastapi.responses import JSONResponse
 from ncommon import autostart
 from ncommon.version import APP_VERSION
 
-from nc.api.models import AdminStatusOut, LoopStatus, ResultOut
+from nc.api.models import AdminStatusOut, LoopStatus, ResultOut, UnifiTestOut, UnifiTestPart
 from nc.core import auth
 from nc.core.registry import loop_status, register_router
 from nc.db import repo_unifi
@@ -24,6 +25,7 @@ from nc.settings import schema
 from nc.settings import store as settings
 from nc.settings.store import SettingsError
 from nc.unifi.client import UnifiClient
+from nc.unifi.integration import IntegrationClient
 
 router = APIRouter(tags=["admin"])
 register_router(router)
@@ -31,12 +33,11 @@ ADMIN = [Depends(auth.require_admin)]
 AUTOSTART_NAME = "NightmareCatcher-Server"
 
 
-def route(method: str, v2: str, *aliases: str, protected: bool = True, **kw) -> Callable:
-    """Registriert einen Endpunkt unter /api/v2/admin/<v2> und den alten Pfaden."""
+def route(method: str, v2: str, protected: bool = True, **kw) -> Callable:
+    """Registriert einen Endpunkt unter /api/v2/admin/<v2>."""
     def deco(fn):
-        for i, path in enumerate((f"/api/v2/admin/{v2}", *aliases)):
-            router.add_api_route(path, fn, methods=[method], dependencies=ADMIN if protected else [],
-                                 include_in_schema=(i == 0), **kw)
+        router.add_api_route(f"/api/v2/admin/{v2}", fn, methods=[method],
+                             dependencies=ADMIN if protected else [], **kw)
         return fn
     return deco
 
@@ -45,21 +46,27 @@ def _settings_error(e: SettingsError) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": "Ungültige Einstellungen", "errors": e.errors})
 
 
-@route("GET", "settings", "/api/settings")
+@route("GET", "settings")
 def get_settings() -> dict:
     return settings.get_all(mask_secrets=True)
 
 
-@route("PUT", "settings", "/api/settings")
+@route("PUT", "settings")
 def update_settings(payload: dict = Body(...)):
+    """Teil-Objekt übernehmen. "" behält Geheimnisse; zum Leeren eines Geheimnisses
+    {"_clear": ["agent_token", ...]} mitschicken (nur Geheimnis-Schlüssel, sonst 422)."""
+    payload = dict(payload)
+    clear = payload.pop(settings.CLEAR_KEY, None)
     try:
+        clear = settings.validate_clear(clear, payload)   # vor dem Schreiben: alles oder nichts
         settings.update(payload)
+        settings.clear_secrets(clear)
     except SettingsError as e:
         return _settings_error(e)
     return settings.get_all(mask_secrets=True)
 
 
-@route("GET", "settings/defaults", "/api/settings/defaults", protected=False)
+@route("GET", "settings/defaults", protected=False)
 def get_defaults() -> dict:
     return settings.get_recommended()
 
@@ -70,14 +77,14 @@ def get_schema() -> dict:
     return schema.describe()
 
 
-@route("GET", "settings/export", "/api/settings/export")
+@route("GET", "settings/export")
 def export_settings() -> dict:
     """Sicherung inkl. Zugangsdaten im Klartext - Datei sorgsam aufbewahren."""
     return {"nightmarecatcher_settings": settings.get_all(mask_secrets=False),
             "floor_map": repo_unifi.floor_entries(), "exported_at": time.time(), "app_version": APP_VERSION}
 
 
-@route("POST", "settings/import", "/api/settings/import")
+@route("POST", "settings/import")
 def import_settings(payload: dict = Body(...)):
     data = payload.get("nightmarecatcher_settings")
     if not isinstance(data, dict):
@@ -95,7 +102,7 @@ def import_settings(payload: dict = Body(...)):
     return {"success": True, "message": f"{len(known)} Einstellung(en) importiert. Seite neu laden, um sie zu sehen."}
 
 
-@route("PUT", "floor-map", "/api/unifi/floor-map")
+@route("PUT", "floor-map")
 def update_floor_map(payload: dict = Body(...)) -> dict:
     # GUI-Änderungen sind immer manuell und übersteuern die Automatik.
     for mac, floor in payload.items():
@@ -103,24 +110,24 @@ def update_floor_map(payload: dict = Body(...)) -> dict:
     return {"status": "ok"}
 
 
-@route("GET", "autostart", "/api/autostart")
+@route("GET", "autostart")
 def get_autostart() -> dict:
     return {"supported": autostart.is_supported(), "enabled": autostart.is_enabled(AUTOSTART_NAME)}
 
 
-@route("PUT", "autostart", "/api/autostart")
+@route("PUT", "autostart")
 def set_autostart(payload: dict = Body(...)) -> dict:
     enabled = autostart.set_enabled(AUTOSTART_NAME, bool(payload.get("enabled")))
     return {"supported": autostart.is_supported(), "enabled": enabled}
 
 
-@route("GET", "status", "/api/admin/status", protected=False, response_model=AdminStatusOut)
+@route("GET", "status", protected=False, response_model=AdminStatusOut)
 def admin_status(request: Request) -> AdminStatusOut:
     return AdminStatusOut(password_set=auth.has_password(), local=auth.is_local(request),
                           agent_token_set=bool(settings.get("agent_token")))
 
 
-@route("PUT", "password", "/api/admin/password", response_model=ResultOut)
+@route("PUT", "password", response_model=ResultOut)
 def set_admin_password(payload: dict = Body(...)) -> ResultOut:
     password = str(payload.get("password") or "")
     if password and len(password) < 6:
@@ -135,7 +142,7 @@ def loops() -> list[dict]:
     return loop_status()
 
 
-@route("POST", "test/mail", "/api/settings/mail/test", response_model=ResultOut)
+@route("POST", "test/mail", response_model=ResultOut)
 async def test_mail(payload: dict = Body(default={})) -> ResultOut:
     saved = settings.get_all(mask_secrets=False)
     s = dict(saved)
@@ -160,34 +167,68 @@ async def test_mail(payload: dict = Body(default={})) -> ResultOut:
 _last_unifi_test_ts: float = 0.0
 
 
-@route("POST", "test/unifi", "/api/settings/unifi/test", response_model=ResultOut)
-async def test_unifi(payload: dict = Body(default={})) -> ResultOut:
+@route("POST", "test/unifi", response_model=UnifiTestOut)
+async def test_unifi(payload: dict = Body(default={})) -> UnifiTestOut:
+    """Prüft die alte API (Login mit Nutzer/Passwort) und - falls ein API-Key gesetzt ist - die
+    Integration API getrennt. Gespeicherte Geheimnisse gehen nur an den gespeicherten Controller."""
     # Jeder Test ist ein echter Login - zu schnelles Wiederholen löst das Rate-Limit des Controllers aus.
     global _last_unifi_test_ts
     now = time.time()
     if now - _last_unifi_test_ts < 30:
-        return ResultOut(success=False, message=f"Bitte {int(30 - (now - _last_unifi_test_ts))} s warten - zu "
-                                                f"häufige Login-Versuche lösen das Rate-Limit des Controllers aus.")
+        return UnifiTestOut(success=False, message=f"Bitte {int(30 - (now - _last_unifi_test_ts))} s warten - zu "
+                                                   f"häufige Login-Versuche lösen das Rate-Limit des Controllers aus.")
     _last_unifi_test_ts = now
 
     saved = settings.get_all(mask_secrets=False)
     url = payload.get("unifi_controller_url") or saved["unifi_controller_url"]
     username = payload.get("unifi_username") or saved["unifi_username"]
+    same_controller = url.rstrip("/") == (saved["unifi_controller_url"] or "").rstrip("/")
     password = payload.get("unifi_password")
-    if not password and url.rstrip("/") == (saved["unifi_controller_url"] or "").rstrip("/") \
-            and username == saved["unifi_username"]:
+    if not password and same_controller and username == saved["unifi_username"]:
         # Gespeichertes Passwort nur für den gespeicherten Controller verwenden.
         password = saved["unifi_password"]
+    api_key = payload.get("unifi_api_key")
+    if not api_key and same_controller:
+        api_key = saved["unifi_api_key"]          # gespeicherter Key ebenso nur für den gespeicherten Controller
     site = payload.get("unifi_site") or saved["unifi_site"]
     verify_ssl = payload.get("unifi_verify_ssl", saved["unifi_verify_ssl"])
+
+    legacy = await _test_unifi_legacy(url, username, password, site, verify_ssl)
+    integration = await _test_unifi_integration(url, api_key, site, verify_ssl)
+    tested = [p for p in (legacy, integration) if not p.skipped]
+    success = bool(tested) and all(p.success for p in tested)
+    if not tested:
+        message = legacy.message
+    else:
+        message = " · ".join(f"{name}: {p.message}" for name, p in (("Alte API", legacy), ("API-Key", integration))
+                             if not p.skipped)
+    return UnifiTestOut(success=success, message=message, legacy=legacy, integration=integration)
+
+
+async def _test_unifi_legacy(url: str, username: str, password: str, site: str, verify_ssl: bool) -> UnifiTestPart:
     if not url or not username or not password:
-        return ResultOut(success=False, message="Controller-URL, Nutzername und Passwort erforderlich (bei "
-                                                "geänderter URL oder geändertem Nutzer das Passwort neu eingeben).")
+        return UnifiTestPart(success=False, skipped=True,
+                             message="Controller-URL, Nutzername und Passwort erforderlich (bei geänderter URL "
+                                     "oder geändertem Nutzer das Passwort neu eingeben).")
     client = UnifiClient(url, username, password, site=site, verify_ssl=verify_ssl)
     try:
         devices = await client.get_devices()
-        return ResultOut(success=True, message=f"Verbindung erfolgreich, {len(devices)} Gerät(e) gefunden.")
+        return UnifiTestPart(success=True, message=f"Verbindung erfolgreich, {len(devices)} Gerät(e) gefunden.")
     except Exception as e:  # noqa: BLE001
-        return ResultOut(success=False, message=f"Verbindung fehlgeschlagen: {str(e) or type(e).__name__}")
+        return UnifiTestPart(success=False, message=f"Verbindung fehlgeschlagen: {str(e) or type(e).__name__}")
+    finally:
+        await client.close()
+
+
+async def _test_unifi_integration(url: str, api_key: str, site: str, verify_ssl: bool) -> UnifiTestPart:
+    if not url or not api_key:
+        return UnifiTestPart(success=False, skipped=True,
+                             message="Kein API-Key gesetzt (bei geänderter URL den Key neu eingeben).")
+    client = IntegrationClient(url, api_key, site=site, verify_ssl=verify_ssl)
+    try:
+        devices = await client.get_devices()
+        return UnifiTestPart(success=True, message=f"Integration API erreichbar, {len(devices)} Gerät(e) gefunden.")
+    except Exception as e:  # noqa: BLE001
+        return UnifiTestPart(success=False, message=f"Integration API fehlgeschlagen: {str(e) or type(e).__name__}")
     finally:
         await client.close()

@@ -15,7 +15,7 @@
 import { h, replace } from './core/dom.js';
 import { api, poller, registerFixtures, DEMO } from './core/api.js';
 import { parseHash, navigate, setQuery, onRoute } from './core/router.js';
-import { THEMES, getChosenTheme, setTheme, applyTheme } from './core/theme.js';
+import { THEMES, getChosenTheme, getServerTheme, setTheme, setServerTheme, applyTheme } from './core/theme.js';
 import { loadCategories, fmtTime } from './core/format.js';
 import { createRangeSelect } from './components/range.js';
 
@@ -50,20 +50,19 @@ const rangeSel = createRangeSelect({
 });
 document.getElementById('nav-range').append(rangeSel.el);
 
-// ---------- Menü (Theme, alte Ansichten) ----------
+// ---------- Menü (Theme, Galerie) ----------
 const menuBtn = document.getElementById('menu-btn');
 const menu = document.getElementById('menu');
 function renderMenu() {
   const chosen = getChosenTheme();
+  const server = THEMES.find(t => t.id === getServerTheme());
   const item = (label, checked, onclick) => h('button', { type: 'button', class: 'menu__item', role: 'menuitemradio', 'aria-checked': String(checked), onclick }, label);
   replace(menu,
     h('div', { class: 'menu__label' }, 'Darstellung'),
-    item('Automatisch', !chosen, () => { setTheme(null); renderMenu(); }),
+    item(server ? `Wie Einstellungen (${server.label})` : 'Wie Einstellungen', !chosen, () => { setTheme(null); renderMenu(); }),
     THEMES.map(t => item(t.label, chosen === t.id, () => { setTheme(t.id); renderMenu(); })),
     h('hr'),
-    h('div', { class: 'menu__label' }, 'Bisherige Ansichten'),
-    h('a', { class: 'menu__item', role: 'menuitem', href: '/static/legacy.html' }, 'Alte Übersicht (v1.4)'),
-    h('a', { class: 'menu__item', role: 'menuitem', href: '/settings' }, 'Alte Einstellungen'),
+    h('div', { class: 'menu__label' }, 'Entwicklung'),
     h('a', { class: 'menu__item', role: 'menuitem', href: '/static/dev/gallery.html' }, 'Komponenten-Galerie'),
   );
 }
@@ -89,6 +88,9 @@ poller.onStatus((meta) => {
 });
 function showBanner(level, text) { banner.className = `banner banner--${level}`; banner.textContent = text; banner.hidden = false; }
 function hideBanner() { banner.hidden = true; }
+
+// Farbschema aus den Server-Einstellungen gilt, solange dieser Browser kein eigenes gewählt hat.
+api.get('/api/v2/meta/ui').then((ui) => { if (ui && ui.theme) setServerTheme(ui.theme); }).catch(() => {});
 
 api.get('/api/version').then((v) => {
   if (!v) return;

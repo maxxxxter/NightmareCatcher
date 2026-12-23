@@ -2,13 +2,16 @@
 
 Ablauf einer Runde (Loop "diagnosis", alle CYCLE_SECONDS):
 1. Snapshot bauen, alle Regeln anwenden (rules.evaluate).
-2. Jeder belastbare Befund (Konfidenz >= INCIDENT_MIN_CONFIDENCE) gehört zu genau
+2. Jeder belastbare Befund (Konfidenz >= diagnosis_min_confidence) gehört zu genau
    einem offenen Störungsfall (Schlüssel = Ort der Ursache). Neu -> Fall öffnen,
    Ereignis "diagnosis" erzeugen, bei Bedarf Traceroute bei den betroffenen
    Agenten anstoßen. Bekannt -> Fall aktualisieren.
 3. Neue Ereignisse seit der letzten Runde werden passenden offenen Fällen
    zugeordnet (gleiches Gerät, gleiche Etage, Internet-Fall).
-4. Fälle, deren Befund seit CLOSE_AFTER_SECONDS nicht mehr auftaucht, werden geschlossen.
+4. Fälle, deren Befund seit incident_close_after_seconds nicht mehr auftaucht, werden geschlossen.
+
+Die beiden Grenzen sind Einstellungen (Gruppe general, erweitert); die Konstanten
+INCIDENT_MIN_CONFIDENCE und CLOSE_AFTER_SECONDS sind nur noch der Ersatzwert.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from nc.core import events as core_events
 from nc.core.events import emit
 from nc.core.registry import register_loop
 from nc.db import repo_agent_commands, repo_events, repo_incidents, repo_traceroutes
+from nc.db.conn import query
 from nc.diagnosis import health
 from nc.diagnosis.rules import Finding, evaluate
 from nc.diagnosis.snapshot import Snapshot, build
@@ -29,9 +33,9 @@ from nc.diagnosis.snapshot import Snapshot, build
 log = logging.getLogger("nc.diagnosis")
 
 CYCLE_SECONDS = 30
-INCIDENT_MIN_CONFIDENCE = 0.4      # ab hier wird ein Störungsfall geöffnet
+INCIDENT_MIN_CONFIDENCE = 0.4      # ab hier wird ein Störungsfall geöffnet (Ersatz für diagnosis_min_confidence)
 LIKELY_CONFIDENCE = 0.6            # ab hier "Wahrscheinlich", darunter "Möglicherweise"
-CLOSE_AFTER_SECONDS = 600          # Fall schließen, wenn der Befund so lange fehlt
+CLOSE_AFTER_SECONDS = 600          # Fall schließen, wenn der Befund so lange fehlt (Ersatz, siehe unten)
 MARKER_HOLD_SECONDS = 900          # Marker-Fälle ohne Befund bleiben so lange offen
 TRACE_COOLDOWN_SECONDS = 900       # automatische Traceroute je Gerät höchstens so oft
 MAX_TRACE_AGENTS = 3
@@ -49,6 +53,22 @@ def reset() -> None:
     _last_event_id = None
 
 
+def min_confidence(s: dict) -> float:
+    """Einstellung diagnosis_min_confidence (Ersatzwert INCIDENT_MIN_CONFIDENCE)."""
+    try:
+        return float(s.get("diagnosis_min_confidence") or INCIDENT_MIN_CONFIDENCE)
+    except (TypeError, ValueError):
+        return INCIDENT_MIN_CONFIDENCE
+
+
+def close_after(s: dict) -> float:
+    """Einstellung incident_close_after_seconds (Ersatzwert CLOSE_AFTER_SECONDS)."""
+    try:
+        return float(s.get("incident_close_after_seconds") or CLOSE_AFTER_SECONDS)
+    except (TypeError, ValueError):
+        return CLOSE_AFTER_SECONDS
+
+
 # --------------------------------------------------------------------------- Diagnose-Satz
 
 def _prefix(conf: float) -> str:
@@ -62,12 +82,13 @@ def _open_by_key() -> dict[str, dict]:
 def diagnosis_from(findings: list[Finding], snap: Snapshot, area_list: list[dict],
                    open_by_key: Optional[dict] = None) -> dict:
     open_by_key = open_by_key if open_by_key is not None else _open_by_key()
-    top = next((f for f in findings if f.confidence >= INCIDENT_MIN_CONFIDENCE), None)
+    min_conf = min_confidence(snap.settings)
+    top = next((f for f in findings if f.confidence >= min_conf), None)
     if top:
         inc = open_by_key.get(top.key)
         evidence = [e.as_dict() for e in top.evidence[:MAX_EVIDENCE]]
         for other in findings[1:3]:
-            if other.confidence >= INCIDENT_MIN_CONFIDENCE and other.key != top.key:
+            if other.confidence >= min_conf and other.key != top.key:
                 evidence.append({"kind": "rule", "text": f"Außerdem möglich: {other.title} "
                                  f"({other.confidence * 100:.0f} %)", "event_id": None, "ts": None,
                                  "value": other.confidence * 100, "unit": "%"})
@@ -95,11 +116,48 @@ def diagnosis_from(findings: list[Finding], snap: Snapshot, area_list: list[dict
             "since_ts": None, "affected": [], "evidence": [], "incident_id": None}
 
 
-def incident_summary(inc: dict, counts: Optional[dict] = None) -> dict:
+def _critical_incidents(ids: list[int]) -> set[int]:
+    """IDs der Fälle, denen mindestens ein kritisches Ereignis zugeordnet ist (eine Abfrage)."""
+    if not ids:
+        return set()
+    marks = ",".join("?" * len(ids))
+    rows = query(f"SELECT DISTINCT ie.incident_id FROM incident_events ie JOIN events e ON e.id = ie.event_id "
+                 f"WHERE ie.incident_id IN ({marks}) AND e.severity = 'critical'", tuple(ids))
+    return {r["incident_id"] for r in rows}
+
+
+def incident_level(inc: dict, has_critical_event: bool = False) -> str:
+    """Ampel eines Störungsfalls: geschlossen -> ok. Offen -> Stufe des Befunds (scope.level bzw.
+    scope.severity, sonst warning) oder critical, wenn ein kritisches Ereignis dazugehört.
+    Ein kritischer Befund mit nur geringer Sicherheit ("Möglicherweise") bleibt warning."""
+    if inc.get("status") != "open":
+        return "ok"
+    scope = inc.get("scope") or {}
+    level = scope.get("level") or scope.get("severity")
+    level = level if level in ("warning", "critical") else "warning"
+    if has_critical_event:
+        level = "critical"
+    conf = inc.get("confidence")
+    if level == "critical" and conf is not None and conf < LIKELY_CONFIDENCE:
+        level = "warning"
+    return level
+
+
+def incident_summary(inc: dict, counts: Optional[dict] = None, critical: Optional[set] = None) -> dict:
     counts = counts if counts is not None else repo_incidents.event_counts([inc["id"]])
+    critical = critical if critical is not None else _critical_incidents([inc["id"]])
     return {"id": inc["id"], "opened_ts": inc["opened_ts"], "closed_ts": inc["closed_ts"], "status": inc["status"],
             "title": inc["title"], "cause_rule": inc["cause_rule"], "confidence": inc["confidence"],
-            "scope": inc["scope"] or {}, "event_count": counts.get(inc["id"], 0)}
+            "scope": inc["scope"] or {}, "event_count": counts.get(inc["id"], 0),
+            "level": incident_level(inc, inc["id"] in critical)}
+
+
+def incident_summaries(rows: list[dict]) -> list[dict]:
+    """Mehrere Zusammenfassungen mit je einer Abfrage für Ereigniszahl und kritische Ereignisse."""
+    ids = [r["id"] for r in rows]
+    counts = repo_incidents.event_counts(ids)
+    critical = _critical_incidents([r["id"] for r in rows if r["status"] == "open"])
+    return [incident_summary(r, counts, critical) for r in rows]
 
 
 def overview(now: Optional[float] = None) -> dict:
@@ -108,9 +166,8 @@ def overview(now: Optional[float] = None) -> dict:
     area_list = health.areas(snap)
     open_incidents = repo_incidents.list_open()
     by_key = {(i["scope"] or {}).get("key"): i for i in open_incidents}
-    counts = repo_incidents.event_counts([i["id"] for i in open_incidents])
     return {"ts": snap.now, "diagnosis": diagnosis_from(findings, snap, area_list, by_key), "areas": area_list,
-            "open_incidents": [incident_summary(i, counts) for i in open_incidents],
+            "open_incidents": incident_summaries(open_incidents),
             "floors": health.floors(snap, findings)}
 
 
@@ -190,7 +247,7 @@ def _matches(inc: dict, e: dict) -> bool:
 def _group_new_events(snap: Snapshot, open_incidents: list[dict]) -> None:
     global _last_event_id
     if _last_event_id is None:
-        new = repo_events.since(snap.now - CLOSE_AFTER_SECONDS)
+        new = repo_events.since(snap.now - close_after(snap.settings))
     else:
         new = repo_events.after_id(_last_event_id)
     _last_event_id = max([_last_event_id or 0] + [e["id"] for e in new]) or repo_events.max_id()
@@ -226,8 +283,9 @@ def run_cycle(now: Optional[float] = None) -> dict:
         open_incidents = repo_incidents.list_open()
         open_by_key = {(i["scope"] or {}).get("key"): i for i in open_incidents if (i["scope"] or {}).get("key")}
         opened, updated, closed = [], [], []
+        min_conf, close_s = min_confidence(snap.settings), close_after(snap.settings)
         for f in findings:
-            if f.confidence < INCIDENT_MIN_CONFIDENCE or f.level not in ("warning", "critical"):
+            if f.confidence < min_conf or f.level not in ("warning", "critical"):
                 continue
             inc_id, new = _upsert_incident(f, snap, open_by_key)
             (opened if new else updated).append(inc_id)
@@ -239,7 +297,7 @@ def run_cycle(now: Optional[float] = None) -> dict:
                 continue
             scope = inc["scope"] or {}
             last = scope.get("last_seen_ts") or inc["opened_ts"]
-            hold = MARKER_HOLD_SECONDS if scope.get("marker") else CLOSE_AFTER_SECONDS
+            hold = max(MARKER_HOLD_SECONDS, close_s) if scope.get("marker") else close_s
             if snap.now - last >= hold:
                 _close(inc, snap.now, "seit einigen Minuten unauffällig")
                 closed.append(inc["id"])
@@ -333,7 +391,7 @@ def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float]
                    if e["category"] not in ("user_marker", "diagnosis")]
 
         open_by_key = _open_by_key()
-        top = next((f for f in findings if f.confidence >= INCIDENT_MIN_CONFIDENCE
+        top = next((f for f in findings if f.confidence >= min_confidence(snap.settings)
                     and f.level in ("warning", "critical")), None)
         incident_id = None
         if top:
@@ -358,14 +416,20 @@ def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float]
             repo_incidents.attach_events(incident_id, [event_id])
         repo_incidents.attach_events(incident_id, [e["id"] for e in context if e["severity"] != "info"])
 
-        # Agenten, die jetzt messen und eine Traceroute schicken sollen
-        if agent and not agent.stale:
+        # Agenten, die jetzt messen und eine Traceroute schicken sollen (je measure_now {"trigger": "mark"}
+        # und traceroute {"target", "trigger": "mark"}):
+        # - Gerät ist ein bekannter Agent -> nur dieser (ist er gerade still, liegt der Auftrag bereit,
+        #   bis er wieder meldet oder nach 600 s verfällt),
+        # - sonst die aktiven Agenten (auffällige zuerst, höchstens MAX_MARK_AGENTS). Ein unbekannter
+        #   device_name bekommt zusätzlich eigene Aufträge: Das ist meist ein neuer Agent, der den Marker
+        #   selbst setzt und sonst glauben würde, der Server habe die Traceroute schon angestoßen.
+        if device_name and device_name in snap.agents:
             targets = [device_name]
-        elif device_name and device_name in snap.agents:
-            targets = [device_name]           # gerade still: Auftrag liegt bereit, falls er gleich meldet
         else:
             active = sorted(snap.active_agents(), key=lambda a: (not a.troubled, a.name))
             targets = [a.name for a in active[:MAX_MARK_AGENTS]]
+            if device_name:
+                targets = [device_name] + [t for t in targets if t != device_name]
         commands = []
         for name in targets:
             commands.append(repo_agent_commands.create(name, "measure_now", {"trigger": "mark"}))

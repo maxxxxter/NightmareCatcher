@@ -77,12 +77,19 @@ export function createField(spec, form, { compact = false, label: labelText = nu
       'aria-describedby': helpId, oninput: () => form.set(spec.key, input.value) });
     const show = h('button', { type: 'button', class: 'btn btn--flat pg-settings-eye', 'aria-pressed': 'false', 'aria-label': `${spec.label} anzeigen`,
       onclick: () => { const on = input.type === 'password'; input.type = on ? 'text' : 'password'; show.setAttribute('aria-pressed', String(on)); show.textContent = on ? 'Verbergen' : 'Zeigen'; } }, 'Zeigen');
-    control = h('span', { class: 'pg-settings-secret' }, input, show);
+    // „Entfernen“: leere Eingabe heißt „behalten“, darum wird das Löschen extra als _clear geschickt.
+    const remove = h('button', { type: 'button', class: 'btn btn--flat pg-settings-eye', hidden: true,
+      onclick: () => form.clearSecret(spec.key, !form.isCleared(spec.key)) }, 'Entfernen');
+    control = h('span', { class: 'pg-settings-secret' }, input, show, remove);
     read = () => {
       const isSet = form.saved(spec.key) === true;
-      input.placeholder = isSet ? '•••••• gespeichert, leer lassen zum Behalten' : 'nicht gesetzt';
+      const cleared = !!(form.isCleared && form.isCleared(spec.key));
+      input.placeholder = cleared ? 'wird beim Speichern entfernt' : isSet ? '•••••• gespeichert, leer lassen zum Behalten' : 'nicht gesetzt';
       const v = form.value(spec.key);
       if (document.activeElement !== input) input.value = typeof v === 'string' ? v : '';
+      remove.hidden = !isSet || !form.clearSecret;
+      remove.textContent = cleared ? 'Behalten' : 'Entfernen';
+      remove.setAttribute('aria-label', cleared ? `${spec.label} doch behalten` : `${spec.label} entfernen`);
     };
   } else {
     const input = h('input', { id, class: 'pg-settings-input', type: inputType(spec.key), autocomplete: 'off', spellcheck: 'false',

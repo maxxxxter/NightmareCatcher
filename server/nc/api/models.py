@@ -43,6 +43,20 @@ class ResultOut(_Model):
     message: str
 
 
+class UnifiTestPart(_Model):
+    """Ergebnis eines Teiltests von POST /api/v2/admin/test/unifi."""
+    success: bool
+    message: str
+    skipped: bool = Field(default=False, description="nicht geprüft, weil Zugangsdaten fehlen")
+
+
+class UnifiTestOut(ResultOut):
+    """Verbindungstest UniFi: alte API (Nutzer/Passwort) und Integration API (API-Key) getrennt.
+    success = alle geprüften Teile erfolgreich und mindestens einer geprüft."""
+    legacy: Optional[UnifiTestPart] = None
+    integration: Optional[UnifiTestPart] = None
+
+
 class EventOut(_Model):
     id: int
     ts: float
@@ -201,6 +215,9 @@ class IncidentSummary(_Model):
     confidence: Optional[float] = None
     scope: dict = {}
     event_count: int = 0
+    level: Optional[Literal["ok", "warning", "critical"]] = Field(
+        default=None, description="Ampel des Falls: geschlossen ok, offen warning/critical (Befund, kritische "
+                                  "Ereignisse, Sicherheit)")
 
 
 class FloorTile(_Model):
@@ -451,6 +468,11 @@ class CategoriesOut(_Model):
     severities: dict[str, str]
     areas: dict[str, str]
     sources: dict[str, str]
+
+
+class UiMetaOut(_Model):
+    """GET /api/v2/meta/ui - offene Vorgaben für die Oberfläche (keine Geheimnisse)."""
+    theme: str
 
 
 class VersionOut(_Model):

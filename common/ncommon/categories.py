@@ -45,6 +45,7 @@ CATEGORIES: dict[str, dict] = {
     # LAN / Switches
     "port_errors":      {"label": "Port-Fehler",           "area": "lan",      "toggle": "monitor_ports"},
     "port_down":        {"label": "Port getrennt",         "area": "lan",      "toggle": "monitor_ports"},
+    "port_speed":       {"label": "Link-Geschwindigkeit gefallen", "area": "lan", "toggle": "monitor_ports"},
     "device_offline":   {"label": "Gerät offline",         "area": "lan",      "toggle": "monitor_ports"},
     "lan_saturation":   {"label": "LAN-Auslastung",        "area": "lan",      "toggle": "monitor_lan_throughput"},
     "new_device":       {"label": "Neues Gerät",           "area": "lan",      "toggle": "monitor_new_devices"},
@@ -60,7 +61,11 @@ CATEGORIES: dict[str, dict] = {
     "wan_status":       {"label": "WAN-Status",            "area": "internet", "toggle": "monitor_wan"},
     "bridge_alert":     {"label": "Speed-Monitor-Meldung", "area": "internet", "toggle": "monitor_wan"},
     "speedtest":        {"label": "Speedtest (alt)",       "area": "internet", "toggle": None},
-    # Dauerping und Geräte-Wächter des Servers
+    # Dauerping des Servers: festes Internet-Ziel (Leitung nach draußen) ...
+    "internet_ping_timeout": {"label": "Internet-Ping: Ausfall", "area": "internet", "toggle": "monitor_ping"},
+    "internet_ping_latency": {"label": "Internet-Ping: Latenz",  "area": "internet", "toggle": "monitor_ping"},
+    # ... und Gateway (drinnen) sowie Geräte-Wächter. Ereignisse vor 2.0 mit
+    # ping_timeout/ping_latency und Text „zu Internet“ betrafen noch das Internet-Ziel.
     "ping_timeout":     {"label": "Ping-Ausfall",          "area": "lan",      "toggle": "monitor_ping"},
     "ping_latency":     {"label": "Ping-Latenz",           "area": "lan",      "toggle": "monitor_ping"},
     "watch_timeout":    {"label": "Wächter: Ausfall",      "area": "lan",      "toggle": "monitor_watch"},

@@ -1,6 +1,9 @@
 """Switch-Ports (F6): Fehler-/Drop-Zuwachs je Port; neu in 2.0 für Infrastruktur-Ports
 (dort hängt ein Switch/AP oder es ist der Uplink): Link getrennt und Link-Geschwindigkeit
-gefallen (z. B. 1000 → 100 Mbit/s, typisch bei defektem Kabel)."""
+gefallen (z. B. 1000 → 100 Mbit/s, typisch bei defektem Kabel).
+
+Kategorien: ``port_errors`` (detail port_idx, d_err, d_drop), ``port_down``
+(detail port_idx, uplink), ``port_speed`` (detail port_idx, from_mbps, to_mbps, uplink)."""
 from __future__ import annotations
 
 from typing import Optional
@@ -39,11 +42,12 @@ def check_ports(dev: dict, name: str, mac: str, floor: Optional[str], s: dict, n
                      device_name=name, floor=floor, detail={"port_idx": idx, "uplink": bool(port.get("is_uplink"))},
                      ts=now, cooldown_key=(mac, idx, "down"), cooldown=cooldown)
             elif was_up and up and prev_speed and speed and speed < prev_speed:
-                emit("unifi", "warning", "port_errors",
+                emit("unifi", "warning", "port_speed",
                      f"{label} {idx} an '{name}': Link-Geschwindigkeit gefallen von {prev_speed:.0f} auf "
                      f"{speed:.0f} Mbit/s - häufig Kabel oder Stecker defekt",
                      device_name=name, floor=floor,
-                     detail={"port_idx": idx, "kind": "speed_drop", "from_mbps": prev_speed, "to_mbps": speed},
+                     detail={"port_idx": idx, "from_mbps": prev_speed, "to_mbps": speed,
+                             "uplink": bool(port.get("is_uplink"))},
                      ts=now, cooldown_key=(mac, idx, "speed"), cooldown=cooldown)
 
         if not up:

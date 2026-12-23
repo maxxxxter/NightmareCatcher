@@ -11,7 +11,7 @@
 // erhalten (nur in diesem Tab).
 import { h, replace } from '../../core/dom.js';
 import { pageHeader } from '../../core/page.js';
-import { setTheme, getChosenTheme } from '../../core/theme.js';
+import { previewTheme, setServerTheme } from '../../core/theme.js';
 import { createCard, createChip, createEmpty, createGauge } from '../../components/index.js';
 import { admin, getPassword, setPassword } from './admin-api.js';
 import { createForm, pairLabel } from './form.js';
@@ -42,6 +42,7 @@ export default {
   update() {},
   route() {},
   unmount() {
+    previewTheme(null);  // ungespeicherte Vorschau verwerfen
     for (const fn of teardown) { try { fn(); } catch (e) { console.error(e); } }
     teardown = [];
     root = null;
@@ -162,7 +163,7 @@ function build(ctx, schema, values, status) {
       body.push(subgroup(sg, sSpecs));
     }
     const actions = [];
-    if (group === 'unifi') body.push(testRow('Verbindung testen', '/api/v2/admin/test/unifi', () => pick(['unifi_controller_url', 'unifi_username', 'unifi_password', 'unifi_site', 'unifi_verify_ssl']), 'Prüft Controller-URL, Nutzer und Passwort mit einem echten Login (höchstens alle 30 s).'));
+    if (group === 'unifi') body.push(testRow('Verbindung testen', '/api/v2/admin/test/unifi', () => pick(['unifi_controller_url', 'unifi_username', 'unifi_password', 'unifi_api_key', 'unifi_site', 'unifi_verify_ssl']), 'Prüft den Login (Nutzer und Passwort) und, falls gesetzt, den API-Key getrennt (höchstens alle 30 s).'));
     if (group === 'mail') body.push(testRow('Test-Mail senden', '/api/v2/admin/test/mail', () => pick([...form.specs.keys()].filter(k => k.startsWith('mail_'))), 'Schickt eine Test-Mail mit den eingegebenen Werten.'));
     if (group === 'mqtt') body.push(testRow('Zustand jetzt senden', '/api/v2/notify/mqtt/publish', () => pick([...form.specs.keys()].filter(k => k.startsWith('mqtt_'))), 'Schickt den aktuellen Zustand und die Home-Assistant-Discovery sofort an den Broker.'));
     if (group === 'bridge') body.push(bridgeInfo());
@@ -251,7 +252,12 @@ function build(ctx, schema, values, status) {
       btn.disabled = true; replace(result, createChip({ level: 'info', label: 'läuft …' }).el);
       try {
         const r = await admin.post(url, payload());
-        replace(result, createChip({ level: r.success ? 'ok' : 'error', label: r.success ? 'Erfolg' : 'Fehlgeschlagen' }).el, ' ', r.message || '');
+        const parts = [['Login', r.legacy], ['API-Key', r.integration]].filter(([, p]) => p && !p.skipped);
+        if (parts.length) {
+          replace(result, ...parts.flatMap(([name, p]) => [createChip({ level: p.success ? 'ok' : 'error', label: name }).el, ' ', p.message || '', ' ']));
+        } else {
+          replace(result, createChip({ level: r.success ? 'ok' : 'error', label: r.success ? 'Erfolg' : 'Fehlgeschlagen' }).el, ' ', r.message || '');
+        }
       } catch (e) {
         replace(result, createChip({ level: 'error', label: 'Fehler' }).el, ' ', e.message);
       } finally { btn.disabled = false; }
@@ -342,7 +348,7 @@ function build(ctx, schema, values, status) {
   const barText = h('span', { class: 'pg-settings-bar__text', role: 'status', 'aria-live': 'polite' });
   const discardBtn = h('button', { type: 'button', class: 'btn', onclick: () => {
     form.discard(); for (const x of extras) x.discard(); keptDraft = null;
-    const t = form.saved('theme'); if (t && getChosenTheme() !== t) setTheme(t);
+    previewTheme(null);
   } }, 'Verwerfen');
   const saveBtn = h('button', { type: 'button', class: 'btn btn--primary', onclick: () => save() }, 'Speichern');
   const bar = h('div', { class: 'pg-settings-bar', 'aria-label': 'Änderungen speichern', role: 'region' }, barText, h('div', { class: 'row' }, discardBtn, saveBtn));
@@ -397,7 +403,7 @@ function build(ctx, schema, values, status) {
       }
       for (const x of extras) await x.save();
       keptDraft = null;
-      if (themeChanged) setTheme(form.saved('theme'));
+      if (themeChanged) { setServerTheme(form.saved('theme')); previewTheme(null); }
       toast('ok', 'Gespeichert. Die Werte gelten sofort.');
     } catch (e) {
       if (e.status === 422 && e.body && e.body.errors) { form.setServerErrors(e.body.errors); toast('error', 'Nicht gespeichert: Bitte die markierten Felder prüfen.'); scrollToError(); }
@@ -406,7 +412,11 @@ function build(ctx, schema, values, status) {
     } finally { saving = false; refresh(); }
   }
 
-  function maskSecrets(p) { const o = {}; for (const k of Object.keys(p)) if (form.specs.get(k)?.secret) o[k] = true; return o; }
+  function maskSecrets(p) {
+    const o = {}; for (const k of Object.keys(p)) if (form.specs.get(k)?.secret) o[k] = true;
+    for (const k of p._clear || []) o[k] = false;
+    return o;
+  }
 
   function scrollToError() {
     const bad = root.querySelector('.pg-settings-field--invalid');

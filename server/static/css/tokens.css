@@ -37,6 +37,7 @@
   --c-error: #f87171;
   --c-accent: #4797ff;
   --font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --radius-card: 12px;
   --radius-graph: 6px;
   --radius-control: 6px;
@@ -61,6 +62,7 @@
   --c-error: #dc2626;
   --c-accent: #0a7d32;
   --font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --radius-card: 10px;
   --radius-graph: 5px;
   --radius-control: 6px;
@@ -85,6 +87,7 @@
   --c-error: #f2766b;
   --c-accent: #3c88fd;
   --font-family: "Martian Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --font-mono: "Martian Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
   --radius-card: 0px;
   --radius-graph: 0px;
   --radius-control: 0px;
@@ -111,6 +114,7 @@
     --c-error: #dc2626;
     --c-accent: #0a7d32;
     --font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
     --radius-card: 10px;
     --radius-graph: 5px;
     --radius-control: 6px;

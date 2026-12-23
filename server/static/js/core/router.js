@@ -9,8 +9,11 @@ export function parseHash(hash = location.hash) {
   return { page: parts[0] || '', params: parts.slice(1), query };
 }
 
+// ':' ist im Fragment erlaubt und bleibt lesbar (MAC-Adressen); parseHash dekodiert beides gleich.
+const encodePart = (p) => encodeURIComponent(String(p)).replace(/%3A/gi, ':');
+
 export function buildHash(page, params = [], query = {}) {
-  const path = [page, ...params].map(p => encodeURIComponent(String(p))).join('/');
+  const path = [page, ...params].map(encodePart).join('/');
   const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v != null && v !== '')).toString();
   return `#/${path}${q ? `?${q}` : ''}`;
 }

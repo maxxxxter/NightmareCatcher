@@ -7,7 +7,7 @@ from typing import Optional
 
 from ncommon.floors import guess_floor
 
-from nc.collectors import unifi_gateway, unifi_ports, unifi_wifi
+from nc.collectors import ap_names, unifi_gateway, unifi_ports, unifi_wifi
 from nc.collectors._util import GATEWAY_TYPES, infra_ports
 from nc.core.events import emit
 from nc.db import repo_unifi
@@ -15,17 +15,25 @@ from nc.db import repo_unifi
 log = logging.getLogger("nc.collectors.unifi")
 
 _last_device_names: dict[str, str] = {}
+_ap_macs: set[str] = set()
 _device_names_loaded = False
 
 
 def reset() -> None:
     global _device_names_loaded
     _last_device_names.clear()
+    _ap_macs.clear()
+    ap_names.reset()
     _device_names_loaded = False
 
 
 def device_names() -> dict[str, str]:
     return dict(_last_device_names)
+
+
+def ap_macs() -> set[str]:
+    """Geräte-MACs der Access Points aus dem letzten Abruf (für die Namens-Auflösung)."""
+    return set(_ap_macs)
 
 
 def handle_rename(mac: str, old_name: str, new_name: str, floor_entries: dict, now: float) -> None:
@@ -57,6 +65,9 @@ def process_devices(devices: list[dict], s: dict, now: float) -> None:
         _last_device_names.update(repo_unifi.latest_names())
         _device_names_loaded = True
     infra = infra_ports(devices)
+    ap_names.learn(devices)
+    _ap_macs.clear()
+    _ap_macs.update(str(d["mac"]).lower() for d in devices if d.get("type") == "uap" and d.get("mac"))
 
     for dev in devices:
         mac = dev.get("mac", "unknown")

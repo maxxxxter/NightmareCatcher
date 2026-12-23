@@ -102,5 +102,43 @@ def update(partial: dict) -> list[str]:
     return changed
 
 
+CLEAR_KEY = "_clear"
+
+
+def validate_clear(keys: Any, partial: Optional[dict] = None) -> list[str]:
+    """Prüft eine _clear-Liste: nur Geheimnis-Schlüssel, nicht gleichzeitig mit neuem Wert.
+    Gibt die bereinigte Liste zurück oder wirft SettingsError."""
+    if keys is None:
+        return []
+    if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+        raise SettingsError({CLEAR_KEY: "Liste von Schlüsseln erwartet"})
+    partial = partial or {}
+    errors = {}
+    for key in keys:
+        if key not in SECRET_KEYS:
+            errors[key] = ("Nur Geheimnisse (Passwörter, Tokens, Schlüssel) lassen sich leeren"
+                           if key in BY_KEY else "Unbekannter Schlüssel")
+        elif partial.get(key) not in (None, ""):
+            errors[key] = "Gleichzeitig setzen und leeren ist nicht möglich"
+    if errors:
+        raise SettingsError(errors)
+    return list(dict.fromkeys(keys))
+
+
+def clear_secrets(keys: list[str]) -> list[str]:
+    """Leert Geheimnisse (z. B. agent_token) - über update() unmöglich, weil "" dort
+    "behalten" bedeutet. Der Schlüssel folgt danach wieder der Empfehlung (leer)."""
+    keys = validate_clear(keys)
+    if not keys:
+        return []
+    modified = ss.get_modified(_backend)
+    for key in keys:
+        repo_settings.set(key, DEFAULTS[key])
+        modified.discard(key)
+    ss.save_modified(_backend, modified)
+    _invalidate()
+    return keys
+
+
 def invalidate_cache() -> None:
     _invalidate()

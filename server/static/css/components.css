@@ -9,7 +9,11 @@
 .card__head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
 .card__titles { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1 1 auto; flex-wrap: wrap; }
 .card__title { font-size: var(--fs-card-title); font-weight: 700; }
-.card__subtitle { color: var(--c-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card__subtitle { color: var(--c-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+@media (max-width: 639px) {
+  /* Handy: Untertitel bricht um statt abgeschnitten zu werden */
+  .card__subtitle { white-space: normal; overflow-wrap: anywhere; flex-basis: 100%; }
+}
 .card__actions { display: flex; gap: 4px; align-items: center; flex: none; }
 .card__body { min-width: 0; }
 .card__foot { color: var(--c-muted); font-size: var(--fs-range); border-top: 1px solid var(--c-grid); padding-top: 8px; }
@@ -154,5 +158,7 @@
 .gauge__tx { color: var(--c-up); }
 .gauge--s .gauge__rates { font-size: var(--fs-axis); }
 .gauge__label { font-weight: 700; margin-top: -6%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.gauge__sublabel { color: var(--c-muted); font-size: var(--fs-range); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.gauge__sublabel { color: var(--c-muted); font-size: var(--fs-range); max-width: 100%; text-align: center; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.gauge__sublabel[hidden] { display: none; }
 .gauges { display: flex; flex-wrap: wrap; gap: var(--sp-col); justify-content: space-around; align-items: flex-start; }

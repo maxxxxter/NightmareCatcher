@@ -7,6 +7,9 @@
 // Demo-Modus: Mit ?demo=1 in der Adresse beantwortet api.get() Anfragen aus
 // /static/dev/fixtures/<name>.json, sofern eine Seite/Galerie diese Datei mit
 // registerFixtures(name) angemeldet hat. Format der Datei: { "/api/v2/pfad": Antwort }.
+//
+// Standard-Header: api.setHeader('X-Admin-Password', wert) hängt den Header an jede
+// folgende Anfrage; api.setHeader(name, null) entfernt ihn wieder.
 
 export class ApiError extends Error {
   constructor(status, message, url, body) {
@@ -17,8 +20,11 @@ export class ApiError extends Error {
     this.body = body;
     this.notImplemented = status === 501;  // Endpunkt noch nicht gefüllt (siehe Konzept B1)
     this.unauthorized = status === 401 || status === 403;
+    this.retryAfter = null;        // Sekunden aus Retry-After (z. B. bei 429)
   }
 }
+
+const defaultHeaders = new Map();   // name -> wert
 
 const params = new URLSearchParams(location.search);
 export const DEMO = params.has('demo') && params.get('demo') !== '0';
@@ -49,11 +55,13 @@ async function request(method, url, body, { signal, timeout = 15000 } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   if (signal) signal.addEventListener('abort', () => ctrl.abort(), { once: true });
+  const headers = Object.fromEntries(defaultHeaders);
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
   let res;
   try {
     res = await fetch(url, {
       method,
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: ctrl.signal,
       credentials: 'same-origin',
@@ -68,7 +76,9 @@ async function request(method, url, body, { signal, timeout = 15000 } = {}) {
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
     const msg = (data && (data.detail || data.message)) || `HTTP ${res.status}`;
-    throw new ApiError(res.status, typeof msg === 'string' ? msg : `HTTP ${res.status}`, url, data);
+    const err = new ApiError(res.status, typeof msg === 'string' ? msg : `HTTP ${res.status}`, url, data);
+    err.retryAfter = Number(res.headers.get('Retry-After')) || null;
+    throw err;
   }
   return data;
 }
@@ -78,6 +88,12 @@ export const api = {
   post: (url, body = {}, opts) => request('POST', url, body, opts),
   put: (url, body = {}, opts) => request('PUT', url, body, opts),
   del: (url, opts) => request('DELETE', url, undefined, opts),
+  /** Standard-Header für alle folgenden Anfragen setzen (value null/'' entfernt ihn). */
+  setHeader(name, value) {
+    if (value === null || value === undefined || value === '') defaultHeaders.delete(name);
+    else defaultHeaders.set(name, String(value));
+  },
+  getHeader: (name) => defaultHeaders.get(name) ?? null,
 };
 
 /**

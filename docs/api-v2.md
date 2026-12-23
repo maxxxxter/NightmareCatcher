@@ -31,7 +31,7 @@ werden. Jede Änderung an `models.py`, `_contract.py` oder dieser Datei gehört 
 
 | Fall | Status | Antwort |
 |---|---|---|
-| Ungültige Einstellungen (`PUT …/settings`, `POST …/settings/import`) | 422 | `{"detail": "Ungültige Einstellungen", "errors": {"<schlüssel>": "<Meldung>"}}` (Modell `SettingsErrorOut`) |
+| Ungültige Einstellungen (`PUT …/settings`, `POST …/settings/import`) | 422 | `{"detail": "Ungültige Einstellungen", "errors": {"<schlüssel>": "<Meldung>"}}` (Modell `SettingsErrorOut`); bei `_clear` auch für Nicht-Geheimnisse, unbekannte Schlüssel oder `"_clear": "<kein Array>"` (Schlüssel `_clear`) |
 | Unbekannter Zeitraum `range` | 422 | `{"detail": "Unbekannter Zeitraum 'x' (erlaubt: 5m, 1h, 24h, 7d, 30d)"}` |
 | Validierung des Anfragekörpers (Pydantic/FastAPI) | 422 | FastAPI-Standard: `{"detail": [{"loc": [...], "msg": "...", "type": "..."}]}` |
 | Endpunkt laut Vertrag, aber noch nicht umgesetzt | 501 | `NotImplementedOut` (siehe unten) |
@@ -76,7 +76,9 @@ Umsetzung: `server/nc/core/auth.py`.
 ### Agent-Token (`require_agent`)
 
 - Nur wirksam, wenn die Einstellung `agent_token` gesetzt ist. Ohne Token bleiben die
-  Agent-Endpunkte offen (abwärtskompatibel zu v1.x-Agenten).
+  Agent-Endpunkte offen (abwärtskompatibel zu v1.x-Agenten). Abschalten: Token mit
+  `PUT /api/v2/admin/settings` und `{"_clear": ["agent_token"]}` leeren (ein leerer
+  String behält das Token, siehe 5.3).
 - Der Agent schickt das Token als `X-Agent-Token: <token>` **oder**
   `Authorization: Bearer <token>`. Falsch/fehlend → **401**.
 - Geschützt: `POST /api/report`, `GET /api/v2/agent/commands`,
@@ -92,8 +94,8 @@ Der Bridge-Webhook prüft laut Vertrag ein eigenes Token (`bridge_webhook_token`
 
 ## 3. Endpunkt-Übersicht
 
-Spalte **Paket**: **B1** = in der Basis umgesetzt; P2/P3/P4/P7 = liefert heute 501
-und wird von diesem Paket gefüllt. Spalte **Schutz**: Admin, Agent (Token, falls
+Spalte **Paket**: **B1** = in der Basis umgesetzt; P2–P7 = vom jeweiligen Paket
+umgesetzt (die 501-Platzhalter greifen nur noch, wenn ein Paket-Modul fehlt). Spalte **Schutz**: Admin, Agent (Token, falls
 gesetzt) oder offen.
 
 ### Ingest und Befehlskanal (`nc/api/ingest.py`)
@@ -137,7 +139,7 @@ die neue Einstellungen-Seite fertig hat.
 | Methode | Pfad (v2) | v1-Alias | Schutz | Paket | Antwort |
 |---|---|---|---|---|---|
 | GET | `/api/v2/admin/settings` | `/api/settings` | Admin | B1 | dict aller Einstellungen, Geheimnisse als `true/false` |
-| PUT | `/api/v2/admin/settings` | `/api/settings` | Admin | B1 | wie GET, oder 422 `SettingsErrorOut` |
+| PUT | `/api/v2/admin/settings` | `/api/settings` | Admin | B1 | wie GET, oder 422 `SettingsErrorOut`; `_clear` leert Geheimnisse |
 | GET | `/api/v2/admin/settings/defaults` | `/api/settings/defaults` | offen | B1 | Empfehlungen ohne Geheimnisse |
 | GET | `/api/v2/admin/settings/schema` | – | offen | B1 | `{"groups": {...}, "settings": [...]}` |
 | GET | `/api/v2/admin/settings/export` | `/api/settings/export` | Admin | B1 | Sicherung inkl. Klartext-Geheimnissen |
@@ -149,14 +151,14 @@ die neue Einstellungen-Seite fertig hat.
 | PUT | `/api/v2/admin/password` | `/api/admin/password` | Admin | B1 | `ResultOut` |
 | GET | `/api/v2/admin/loops` | – | Admin | B1 | `list[LoopStatus]` |
 | POST | `/api/v2/admin/test/mail` | `/api/settings/mail/test` | Admin | B1 | `ResultOut` |
-| POST | `/api/v2/admin/test/unifi` | `/api/settings/unifi/test` | Admin | B1 | `ResultOut` |
+| POST | `/api/v2/admin/test/unifi` | `/api/settings/unifi/test` | Admin | B1 | `UnifiTestOut` (`ResultOut` + `legacy`, `integration`) |
 
-### Vertrags-Endpunkte der Pakete (`nc/api/_contract.py`, heute 501)
+### Vertrags-Endpunkte der Pakete (`nc/api/_contract.py`, umgesetzt)
 
 | Methode | Pfad | Schutz | Paket | Antwort bei Erfolg |
 |---|---|---|---|---|
 | GET | `/api/v2/overview` | offen | P3 | `OverviewOut` |
-| GET | `/api/v2/incidents?range=&status=open\|closed` | offen | P3 | `IncidentListOut` |
+| GET | `/api/v2/incidents?range=&status=open\|closed&limit=` | offen | P3 | `IncidentListOut` |
 | GET | `/api/v2/incidents/{incident_id}` | offen | P3 | `IncidentDetailOut` |
 | POST | `/api/v2/mark` | offen | P3 | `MarkOut` |
 | GET | `/api/v2/patterns?range=` | offen | P3 | `PatternsOut` |
@@ -168,6 +170,17 @@ die neue Einstellungen-Seite fertig hat.
 | GET | `/api/v2/lan/throughput/{device_mac}?range=` | offen | P2 | `LanThroughputOut` |
 | POST | `/api/v2/bridge/webhook` | Token (P4) | P4 | `StatusOut` |
 | GET | `/api/v2/home-health` | offen | P4 | `HomeHealthOut` |
+
+### Ergänzungen der Pakete (nicht in `_contract.py`)
+
+| Methode | Pfad | Schutz | Paket | Antwort |
+|---|---|---|---|---|
+| GET | `/api/v2/bridge/status` | offen | P4 | siehe 5.7 |
+| POST | `/api/v2/bridge/test` | Admin | P4 | siehe 5.7 |
+| GET | `/api/v2/notify/status` | Admin | P5 | siehe 5.8 |
+| GET | `/api/v2/notify/log?limit=&channel=` | Admin | P5 | siehe 5.8 |
+| POST | `/api/v2/notify/test` | Admin | P5 | `ResultOut` |
+| POST | `/api/v2/notify/mqtt/publish` | Admin | P5 | `ResultOut` |
 
 Ein Paket füllt einen Endpunkt, indem es ihn in seiner eigenen Router-Datei mit
 **derselben Methode und demselben Pfad** anlegt und das Modell aus `models.py` als
@@ -198,9 +211,16 @@ Der Agent baut nie eine eingehende Verbindung auf; er holt Aufträge ab.
      `"command_id": <id>`. Der Server speichert die Traceroute und schließt den
      Auftrag mit `result = {"traceroute_id": <neue id>}`.
 
-`payload` hat im Vertrag kein festes Schema (`dict`). Was ein `traceroute`- oder
-`measure_now`-Auftrag darin erwartet, legen P1 (Agent) und der Auftraggeber (P3)
-gemeinsam fest und dokumentieren es hier per „Änderungswunsch Basis“.
+`payload` ist im Modell ein freies `dict`; festgelegt sind diese Inhalte (alle Felder
+optional, unbekannte Felder ignoriert der Agent):
+
+| `kind` | `payload` | Wer legt an | Was der Agent tut | Ergebnis |
+|---|---|---|---|---|
+| `traceroute` | `{"target": "<Host/IP>", "trigger": "mark" \| "anomaly"}` | P3: Marker (`mark`), neuer Störungsfall (`anomaly`, je Gerät höchstens alle 15 min, Schalter `traceroute_auto`); Admin/Skript über `POST /api/v2/agent/commands` | Traceroute zu `target`; ohne `target` zum ersten Internet-Ziel des Agenten. Ungültiges Ziel → Ergebnis `{"ok": false, "error": "Ungültiges Ziel"}` | `POST /api/v2/traceroute` mit `"trigger": "command"` und `"command_id"`; der Server schließt den Auftrag mit `{"traceroute_id": <id>}` |
+| `measure_now` | `{}` bzw. `{"trigger": "mark"}` | P3: Marker | sofort einen Messdurchlauf starten (Report wie sonst) | `POST /api/v2/agent/commands/{id}/result` mit `{"ok": <Report angekommen>, "report_ts", "events", "measurements"}` (Anzahl Ereignisse/Messungen des Durchlaufs, siehe `agent/README.md`) |
+
+Unbekannte `kind`-Werte beantwortet der Agent mit `{"ok": false, "error": "Unbekannter Auftrag '<kind>'"}`.
+`trigger` dient nur der Anzeige („Marker“, „Auffälligkeit“) und wird nicht ausgewertet.
 
 ---
 
@@ -213,7 +233,9 @@ gemeinsam fest und dokumentieren es hier per „Änderungswunsch Basis“.
 Abwärtskompatibel zu v1.x-Agenten; alle WLAN-Felder ab 2.0 sind optional.
 
 Verhalten:
-- `ts` weiter als 300 s in der Zukunft, `≤ 0` oder fehlend → Serverzeit.
+- `device_name`, `floor` und `ts` sind Pflichtfelder; `ts` weiter als 300 s in der
+  Zukunft oder `≤ 0` → Serverzeit. Je Messung sind `target_label`, `target_ip`, `sent`,
+  `received` Pflicht.
 - Je Messung eine Zeile in `measurements`; `received` wird auf `sent` gekappt,
   `loss_percent` berechnet der Server. Die WLAN-Felder werden an jede Messzeile
   gehängt.
@@ -371,6 +393,19 @@ Alle Kategorien, Severities, Bereiche und Quellen aus `ncommon/categories.py`
 }
 ```
 
+Kategorien seit P10 (Paket A1):
+
+| Kategorie | Label | Bereich | Schalter | Herkunft |
+|---|---|---|---|---|
+| `internet_ping_timeout` | Internet-Ping: Ausfall | `internet` | `monitor_ping` | Dauerping des Servers zum festen Internet-Ziel |
+| `internet_ping_latency` | Internet-Ping: Latenz | `internet` | `monitor_ping` | dto., Latenzspitze (`detail.rtt_ms`) |
+| `port_speed` | Link-Geschwindigkeit gefallen | `lan` | `monitor_ports` | Infrastruktur-Port, z. B. 1000 → 100 Mbit/s (`detail.port_idx`, `from_mbps`, `to_mbps`, `uplink`) |
+
+`ping_timeout`/`ping_latency` meldet der Dauerping nur noch für das Gateway.
+Ältere Ereignisse (vor dem Update) können das Internet-Ziel noch unter
+`ping_*` tragen (Text „Dauerping zu Internet (…)“). Den Geschwindigkeitsabfall
+meldete P2 vorher als `port_errors` mit `detail.kind = "speed_drop"`.
+
 ### 5.3 Admin
 
 - **Einstellungen lesen/schreiben:** `PUT` nimmt ein Teil-Objekt. Jeder bekannte
@@ -378,6 +413,22 @@ Alle Kategorien, Severities, Bereiche und Quellen aus `ncommon/categories.py`
   unbekannte Schlüssel werden ignoriert. `null` oder `""` bedeutet „nicht ändern“
   (leere Eingabe überschreibt weder Empfehlung noch Passwort). Geheimnisse
   (`secret=True`) erscheinen in Antworten nur als `true/false`.
+- **Geheimnisse leeren (`_clear`):** Weil `""` „behalten“ heißt, wird ein Geheimnis
+  ausdrücklich entfernt:
+
+  ```json
+  {"theme": "hell", "_clear": ["agent_token", "unifi_api_key"]}
+  ```
+
+  Erlaubt sind nur Geheimnis-Schlüssel (`secret=True` im Schema: `unifi_password`,
+  `unifi_api_key`, `bridge_webhook_token`, `notify_ntfy_token`,
+  `notify_telegram_bot_token`, `notify_gotify_token`, `mail_password`, `mqtt_password`,
+  `agent_token`). Ein anderer oder unbekannter Schlüssel, ein Schlüssel, der im selben
+  Aufruf zugleich einen neuen Wert bekommt, oder ein ungültiger anderer Wert → 422,
+  es wird nichts gespeichert. Der geleerte Schlüssel folgt danach wieder der
+  Empfehlung (leer); ein geleertes `agent_token` schaltet den Agent-Schutz ab. Das
+  Admin-Passwort ist kein Setting: es wird über `PUT …/password` mit leerem Passwort
+  entfernt.
 - **`settings/schema`** liefert `{"groups": {key: label}, "settings": [{key, type,
   default, group, label, secret, threshold, advanced, choices, min, max, unit, help}]}`;
   bei Geheimnissen ist `default` immer `false`. Grundlage der neuen
@@ -393,6 +444,22 @@ Alle Kategorien, Severities, Bereiche und Quellen aus `ncommon/categories.py`
 - **`test/mail`**, **`test/unifi`**: Verbindungstest mit den übergebenen (sonst
   gespeicherten) Werten. Gespeicherte Passwörter gehen nur an den gespeicherten
   Server/Nutzer. UniFi-Test höchstens alle 30 s.
+- **`test/unifi`** prüft getrennt die alte API (Login mit `unifi_username`/`unifi_password`)
+  und, wenn ein API-Key vorliegt (`unifi_api_key` im Body oder gespeichert – der
+  gespeicherte nur für die gespeicherte Controller-URL), die Integration API
+  (`IntegrationClient.get_devices()`). Fehlen die Zugangsdaten eines Teils, ist er
+  `skipped`. `success` = alle geprüften Teile erfolgreich und mindestens einer geprüft.
+
+  ```json
+  {
+    "success": false,
+    "message": "Alte API: Verbindung erfolgreich, 7 Gerät(e) gefunden. · API-Key: Integration API fehlgeschlagen: API-Key abgelehnt (HTTP 401) …",
+    "legacy": {"success": true, "message": "Verbindung erfolgreich, 7 Gerät(e) gefunden.", "skipped": false},
+    "integration": {"success": false, "message": "Integration API fehlgeschlagen: …", "skipped": false}
+  }
+  ```
+
+  Bei der 30-s-Sperre sind `legacy` und `integration` `null`.
 
 ### 5.4 Übersicht und Störungen (P3)
 
@@ -440,8 +507,20 @@ Alle Kategorien, Severities, Bereiche und Quellen aus `ncommon/categories.py`
 
 #### `GET /api/v2/incidents?range=&status=`
 
-`IncidentListOut` = `{"items": [IncidentSummary, ...], "total": n}`. `status` optional
-`open` | `closed`.
+`IncidentListOut` = `{"items": [IncidentSummary, ...], "total": n}`, neueste zuerst.
+Query: `range` (Standard `24h`), `status` optional `open` | `closed` (sonst 422),
+`limit` 1–1000 (Standard 200); `total` = Anzahl der gelieferten Einträge.
+
+`IncidentSummary.level` (`ok` | `warning` | `critical`, Ergänzung P10): geschlossen →
+`ok`; offen → Stufe des Befunds (`scope.level` bzw. `scope.severity`, sonst `warning`),
+`critical`, sobald dem Fall ein kritisches Ereignis zugeordnet ist; ein kritischer
+Befund mit Sicherheit unter 0,6 („Möglicherweise“) bleibt `warning`. Gilt auch für
+`OverviewOut.open_incidents` und `IncidentDetailOut`.
+
+Die Schwellen der Störungsfälle sind Einstellungen: `diagnosis_min_confidence`
+(Standard 0,4, ab hier wird ein Fall geöffnet) und `incident_close_after_seconds`
+(Standard 600, so lange muss der Befund fehlen, bis der Fall schließt; Marker-Fälle
+mindestens 900 s).
 
 #### `GET /api/v2/incidents/{incident_id}`
 
@@ -497,11 +576,24 @@ Marker „Jetzt ruckelt es“ mit Analyse-Schnappschuss. Body `MarkIn`:
 }
 ```
 
-`commands` = IDs der angestoßenen Agent-Aufträge (z. B. Traceroute).
+`commands` = IDs der angestoßenen Agent-Aufträge. Je Ziel-Agent entstehen zwei
+Aufträge: `measure_now` mit `{"trigger": "mark"}` und `traceroute` mit
+`{"target": <schlechtestes Internet-Ziel des Agenten bzw. ping_target_internet>, "trigger": "mark"}`
+(ohne Cooldown). Ziel-Agenten:
+
+- `device_name` ist ein bekannter Agent → nur dieser (ist er gerade still, liegen die
+  Aufträge bereit, bis er meldet oder sie nach 600 s verfallen);
+- kein `device_name` → die aktiven Agenten, auffällige zuerst, höchstens 5;
+- unbekannter `device_name` → dieser Name **und** die aktiven Agenten (meist ein
+  neuer Agent, der den Marker selbst setzt).
+
+Der Agent wertet nur aus, ob `commands` leer ist: leer (oder älterer Server) → er
+misst die Traceroute selbst (Auslöser `manual`); sonst holt er die Aufträge mit dem
+nächsten Report ab.
 
 #### `GET /api/v2/patterns?range=`
 
-`PatternsOut`: `range`, `heatmap` (`HeatmapOut`: `days`, `cells[Wochentag Mo=0][Stunde 0..23]`,
+Query: `range` (Standard **`7d`**). `PatternsOut`: `range`, `heatmap` (`HeatmapOut`: `days`, `cells[Wochentag Mo=0][Stunde 0..23]`,
 `total`, `max`), `patterns` (`PatternItem`: `text`, `weekdays`, `hour_from`,
 `hour_to`, `floor`, `band`, `category`, `occurrences`, `confidence`).
 
@@ -586,6 +678,15 @@ Query: `range` (Standard `24h`), `scope` = `uplinks` (Standard, nur Geräte-Upli
 Geräts. `history` höchstens 120 Punkte. Auslastung = `max(rx_bps, tx_bps) / (link_mbps · 10⁶) · 100`
 (siehe `repo_lan_throughput.utilization_pct`); ohne `link_mbps` ist
 `utilization_pct = null`. Ampel nach `lan_util_warn_pct` / `lan_util_crit_pct`.
+
+- **Sortierung:** Geräte nach Name (ohne Name nach MAC, Groß-/Kleinschreibung egal),
+  je Gerät zuerst der Uplink (`port_idx: null`), dann die Ports aufsteigend.
+- **Veraltete Werte:** Gilt ein Wert als veraltet (älter als
+  `max(120 s, 4 × unifi_poll_interval_seconds)`), bleiben **Uplinks** mit ihren
+  letzten Werten in der Liste, aber mit `level: "unknown"`; **Ports** fallen ganz weg
+  (nicht mehr aktiv, getrennt oder Gerät weg).
+- `source` = `none`, wenn es keine Werte gibt.
+- Beim Gerät-Endpunkt: unbekannte MAC ohne Werte → 404.
 
 ```json
 {
@@ -704,6 +805,37 @@ Speichert nichts. Antwort `{"ok": true, "message": "...", "wan": "WAN1",
 "values": {up, latency_ms, down_bps, up_bps, loss_percent, jitter_ms}}` bzw.
 `{"ok": false, "message": "Nicht erreichbar (ConnectError)"}`.
 
+### 5.8 Benachrichtigungen (P5)
+
+Alle Endpunkte nur für Admins (`require_admin`).
+
+- **`GET /api/v2/notify/status`** – `channels` (je Kanal `channel`, `label`,
+  `configured`, `last_sent_ts`, `last_error`, `last_error_ts`), `min_severity`,
+  `bundle_minutes`, `quiet_hours` (`start`, `end`, `valid`, `active_now`,
+  `critical_passes` = `notify_quiet_critical`), `dashboard_url` (Link-Basis oder
+  `null`), `dispatcher` (`pending`, `quiet_now`, `last_flush_ts`,
+  `open_incidents_notified`), `mqtt` (`last_ok_ts`, `last_error`, `discovery_sent`), `ts`.
+- **`GET /api/v2/notify/log?limit=&channel=`** – Versandprotokoll (`notify_log`),
+  neueste zuerst, `limit` 1–1000 (Standard 100); `status`: `sent` | `failed` | `suppressed`.
+- **`POST /api/v2/notify/test`** – `{"channel": "ntfy" | "telegram" | "gotify" | "webhook" | "mail" | "mqtt", …ungespeicherte Einstellungen}`.
+  Der Ein-Schalter muss nicht gespeichert sein. Ändert der Body die Zieladresse eines
+  Kanals, wird das gespeicherte Geheimnis nicht mitgeschickt. Antwort `ResultOut`.
+- **`POST /api/v2/notify/mqtt/publish`** – Zustand und Home-Assistant-Discovery sofort
+  an den Broker (Body wie beim Test, ohne `channel`). Antwort `ResultOut`.
+
+Verhalten des Versands (Einstellungen der Gruppe `notify`):
+
+- `notify_quiet_critical` (Standard `true`): In der Ruhezeit gehen **kritische**
+  Meldungen (kritische Ereignisse, kritische Störungsfälle) sofort raus, mit dem Hinweis
+  „trotz Ruhezeit“; alles andere kommt nach der Ruhezeit als Zusammenfassung. `false` =
+  die Ruhezeit hält alles zurück.
+- `notify_dashboard_url` (z. B. `http://192.168.1.10:8000`, leer = kein Link; nur
+  `http(s)://`): Jede Nachricht endet mit `Dashboard: <url>/` bzw. bei einem Störungsfall
+  `<url>/#/incidents/<id>`. ntfy bekommt den Link als `click`, Gotify als
+  `extras.client::notification.click.url`, der Webhook (und MQTT `…/notification`) als Feld `url`.
+- `mqtt_interval_seconds` (Standard 60, 10–3600): Takt, in dem der Zustand an
+  `<prefix>/state` geht.
+
 ---
 
 ## 6. Modell-Index (`server/nc/api/models.py`)
@@ -711,6 +843,7 @@ Speichert nichts. Antwort `{"ok": true, "message": "...", "wan": "WAN1",
 | Bereich | Modelle |
 |---|---|
 | Allgemein | `NotImplementedOut`, `StatusOut`, `ResultOut`, `EventOut`, `EventWithRelatedOut` |
+| Admin | `UnifiTestPart`, `UnifiTestOut` |
 | Ingest | `MeasurementIn`, `EventIn`, `ReportIn`, `ReportOut`, `AgentCommand`, `AgentCommandsOut`, `AgentCommandCreateIn`, `AgentCommandCreateOut`, `AgentCommandResultIn`, `TracerouteHop`, `TracerouteIn`, `TracerouteOut`, `TracerouteCreatedOut` |
 | Übersicht/Störungen (P3) | `Evidence`, `Diagnosis`, `AreaHealth`, `IncidentSummary`, `FloorTile`, `OverviewOut`, `IncidentListOut`, `IncidentDetailOut`, `MarkIn`, `MarkOut` |
 | Geräte (P7) | `ClientSummary`, `ClientListOut`, `ClientSample`, `RoamEntry`, `LatencyBucket`, `LatencyDistributionOut`, `ClientDetailOut` |

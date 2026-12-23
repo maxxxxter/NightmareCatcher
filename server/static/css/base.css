@@ -19,7 +19,7 @@ a { color: var(--c-accent); }
 a:hover { text-decoration-thickness: 2px; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
-code, kbd, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.95em; }
+code, kbd, pre { font-family: var(--font-mono); font-size: 0.95em; }
 hr { border: 0; border-top: 1px solid var(--c-border); margin: 12px 0; }
 img, svg, canvas { display: block; max-width: 100%; }
 [hidden] { display: none !important; }
@@ -32,6 +32,7 @@ img, svg, canvas { display: block; max-width: 100%; }
   border-radius: var(--radius-control);
 }
 
+.mono { font-family: var(--font-mono); font-size: 0.95em; letter-spacing: 0; }
 .muted { color: var(--c-muted); }
 .num { font-variant-numeric: tabular-nums; }
 .nowrap { white-space: nowrap; }

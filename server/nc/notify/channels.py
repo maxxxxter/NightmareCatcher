@@ -29,6 +29,7 @@ class Message:
     incident_id: int | None = None
     events: list[dict] = field(default_factory=list)
     ts: float = field(default_factory=time.time)
+    url: str | None = None                     # Link aufs Dashboard (notify_dashboard_url), steht auch im Text
 
     @property
     def text(self) -> str:
@@ -63,6 +64,8 @@ def ntfy_send(s: dict, msg: Message) -> None:
         headers["Authorization"] = f"Bearer {s['notify_ntfy_token']}"
     payload = {"topic": s["notify_ntfy_topic"], "title": msg.title, "message": msg.body or msg.title,
                "priority": NTFY_PRIORITY.get(msg.severity, 3), "tags": NTFY_TAGS.get(msg.severity, [])}
+    if msg.url:
+        payload["click"] = msg.url             # Tippen auf die Meldung öffnet das Dashboard
     with _client() as c:
         _check(c.post(s["notify_ntfy_url"].rstrip("/") + "/", json=payload, headers=headers), "ntfy")
 
@@ -100,6 +103,8 @@ def gotify_configured(s: dict) -> bool:
 def gotify_send(s: dict, msg: Message) -> None:
     payload = {"title": msg.title, "message": msg.body or msg.title,
                "priority": GOTIFY_PRIORITY.get(msg.severity, 5)}
+    if msg.url:
+        payload["extras"] = {"client::notification": {"click": {"url": msg.url}}}
     with _client() as c:
         _check(c.post(s["notify_gotify_url"].rstrip("/") + "/message", json=payload,
                       headers={"X-Gotify-Key": s["notify_gotify_token"]}), "Gotify")
@@ -117,6 +122,7 @@ def webhook_payload(msg: Message) -> dict:
     return {
         "title": msg.title, "message": msg.body, "level": msg.severity, "content": msg.text, "text": msg.text,
         "source": "nightmarecatcher", "kind": msg.kind, "incident_id": msg.incident_id, "ts": msg.ts,
+        "url": msg.url,
         "events": [{k: e.get(k) for k in ("id", "ts", "severity", "category", "device_name", "floor", "message")}
                    for e in msg.events[:50]],
     }
@@ -134,7 +140,9 @@ def mail_configured(s: dict) -> bool:
 
 
 def mail_send(s: dict, msg: Message) -> None:
-    body = (msg.body or msg.title) + "\n\nWeitere Details im Dashboard der NightmareCatcher."
+    body = msg.body or msg.title
+    if not msg.url:
+        body += "\n\nWeitere Details im Dashboard der NightmareCatcher."
     mailer.send_mail(s, f"NightmareCatcher: {msg.title}", body)
 
 

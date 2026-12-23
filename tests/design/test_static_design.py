@@ -26,6 +26,7 @@ def test_tokens_css_matches_json(theme):
         var = "--c-" + key.replace("_", "-")
         assert re.search(r"%s:\s*%s;" % (re.escape(var), re.escape(value)), block), f"{theme}: {var} != {value}"
     assert f"--radius-card: {TOKENS['themes'][theme]['card_radius_px']}px;" in block
+    assert f"--font-mono: {TOKENS['themes'][theme]['font_family_mono']};" in block
 
 
 def test_light_scheme_fallback_is_hell():
@@ -70,9 +71,38 @@ def test_index_references_exist():
     assert 'type="module" src="/static/js/app.js"' in html
 
 
-def test_legacy_views_kept():
-    assert (STATIC / "settings.html").is_file()
-    assert (STATIC / "legacy.html").is_file()
+def test_legacy_views_removed():
+    """Alte Übersicht und alte Einstellungsseite sind entfernt, das Menü verweist nicht mehr darauf."""
+    assert not (STATIC / "settings.html").exists()
+    assert not (STATIC / "legacy.html").exists()
+    app_js = (STATIC / "js" / "app.js").read_text(encoding="utf-8")
+    assert "legacy.html" not in app_js and "Alte Einstellungen" not in app_js
+
+
+def test_settings_redirects_to_new_page(clients):
+    remote, _ = clients
+    r = remote.get("/settings", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"] == "/#/settings"
+
+
+def test_logo_and_favicon_are_app_icon(clients):
+    icon = (STATIC.parents[1] / "assets" / "icon" / "nightmarecatcher.svg").read_bytes()
+    assert (STATIC / "design" / "logo.svg").read_bytes() == icon
+    png = (STATIC.parents[1] / "assets" / "icon" / "png" / "nightmarecatcher-32.png").read_bytes()
+    assert (STATIC / "favicon-32.png").read_bytes() == png
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'rel="icon" href="/static/favicon-32.png"' in html
+    remote, _ = clients
+    r = remote.get("/favicon.ico")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+
+
+def test_ui_meta_theme_follows_setting(clients):
+    from nc.settings import store
+    remote, _ = clients
+    assert remote.get("/api/v2/meta/ui").json() == {"theme": "unifi"}
+    store.update({"theme": "radler"})
+    assert remote.get("/api/v2/meta/ui").json()["theme"] == "radler"
 
 
 @pytest.mark.parametrize("page", PAGES)
@@ -114,3 +144,21 @@ def test_fixture_files_are_json():
     for f in (STATIC / "dev" / "fixtures").glob("*.json"):
         data = json.loads(f.read_text(encoding="utf-8"))
         assert all(k.startswith("/api/") for k in data), f.name
+
+
+def test_fallback_categories_cover_backend():
+    """format.js kennt alle Kategorien aus ncommon.categories als Rückfall (ohne geladenes /meta/categories)."""
+    from ncommon.categories import CATEGORIES
+    src = (STATIC / "js" / "core" / "format.js").read_text(encoding="utf-8")
+    block = re.search(r"const FALLBACK_CATEGORIES = \{(.*?)\n\};", src, re.S).group(1)
+    keys = set(re.findall(r"(\w+):\s*'", block))
+    assert set(CATEGORIES) <= keys, set(CATEGORIES) - keys
+    for k in ("internet_ping_timeout", "internet_ping_latency", "port_speed", "wifi_signal"):
+        assert k in keys
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node nicht installiert")
+def test_core_js_node():
+    r = subprocess.run([shutil.which("node"), "--test", str(Path(__file__).with_name("core.test.mjs"))],
+                       capture_output=True, text=True, cwd=STATIC.parents[1], check=False)
+    assert r.returncode == 0, r.stdout + r.stderr

@@ -48,7 +48,7 @@ def process_snapshot(snap: adapter.Snapshot, s: dict, now: float) -> None:
     if snap.clients is not None:
         _step("clients", unifi_clients.process_clients, snap.clients, names, s, now)
         if s["monitor_wifi"]:
-            _step("roaming", unifi_wifi.check_roaming, snap.clients, names, s, now)
+            _step("roaming", unifi_wifi.check_roaming, snap.clients, names, s, now, unifi_devices.ap_macs())
     _step("topology", unifi_clients.update_topology, snap.devices, snap.clients, now)
     _step("lan_throughput", lan_throughput.process, snap.devices, s, now, snap.source, repo_unifi.floor_map())
 

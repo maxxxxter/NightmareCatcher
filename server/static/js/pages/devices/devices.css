@@ -1,6 +1,6 @@
 /* Seite „Geräte“ (P7). Nur Tokens, Präfix .pg-devices- */
 
-.pg-devices-mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.95em; letter-spacing: 0; }
+.pg-devices-mono { font-family: var(--font-mono); font-size: 0.95em; letter-spacing: 0; }
 
 /* Stufenfarben für Werte in Tabellen und Listen */
 .pg-devices-lvl--ok { color: var(--c-text); }

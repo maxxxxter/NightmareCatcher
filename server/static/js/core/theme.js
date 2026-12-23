@@ -1,7 +1,13 @@
 // Theme-Wahl (B2): unifi (Standard), hell, radler.
-// Gewähltes Theme steht in localStorage und als data-theme auf <html>.
-// Ohne Wahl: Systemschema hell → „hell“ (per CSS), sonst „unifi“.
-// Änderungen lösen das Ereignis 'nc-theme' auf window aus (Diagramme zeichnen neu).
+//
+// Reihenfolge, welches Theme gilt:
+//   1. Vorschau (previewTheme, z. B. in den Einstellungen vor dem Speichern, nicht gespeichert)
+//   2. eigene Wahl dieses Browsers (Menü oben links, localStorage „nc-theme“)
+//   3. Server-Einstellung „theme“ (GET /api/v2/meta/ui, zwischengespeichert in „nc-theme-server“,
+//      damit index.html sie schon vor dem ersten Zeichnen setzen kann)
+//   4. ohne alles: Systemschema hell → „hell“ (per CSS), sonst „unifi“
+// Das aktive Theme steht als data-theme auf <html>. Änderungen lösen das Ereignis
+// 'nc-theme' auf window aus (Diagramme zeichnen neu).
 
 export const THEMES = [
   { id: 'unifi', label: 'UniFi' },
@@ -9,34 +15,63 @@ export const THEMES = [
   { id: 'radler', label: 'Radler Labs' },
 ];
 const KEY = 'nc-theme';
+const SERVER_KEY = 'nc-theme-server';
 const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+let preview = null;
 
-function stored() {
-  try { return localStorage.getItem(KEY); } catch { return null; }
+const valid = (t) => THEMES.some(x => x.id === t);
+function read(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function write(key, value) {
+  try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch { /* privater Modus */ }
 }
 
-/** Gewähltes Theme oder null (= automatisch). */
+/** Eigene Wahl dieses Browsers oder null (= Server-Einstellung). */
 export function getChosenTheme() {
-  const t = stored();
-  return THEMES.some(x => x.id === t) ? t : null;
+  const t = read(KEY);
+  return valid(t) ? t : null;
+}
+
+/** Theme aus den Server-Einstellungen (zuletzt bekannt) oder null. */
+export function getServerTheme() {
+  const t = read(SERVER_KEY);
+  return valid(t) ? t : null;
+}
+
+function effectiveAttr() {
+  return preview || getChosenTheme() || getServerTheme();
 }
 
 /** Tatsächlich aktives Theme. */
 export function getTheme() {
-  return getChosenTheme() || (media && media.matches ? 'hell' : 'unifi');
+  return effectiveAttr() || (media && media.matches ? 'hell' : 'unifi');
 }
 
-/** id: 'unifi' | 'hell' | 'radler' | null (automatisch). */
+/** Eigene Wahl dieses Browsers: 'unifi' | 'hell' | 'radler' | null (= Server-Einstellung folgen). */
 export function setTheme(id) {
-  try {
-    if (id && THEMES.some(x => x.id === id)) localStorage.setItem(KEY, id);
-    else localStorage.removeItem(KEY);
-  } catch { /* privater Modus */ }
+  write(KEY, valid(id) ? id : null);
+  applyTheme();
+}
+
+/** Server-Einstellung übernehmen (Standard für Browser ohne eigene Wahl). */
+export function setServerTheme(id) {
+  const next = valid(id) ? id : null;
+  if (next === getServerTheme()) return;
+  write(SERVER_KEY, next);
+  applyTheme();
+}
+
+/** Vorschau ohne zu speichern; null beendet die Vorschau. */
+export function previewTheme(id) {
+  const next = valid(id) ? id : null;
+  if (next === preview) return;
+  preview = next;
   applyTheme();
 }
 
 export function applyTheme() {
-  const t = getChosenTheme();
+  const t = effectiveAttr();
   if (t) document.documentElement.setAttribute('data-theme', t);
   else document.documentElement.removeAttribute('data-theme');
   window.dispatchEvent(new CustomEvent('nc-theme', { detail: { theme: getTheme() } }));
@@ -50,6 +85,6 @@ export function onThemeChange(fn) {
 }
 
 if (media) {
-  const h = () => { if (!getChosenTheme()) applyTheme(); };
+  const h = () => { if (!effectiveAttr()) applyTheme(); };
   if (media.addEventListener) media.addEventListener('change', h); else media.addListener(h);
 }
