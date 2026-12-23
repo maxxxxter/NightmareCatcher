@@ -615,8 +615,18 @@ Gleiches Schema (`LanThroughputOut`), alle aktiven Ports dieses Geräts plus Upl
 #### `POST /api/v2/bridge/webhook`
 
 Empfängt den Webhook des Speed-Monitors. Geschützt durch das Token aus der
-Einstellung `bridge_webhook_token` (wie es übertragen wird, legt P4 fest und
-ergänzt es hier). Body `BridgeWebhookIn`, zusätzliche Felder sind erlaubt:
+Einstellung `bridge_webhook_token`. Das Token geht auf **eine** dieser Arten mit:
+
+1. Header `X-NC-Token: <token>` (empfohlen)
+2. Header `Authorization: Bearer <token>`
+3. Query `?token=<token>`, z. B. `http://<nc-server>:8000/api/v2/bridge/webhook?token=<token>`
+   (für Absender, bei denen sich nur die URL einstellen lässt)
+
+Antworten: ohne gesetztes Token `403` (Empfang aus), falsches/fehlendes Token
+`401`, nach 10 Fehlversuchen in 5 min `429` (Header `Retry-After`), Body kein
+JSON-Objekt `422`, Body über 64 KB `413`.
+
+Body `BridgeWebhookIn`, zusätzliche Felder sind erlaubt:
 
 ```json
 {
@@ -631,9 +641,27 @@ ergänzt es hier). Body `BridgeWebhookIn`, zusätzliche Felder sind erlaubt:
 
 Antwort `StatusOut`: `{"status": "ok"}`
 
+Verarbeitung: Ereignis `bridge_alert` (Quelle `bridge`, Bereich Internet-Kontext),
+Stufe aus `level` (`critical|crit|error|alarm|alert|fatal|down` → critical,
+`warning|warn` → warning, sonst info). Gleiche Meldung (WAN + Titel) höchstens
+einmal je 60 s. Nennt die Meldung eindeutig einen Ausfall bzw. dessen Ende
+(`content.up`/`wan_up`/`online` als bool oder 0/1, sonst Stichwörter wie
+„ausgefallen“, „offline“, „down“ bzw. „wieder online“, „restored“), schreibt der
+Server zusätzlich `wan_context` mit `source="webhook"` und `up`.
+
 #### `GET /api/v2/home-health`
 
-Ampel „Heimnetz“ für den Speed-Monitor.
+Ampel „Heimnetz“ für den Speed-Monitor. Offen (kein Token, nur lesend), damit
+der Speed-Monitor sie ohne Einrichtung abfragen kann; Abfrage alle 30–60 s genügt.
+
+Zählt **nur drinnen**: offene Störungsfälle (außer `scope.area == "internet"`;
+Stufe aus `scope.level`, sonst warning), Ereignisse der letzten 15 min mit
+warning/critical (ohne Bereich `internet`, ohne Quelle `bridge`, ohne den
+Internet-Dauerping, Überwachungs-Schalter beachtet), Gateway-CPU/-Speicher/-Temperatur,
+UniFi-Geräte offline. So meldet der Speed-Monitor seine eigene WAN-Störung nicht
+als „Heimnetz rot“ zurück. `level` = `unknown`, solange keine Daten aus dem
+Heimnetz vorliegen. `reasons` höchstens 6, `incidents` höchstens 5 (neueste zuerst),
+`open_incidents` ist die Gesamtzahl.
 
 ```json
 {
@@ -647,6 +675,34 @@ Ampel „Heimnetz“ für den Speed-Monitor.
   "version": "v2.0.0-dev"
 }
 ```
+
+#### `GET /api/v2/bridge/status` (Ergänzung P4)
+
+Zustand der Brücke für Einstellungen und Übersicht (offen, enthält kein Token):
+
+```json
+{
+  "enabled": true, "prom_configured": true, "webhook_token_set": true,
+  "prometheus": {"last_ok_ts": 1766500090.0, "last_attempt_ts": 1766500090.0,
+                 "last_error": null, "consecutive_failures": 0, "wan": "WAN1"},
+  "wan_context": {"ts": 1766500090.0, "source": "speed_monitor", "up": true,
+                  "latency_ms": 12.5, "down_bps": 950000000.0, "up_bps": 48000000.0,
+                  "loss_percent": 0.0, "jitter_ms": 1.3, "up_source": "speed_monitor", "age_s": 10.0},
+  "ts": 1766500100.0
+}
+```
+
+`wan_context` ist der beste verfügbare Internet-Kontext (`nc.bridge.context.current()`):
+Speed-Monitor, wenn jünger als 3 Abruf-Intervalle (mind. 120 s), sonst die
+Gateway-Grundabfrage (`unifi_gateway`, jünger als 10 min), sonst `null`. Ein
+neuerer Webhook-Eintrag überschreibt nur `up` (`up_source = "webhook"`).
+
+#### `POST /api/v2/bridge/test` (Ergänzung P4, Admin)
+
+Body `{"url": "http://192.168.1.20:9877/metrics"}` (leer = gespeicherte Adresse).
+Speichert nichts. Antwort `{"ok": true, "message": "...", "wan": "WAN1",
+"values": {up, latency_ms, down_bps, up_bps, loss_percent, jitter_ms}}` bzw.
+`{"ok": false, "message": "Nicht erreichbar (ConnectError)"}`.
 
 ---
 
