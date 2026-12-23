@@ -82,5 +82,23 @@ def test_ping_record_emits_and_buffers(nc_db):
     ping.record(targets, [None, 300.0], s, 1000.0)
     assert state.ping_samples["Gateway"].last()["rtt"] is None
     cats = {e["category"] for e in repo_events.since(0)}
-    assert cats == {"ping_timeout", "ping_latency"}
+    assert cats == {"ping_timeout", "internet_ping_latency"}
     assert repo_ping.raw("Internet", 0)[0]["rtt_ms"] == 300.0
+
+
+def test_ping_record_internet_and_watch_categories(nc_db):
+    """Gateway: ping_*, Internet: internet_ping_* (Bereich internet), Wächter: watch_*."""
+    from ncommon.categories import CATEGORIES
+    from nc.collectors import ping
+    from nc.db import repo_events
+    s = dict(_settings(), watch_targets=[{"name": "NAS", "host": "192.168.1.5"}])
+    targets = ping.check_targets(s)
+    ping.record(targets, [300.0, None, None], s, 1000.0)
+    by_cat = {e["category"]: e for e in repo_events.since(0)}
+    assert set(by_cat) == {"ping_latency", "internet_ping_timeout", "watch_timeout"}
+    assert "zu Gateway" in by_cat["ping_latency"]["message"]
+    assert "zu Internet" in by_cat["internet_ping_timeout"]["message"]
+    assert by_cat["watch_timeout"]["device_name"] == "NAS"
+    assert CATEGORIES["internet_ping_timeout"]["area"] == "internet"
+    assert CATEGORIES["internet_ping_latency"]["toggle"] == "monitor_ping"
+    assert CATEGORIES["ping_timeout"]["area"] == "lan"

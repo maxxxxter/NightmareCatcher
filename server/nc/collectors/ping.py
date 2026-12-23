@@ -1,4 +1,10 @@
-"""Dauerping des Servers (Gateway, Internet-Referenz) und Geräte-Wächter (Ping oder TCP)."""
+"""Dauerping des Servers (Gateway, Internet-Referenz) und Geräte-Wächter (Ping oder TCP).
+
+Kategorien je Ziel (Feld ``categories`` in :func:`check_targets`):
+- Gateway:  ``ping_timeout`` / ``ping_latency`` (Bereich lan),
+- Internet: ``internet_ping_timeout`` / ``internet_ping_latency`` (Bereich internet),
+- Wächter:  ``watch_timeout`` / ``watch_latency``.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -23,10 +29,11 @@ def check_targets(s: dict) -> list[dict]:
     targets = [
         {"label": "Gateway", "host": s["ping_target_local"], "port": None,
          "warn": s["ping_local_warn_ms"], "crit": s["ping_local_crit_ms"],
-         "monitor_key": "monitor_ping", "kind": "ping"},
+         "monitor_key": "monitor_ping", "kind": "ping", "categories": ("ping_timeout", "ping_latency")},
         {"label": "Internet", "host": s["ping_target_internet"], "port": None,
          "warn": s["ping_internet_warn_ms"], "crit": s["ping_internet_crit_ms"],
-         "monitor_key": "monitor_ping", "kind": "ping"},
+         "monitor_key": "monitor_ping", "kind": "ping",
+         "categories": ("internet_ping_timeout", "internet_ping_latency")},
     ]
     for t in (s.get("watch_targets") or []):
         if not isinstance(t, dict):
@@ -43,6 +50,7 @@ def check_targets(s: dict) -> list[dict]:
             "label": str(t.get("name") or host).strip()[:40], "host": host, "port": port,
             "warn": s["watch_warn_ms"], "crit": s["watch_crit_ms"],
             "monitor_key": "monitor_watch", "kind": "tcp" if port else "ping",
+            "categories": ("watch_timeout", "watch_latency"),
         })
     return targets
 
@@ -67,14 +75,15 @@ def record(targets: list[dict], results: list[Optional[float]], s: dict, now: fl
             continue  # Messung läuft weiter, nur keine Ereignisse
         is_watch = t["monitor_key"] == "monitor_watch"
         device = label if is_watch else "Diagnose-Server"
+        cat_timeout, cat_latency = t["categories"]
         if rtt is None:
-            emit("server", "critical", "watch_timeout" if is_watch else "ping_timeout",
+            emit("server", "critical", cat_timeout,
                  f"{check_desc} zu {label} ({target_desc}): keine Antwort", device_name=device, ts=now,
                  cooldown_key=("srvping", label, "timeout"), cooldown=cooldown)
         else:
             level = grade(rtt, t["warn"], t["crit"])
             if level in ("warning", "critical"):
-                emit("server", level, "watch_latency" if is_watch else "ping_latency",
+                emit("server", level, cat_latency,
                      f"{check_desc} zu {label} ({target_desc}): Latenzspitze {rtt:.0f} ms (Warnung ab {t['warn']} ms)",
                      device_name=device, detail={"rtt_ms": rtt}, ts=now,
                      cooldown_key=("srvping", label, "latency"), cooldown=cooldown)
