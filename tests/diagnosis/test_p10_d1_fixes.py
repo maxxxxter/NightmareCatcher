@@ -165,3 +165,23 @@ def test_wan_outside_title_does_not_claim_home_ok_when_home_is_bad(diag):
     f = next(x for x in findings if x.cause_rule == "wan_outside")
     assert "Heimnetz unauffällig" not in f.title
     assert any("Heimnetz ebenfalls auffällig" in e.text for e in f.evidence)
+
+
+# --------------------------------------------------------------------------- 5. Server-Dauerping
+
+def test_server_ping_critical_only_after_three_timeouts_in_row(nc_db):
+    from nc.collectors import ping
+    from nc.db import repo_events
+    from nc.settings import store
+    s = store.get_all(mask_secrets=False)
+    targets = ping.check_targets(s)[:1]                 # Gateway
+    sev = lambda: [e["severity"] for e in repo_events.since(0) if e["category"] == "ping_timeout"]  # noqa: E731
+    ping.record(targets, [None], s, 1000.0)
+    assert sev() == []
+    ping.record(targets, [2.0], s, 1002.0)
+    ping.record(targets, [None], s, 1004.0)
+    assert sev() == []                                  # unterbrochen: wieder nur einer in Folge
+    ping.record(targets, [None], s, 1006.0)
+    assert sev() == ["warning"]
+    ping.record(targets, [None], s, 1008.0)
+    assert sorted(sev()) == ["critical", "warning"]
