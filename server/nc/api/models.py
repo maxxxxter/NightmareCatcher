@@ -201,6 +201,9 @@ class IncidentSummary(_Model):
     confidence: Optional[float] = None
     scope: dict = {}
     event_count: int = 0
+    level: Optional[Literal["ok", "warning", "critical"]] = Field(
+        default=None, description="Ampel des Falls: geschlossen ok, offen warning/critical (Befund, kritische "
+                                  "Ereignisse, Sicherheit)")
 
 
 class FloorTile(_Model):

@@ -8,8 +8,8 @@ def test_new_keys_in_schema(clients):
         "notify_quiet_critical": ("bool", True, "notify"),
         "notify_dashboard_url": ("str", "", "notify"),
         "mqtt_interval_seconds": ("int", 60, "mqtt"),
-        "diagnosis_min_confidence": ("float", 0.4, "diagnosis"),
-        "incident_close_after_seconds": ("int", 600, "diagnosis"),
+        "diagnosis_min_confidence": ("float", 0.4, "general"),
+        "incident_close_after_seconds": ("int", 600, "general"),
     }
     for key, (typ, default, group) in expected.items():
         s = specs[key]

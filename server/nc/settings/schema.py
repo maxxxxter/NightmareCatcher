@@ -72,6 +72,13 @@ SETTINGS: list[Setting] = [
       advanced=True, min=5, max=600, unit="s"),
     S("event_cooldown_seconds", "int", 300, "general", "Wiederholungssperre für Ereignisse", threshold=True,
       advanced=True, min=10, max=86400, unit="s"),
+    S("diagnosis_min_confidence", "float", 0.4, "general", "Störungsfall ab Sicherheit", threshold=True,
+      advanced=True, min=0.1, max=1.0,
+      help="Ab dieser Sicherheit (0,1-1,0) öffnet die Diagnose einen Störungsfall; höher = weniger, "
+           "aber sicherere Fälle"),
+    S("incident_close_after_seconds", "int", 600, "general", "Störungsfall schließen nach", threshold=True,
+      advanced=True, min=60, max=86400, unit="s",
+      help="So lange muss der Befund verschwunden sein, bis ein Störungsfall als behoben gilt"),
 
     # UniFi
     S("unifi_enabled", "bool", True, "unifi", "UniFi-Anbindung aktiv"),

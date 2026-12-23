@@ -35,8 +35,7 @@ def incidents(range: str = "24h", status: Optional[str] = None,  # noqa: A002
     if status not in (None, "", "open", "closed"):
         raise HTTPException(status_code=422, detail="status muss 'open' oder 'closed' sein")
     rows = repo_incidents.list_range(timerange.since(range), status=status or None, limit=limit)
-    counts = repo_incidents.event_counts([r["id"] for r in rows])
-    return {"items": [engine.incident_summary(r, counts) for r in rows], "total": len(rows)}
+    return {"items": engine.incident_summaries(rows), "total": len(rows)}
 
 
 @router.get("/api/v2/incidents/{incident_id}", response_model=IncidentDetailOut)

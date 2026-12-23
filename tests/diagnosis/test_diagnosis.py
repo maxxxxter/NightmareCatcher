@@ -346,3 +346,58 @@ def test_weekday_text():
     assert _weekday_text({0, 1, 2, 3}, 8) == "werktags morgens"
     assert _weekday_text({5, 6}, 15) == "am Wochenende nachmittags"
     assert _weekday_text({0, 2}, 2) == "Mo, Mi nachts"
+
+
+# --------------------------------------------------------------------------- P10-A2
+
+def test_api_mark_unknown_device_gets_own_and_active_commands(clients, diag):
+    """Unbekannter device_name (z. B. neuer Agent): eigene Aufträge plus die aktiven Agenten."""
+    remote, _ = clients
+    from nc.db import repo_agent_commands
+    measure("PC-A")
+    res = remote.post("/api/v2/mark", json={"device_name": "Neu-PC"}).json()
+    cmds = {c["id"]: c for c in repo_agent_commands.recent()}
+    assert sorted(res["commands"]) == sorted(cmds)
+    assert sorted((c["kind"], c["device_name"]) for c in cmds.values()) == [
+        ("measure_now", "Neu-PC"), ("measure_now", "PC-A"), ("traceroute", "Neu-PC"), ("traceroute", "PC-A")]
+    assert all(c["payload"] == {"trigger": "mark"} for c in cmds.values() if c["kind"] == "measure_now")
+    assert all(c["payload"]["trigger"] == "mark" and c["payload"]["target"]
+               for c in cmds.values() if c["kind"] == "traceroute")
+
+
+def test_incident_level(clients, diag):
+    remote, _ = clients
+    from nc.core.events import emit
+    from nc.db import repo_incidents
+    lvl = diag.incident_level
+    assert lvl({"status": "closed", "scope": {"level": "critical"}, "confidence": 0.9}) == "ok"
+    assert lvl({"status": "open", "scope": {}, "confidence": None}) == "warning"
+    assert lvl({"status": "open", "scope": {"level": "critical"}, "confidence": 0.8}) == "critical"
+    assert lvl({"status": "open", "scope": {"level": "critical"}, "confidence": 0.45}) == "warning"
+    assert lvl({"status": "open", "scope": {"level": "warning"}, "confidence": None}, True) == "critical"
+
+    warn = repo_incidents.open_incident("WLAN wackelt", "wifi", 0.7, {"level": "warning"})
+    crit = repo_incidents.open_incident("Marker", "user_marker", None, {"level": "warning"})
+    repo_incidents.attach_events(crit, [emit("agent", "critical", "disconnect", "weg", device_name="PC-A")])
+    done = repo_incidents.open_incident("Alt", "wan_outside", 0.9, {"level": "critical"})
+    repo_incidents.close(done)
+    items = {i["id"]: i["level"] for i in remote.get("/api/v2/incidents").json()["items"]}
+    assert items == {warn: "warning", crit: "critical", done: "ok"}
+    assert remote.get(f"/api/v2/incidents/{crit}").json()["level"] == "critical"
+    ov = {i["id"]: i["level"] for i in remote.get("/api/v2/overview").json()["open_incidents"]}
+    assert ov == {warn: "warning", crit: "critical"}
+
+
+def test_diagnosis_settings_replace_constants(diag):
+    from nc.db import repo_incidents
+    from nc.settings import store
+    measure("PC-A", loss_inet=20)
+    measure("PC-B", loss_inet=15, floor="1.OG")
+    store.update({"diagnosis_min_confidence": 1.0})       # nichts ist so sicher -> kein Fall
+    assert diag.run_cycle()["opened"] == []
+    store.update({"diagnosis_min_confidence": 0.4, "incident_close_after_seconds": 3600})
+    inc_id = diag.run_cycle()["opened"][0]
+    later = time.time() + diag.CLOSE_AFTER_SECONDS + 120  # alter Festwert reicht nicht mehr
+    assert diag.run_cycle(now=later)["closed"] == []
+    assert diag.run_cycle(now=time.time() + 3600 + 120)["closed"] == [inc_id]
+    assert repo_incidents.get(inc_id)["status"] == "closed"
