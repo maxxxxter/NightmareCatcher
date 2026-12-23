@@ -163,7 +163,7 @@ function build(ctx, schema, values, status) {
       body.push(subgroup(sg, sSpecs));
     }
     const actions = [];
-    if (group === 'unifi') body.push(testRow('Verbindung testen', '/api/v2/admin/test/unifi', () => pick(['unifi_controller_url', 'unifi_username', 'unifi_password', 'unifi_site', 'unifi_verify_ssl']), 'Prüft Controller-URL, Nutzer und Passwort mit einem echten Login (höchstens alle 30 s).'));
+    if (group === 'unifi') body.push(testRow('Verbindung testen', '/api/v2/admin/test/unifi', () => pick(['unifi_controller_url', 'unifi_username', 'unifi_password', 'unifi_api_key', 'unifi_site', 'unifi_verify_ssl']), 'Prüft den Login (Nutzer und Passwort) und, falls gesetzt, den API-Key getrennt (höchstens alle 30 s).'));
     if (group === 'mail') body.push(testRow('Test-Mail senden', '/api/v2/admin/test/mail', () => pick([...form.specs.keys()].filter(k => k.startsWith('mail_'))), 'Schickt eine Test-Mail mit den eingegebenen Werten.'));
     if (group === 'mqtt') body.push(testRow('Zustand jetzt senden', '/api/v2/notify/mqtt/publish', () => pick([...form.specs.keys()].filter(k => k.startsWith('mqtt_'))), 'Schickt den aktuellen Zustand und die Home-Assistant-Discovery sofort an den Broker.'));
     if (group === 'bridge') body.push(bridgeInfo());
@@ -252,7 +252,12 @@ function build(ctx, schema, values, status) {
       btn.disabled = true; replace(result, createChip({ level: 'info', label: 'läuft …' }).el);
       try {
         const r = await admin.post(url, payload());
-        replace(result, createChip({ level: r.success ? 'ok' : 'error', label: r.success ? 'Erfolg' : 'Fehlgeschlagen' }).el, ' ', r.message || '');
+        const parts = [['Login', r.legacy], ['API-Key', r.integration]].filter(([, p]) => p && !p.skipped);
+        if (parts.length) {
+          replace(result, ...parts.flatMap(([name, p]) => [createChip({ level: p.success ? 'ok' : 'error', label: name }).el, ' ', p.message || '', ' ']));
+        } else {
+          replace(result, createChip({ level: r.success ? 'ok' : 'error', label: r.success ? 'Erfolg' : 'Fehlgeschlagen' }).el, ' ', r.message || '');
+        }
       } catch (e) {
         replace(result, createChip({ level: 'error', label: 'Fehler' }).el, ' ', e.message);
       } finally { btn.disabled = false; }
