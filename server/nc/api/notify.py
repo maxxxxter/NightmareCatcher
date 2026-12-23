@@ -75,7 +75,9 @@ def notify_status() -> dict:
             "quiet_hours": {"start": s["notify_quiet_hours_start"], "end": s["notify_quiet_hours_end"],
                             "valid": policy.parse_hhmm(s["notify_quiet_hours_start"]) is not None
                             and policy.parse_hhmm(s["notify_quiet_hours_end"]) is not None,
-                            "active_now": policy.in_quiet_hours(s)},
+                            "active_now": policy.in_quiet_hours(s),
+                            "critical_passes": bool(s["notify_quiet_critical"])},
+            "dashboard_url": dispatcher.dashboard_link(s),
             "dispatcher": dispatcher.status(), "mqtt": mqtt.status(), "ts": time.time()}
 
 
@@ -95,7 +97,10 @@ async def notify_test(payload: dict = Body(...)) -> ResultOut:
         return ResultOut(success=False, message=f"{ch.label} ist nicht vollständig eingerichtet.")
     msg = Message(title="Test-Benachrichtigung",
                   body="Diese Nachricht bestätigt, dass die Benachrichtigungen der NightmareCatcher "
-                       "über diesen Kanal ankommen.", severity="info", kind="test")
+                       "über diesen Kanal ankommen.", severity="info", kind="test",
+                  url=dispatcher.dashboard_link(s))
+    if msg.url:
+        msg.body += f"\n\nDashboard: {msg.url}"
     result = (await asyncio.to_thread(dispatcher.deliver, s, msg, [channel]))[channel]
     if result == "sent":
         return ResultOut(success=True, message=f"Test über {ch.label} versendet.")
