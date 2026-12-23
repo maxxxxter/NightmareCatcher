@@ -1,20 +1,23 @@
 // Admin-Zugriff für die Einstellungen-Seite (P8).
 //
 // Die Admin-Endpunkte (/api/v2/admin/*) verlangen von anderen Geräten den Header
-// X-Admin-Password (URL-kodiert, siehe docs/api-v2.md Abschnitt 2). core/api.js
-// kennt keine eigenen Header; deshalb setzt dieses Modul den Header selbst und
-// nutzt sonst dasselbe Fehlerformat (ApiError).
-// Änderungswunsch Basis: api.js um Standard-Header ergänzen (api.setHeader).
-import { ApiError, DEMO } from '../../core/api.js';
+// X-Admin-Password (URL-kodiert, siehe docs/api-v2.md Abschnitt 2). Das Passwort
+// liegt für die Sitzung in sessionStorage und wird über api.setHeader() als
+// Standard-Header an alle Anfragen gehängt; Fehler kommen als ApiError aus core/api.js.
+import { api, DEMO } from '../../core/api.js';
 
 const PW_KEY = 'nc-admin-pw';
+const HEADER = 'X-Admin-Password';
 
 export function getPassword() {
   try { return sessionStorage.getItem(PW_KEY) || ''; } catch { return ''; }
 }
 export function setPassword(pw) {
   try { if (pw) sessionStorage.setItem(PW_KEY, pw); else sessionStorage.removeItem(PW_KEY); } catch { /* privat */ }
+  api.setHeader(HEADER, pw ? encodeURIComponent(pw) : null);
 }
+// Passwort aus einer früheren Anfrage dieser Sitzung übernehmen.
+setPassword(getPassword());
 
 let fixtures = null;
 async function fromFixtures(url) {
@@ -25,42 +28,18 @@ async function fromFixtures(url) {
   return data && Object.prototype.hasOwnProperty.call(data, key) ? { hit: true, value: structuredClone(data[key]) } : { hit: false };
 }
 
-async function request(method, url, body, { timeout = 20000 } = {}) {
-  if (method === 'GET') {
-    const f = await fromFixtures(url);
-    if (f.hit) return f.value;
-  } else if (DEMO) {
-    // Im Demo-Modus wird nichts gespeichert.
-    return method === 'PUT' && url.endsWith('/settings') ? { ...(body || {}), _demo: true } : { success: true, message: 'Demo-Modus: nichts gespeichert.' };
-  }
-  const headers = {};
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const pw = getPassword();
-  if (pw) headers['X-Admin-Password'] = encodeURIComponent(pw);
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeout);
-  let res;
-  try {
-    res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal: ctrl.signal, credentials: 'same-origin' });
-  } catch {
-    throw new ApiError(0, 'Server nicht erreichbar', url);
-  } finally {
-    clearTimeout(timer);
-  }
-  const text = await res.text();
-  let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (!res.ok) {
-    const msg = (data && (data.detail || data.message)) || `HTTP ${res.status}`;
-    const err = new ApiError(res.status, typeof msg === 'string' ? msg : `HTTP ${res.status}`, url, data);
-    err.retryAfter = Number(res.headers.get('Retry-After')) || null;
-    throw err;
-  }
-  return data;
+async function get(url) {
+  const f = await fromFixtures(url);
+  return f.hit ? f.value : api.get(url, { timeout: 20000 });
+}
+
+function demoWrite(method, url, body) {
+  // Im Demo-Modus wird nichts gespeichert.
+  return method === 'PUT' && url.endsWith('/settings') ? { ...(body || {}), _demo: true } : { success: true, message: 'Demo-Modus: nichts gespeichert.' };
 }
 
 export const admin = {
-  get: (url) => request('GET', url),
-  put: (url, body = {}) => request('PUT', url, body),
-  post: (url, body = {}) => request('POST', url, body, { timeout: 45000 }),
+  get,
+  put: async (url, body = {}) => (DEMO ? demoWrite('PUT', url, body) : api.put(url, body, { timeout: 20000 })),
+  post: async (url, body = {}) => (DEMO ? demoWrite('POST', url, body) : api.post(url, body, { timeout: 45000 })),
 };
