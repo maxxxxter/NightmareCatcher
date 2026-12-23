@@ -24,6 +24,7 @@ def reset() -> None:
     _last_device_names.clear()
     _ap_macs.clear()
     ap_names.reset()
+    unifi_gateway.reset()
     _device_names_loaded = False
 
 
@@ -64,6 +65,7 @@ def process_devices(devices: list[dict], s: dict, now: float) -> None:
         # Bekannte Namen aus der DB, damit Umbenennungen auch nach Neustart erkannt werden.
         _last_device_names.update(repo_unifi.latest_names())
         _device_names_loaded = True
+    unifi_gateway.prime_from_db(GATEWAY_TYPES)  # letzte Uptime, bevor upsert_device sie überschreibt
     infra = infra_ports(devices)
     ap_names.learn(devices)
     _ap_macs.clear()
