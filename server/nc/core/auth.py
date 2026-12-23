@@ -10,7 +10,8 @@ Admin-Bereich (Einstellungen, Export, Verbindungstests):
 - Von anderen Geräten nur mit Admin-Passwort (Header X-Admin-Password,
   URL-kodiert). Ohne Passwort ist der Bereich nur am Server-PC erreichbar.
 - Nach 5 falschen Passwörtern in 5 Minuten wird die Adresse für den Rest des
-  Fensters mit 429 abgewiesen.
+  Fensters mit 429 abgewiesen. Ein fehlender/leerer Header ist 401, zählt aber
+  nicht als Fehlversuch (Neuladen der Seite sperrt nicht).
 
 Agenten (POST /api/report, /api/v2/traceroute, /api/v2/agent/*):
 - Ist in den Einstellungen ein agent_token gesetzt, müssen Agenten ihn als
@@ -145,7 +146,11 @@ def require_admin(request: Request) -> None:
     host = client_host(request)
     _check_rate_limit(host)
     # Der Browser schickt das Passwort URL-kodiert (Header erlauben nur ASCII).
-    if not check_password(unquote(request.headers.get(HEADER) or "")):
+    given = unquote(request.headers.get(HEADER) or "")
+    if not given:
+        # Kein Passwort mitgeschickt (z. B. Seite neu geladen): kein Fehlversuch.
+        raise HTTPException(status_code=401, detail="Admin-Passwort erforderlich oder falsch.")
+    if not check_password(given):
         _record_failure(host)
         raise HTTPException(status_code=401, detail="Admin-Passwort erforderlich oder falsch.")
     _clear_failures(host)
@@ -170,7 +175,9 @@ def require_agent(request: Request) -> None:
     # Eigener Zähler je Adresse (gleiche Regel wie beim Admin-Passwort: 5 Fehler in 5 Minuten).
     key = f"agent:{client_host(request)}"
     _check_rate_limit(key, "Agent-Tokens")
-    if not hmac.compare_digest(_agent_token_from(request).encode(), str(expected).encode()):
-        _record_failure(key)
+    given = _agent_token_from(request)
+    if not hmac.compare_digest(given.encode(), str(expected).encode()):
+        if given:  # fehlendes Token (alter Agent) ist kein Rateversuch
+            _record_failure(key)
         raise HTTPException(status_code=401, detail="Agent-Token fehlt oder ist falsch.")
     _clear_failures(key)
