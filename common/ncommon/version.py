@@ -1,5 +1,5 @@
 """Einzige Quelle der Versionsnummer für Server und Agent."""
-APP_VERSION = "v2.0.0-dev"
+APP_VERSION = "v2.0.0"
 GITHUB_REPO = "maxxxxter/NightmareCatcher"
 
 
