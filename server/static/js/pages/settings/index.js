@@ -406,7 +406,11 @@ function build(ctx, schema, values, status) {
     } finally { saving = false; refresh(); }
   }
 
-  function maskSecrets(p) { const o = {}; for (const k of Object.keys(p)) if (form.specs.get(k)?.secret) o[k] = true; return o; }
+  function maskSecrets(p) {
+    const o = {}; for (const k of Object.keys(p)) if (form.specs.get(k)?.secret) o[k] = true;
+    for (const k of p._clear || []) o[k] = false;
+    return o;
+  }
 
   function scrollToError() {
     const bad = root.querySelector('.pg-settings-field--invalid');

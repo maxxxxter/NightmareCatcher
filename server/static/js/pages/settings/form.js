@@ -29,13 +29,14 @@ export function createForm(schema, { onChange } = {}) {
   let draft = {};
   let fieldErrors = {};     // Eingabefehler je Schlüssel (vom Feld oder vom Server)
   let serverErrors = {};
+  let clears = new Set();   // Geheimnisse, die beim Speichern entfernt werden (_clear)
 
   const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   function isDirty(key) {
     const spec = specs.get(key);
     if (!spec) return false;
-    if (spec.secret) return typeof draft[key] === 'string' && draft[key] !== '';
+    if (spec.secret) return clears.has(key) || (typeof draft[key] === 'string' && draft[key] !== '');
     return !equal(draft[key], saved[key]);
   }
 
@@ -59,7 +60,7 @@ export function createForm(schema, { onChange } = {}) {
       saved = { ...values };
       draft = {};
       for (const [k, spec] of specs) draft[k] = spec.secret ? '' : structuredClone(values[k] ?? spec.default);
-      fieldErrors = {}; serverErrors = {};
+      fieldErrors = {}; serverErrors = {}; clears = new Set();
       onChange && onChange(null);
     },
     /** Entwurf aus früherem Besuch wiederherstellen (nur Schlüssel, die es noch gibt). */
@@ -67,9 +68,10 @@ export function createForm(schema, { onChange } = {}) {
       if (!prev) return;
       for (const [k, v] of Object.entries(prev.draft || {})) if (specs.has(k)) draft[k] = v;
       fieldErrors = { ...(prev.fieldErrors || {}) };
+      clears = new Set((prev.clears || []).filter(k => specs.get(k)?.secret));
       onChange && onChange(null);
     },
-    snapshot() { return { draft: structuredClone(draft), fieldErrors: { ...fieldErrors } }; },
+    snapshot() { return { draft: structuredClone(draft), fieldErrors: { ...fieldErrors }, clears: [...clears] }; },
     value: (k) => draft[k],
     saved: (k) => saved[k],
     savedAll: () => ({ ...saved }),
@@ -80,17 +82,27 @@ export function createForm(schema, { onChange } = {}) {
     hasErrors() { return changed().some(k => errors()[k]) || Object.keys(fieldErrors).length > 0; },
     set(key, value, error = null) {
       draft[key] = value;
+      clears.delete(key);
       if (error) fieldErrors[key] = error; else delete fieldErrors[key];
       delete serverErrors[key];
       onChange && onChange(key);
     },
+    /** Gespeichertes Geheimnis beim nächsten Speichern entfernen (on=false: doch behalten). */
+    clearSecret(key, on = true) {
+      if (!specs.get(key)?.secret) return;
+      if (on) { clears.add(key); draft[key] = ''; } else clears.delete(key);
+      delete fieldErrors[key]; delete serverErrors[key];
+      onChange && onChange(key);
+    },
+    isCleared: (k) => clears.has(k),
     reset(key) { const s = specs.get(key); if (s) api.set(key, structuredClone(s.default)); },
     discard() { api.load(saved); },
     setServerErrors(errs) { serverErrors = { ...(errs || {}) }; onChange && onChange(null); },
     /** Teil-Objekt mit allen geänderten Schlüsseln für PUT /api/v2/admin/settings. */
     payload() {
       const out = {};
-      for (const k of changed()) out[k] = draft[k];
+      for (const k of changed()) if (!clears.has(k)) out[k] = draft[k];
+      if (clears.size) out._clear = [...clears];
       return out;
     },
   };
