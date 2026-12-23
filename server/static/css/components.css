@@ -1,0 +1,158 @@
+/* Komponenten (B2). Klassen gehören zu js/components/*.js; Seiten nutzen die
+ * JS-Fabriken und schreiben keine eigenen Varianten dieser Klassen. */
+
+/* ---------- Karte ---------- */
+.card {
+  background: var(--c-card); border: 1px solid var(--c-border); border-radius: var(--radius-card);
+  padding: var(--sp-pad); min-width: 0; display: flex; flex-direction: column; gap: 10px;
+}
+.card__head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.card__titles { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1 1 auto; flex-wrap: wrap; }
+.card__title { font-size: var(--fs-card-title); font-weight: 700; }
+.card__subtitle { color: var(--c-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card__actions { display: flex; gap: 4px; align-items: center; flex: none; }
+.card__body { min-width: 0; }
+.card__foot { color: var(--c-muted); font-size: var(--fs-range); border-top: 1px solid var(--c-grid); padding-top: 8px; }
+.card--clickable { cursor: pointer; }
+.card--clickable:hover { border-color: color-mix(in srgb, var(--c-accent) 50%, var(--c-border)); }
+
+/* ---------- Status-Chip ---------- */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  padding: 2px 9px 2px 7px; border-radius: 999px; border: 1px solid transparent;
+  font-size: var(--fs-range); font-weight: 600; color: var(--c-text); white-space: nowrap; line-height: 1.5;
+}
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.chip--ok      { background: var(--c-ok-bg);      border-color: color-mix(in srgb, var(--c-ok) 45%, transparent); }
+.chip--ok::before { background: var(--c-ok); }
+.chip--warning { background: var(--c-warning-bg); border-color: color-mix(in srgb, var(--c-warning) 45%, transparent); }
+.chip--warning::before { background: var(--c-warning); }
+.chip--error   { background: var(--c-error-bg);   border-color: color-mix(in srgb, var(--c-error) 45%, transparent); }
+.chip--error::before { background: var(--c-error); }
+.chip--info    { background: var(--c-accent-bg);  border-color: color-mix(in srgb, var(--c-accent) 45%, transparent); }
+.chip--info::before { background: var(--c-accent); }
+.chip--unknown { background: var(--c-unknown-bg); border-color: color-mix(in srgb, var(--c-muted) 45%, transparent); }
+.chip--unknown::before { background: var(--c-muted); }
+.chip--plain::before { display: none; }
+
+/* ---------- Kennzahl mit 5-px-Balken ---------- */
+.metric { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.metric__label { color: var(--c-muted); }
+.metric__value { font-size: var(--fs-big); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.metric--sm .metric__value { font-size: var(--fs-big-sm); }
+.metric__unit { font-size: var(--fs-card-title); font-weight: 600; color: var(--c-muted); margin-left: 3px; }
+.metric__hint { color: var(--c-muted); font-size: var(--fs-range); }
+.metric__bar { height: var(--bar-h); border-radius: 3px; background: var(--c-track); overflow: hidden; }
+.metric__fill { height: 100%; width: 0; border-radius: 3px; background: var(--c-accent); transition: width .3s ease; }
+.metric--ok .metric__fill { background: var(--c-ok); }
+.metric--warning .metric__fill { background: var(--c-warning); }
+.metric--error .metric__fill { background: var(--c-error); }
+.metric--warning .metric__value { color: var(--c-warning); }
+.metric--error .metric__value { color: var(--c-error); }
+.metrics { display: grid; gap: var(--sp-col); grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+
+/* ---------- Diagramm / Sparkline ---------- */
+.chart { position: relative; background: var(--c-graph-bg); border-radius: var(--radius-graph); min-width: 0; }
+.chart canvas { width: 100%; height: 100%; }
+.chart__legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--fs-range); color: var(--c-muted); }
+.chart__legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.chart__swatch { width: 10px; height: 3px; border-radius: 2px; }
+.chart__tip {
+  position: absolute; pointer-events: none; z-index: 5; min-width: 120px;
+  background: var(--c-card); border: 1px solid var(--c-border); border-radius: var(--radius-control);
+  padding: 6px 8px; font-size: var(--fs-range); white-space: nowrap;
+}
+.chart__tip[hidden] { display: none; }
+.chart__tip-time { color: var(--c-muted); margin-bottom: 2px; }
+.chart__tip-row { display: flex; gap: 8px; align-items: center; }
+.chart__tip-row b { margin-left: auto; font-variant-numeric: tabular-nums; }
+.chart__empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-muted); font-size: var(--fs-range); }
+.chart-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.chart-wrap__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chart-wrap__head .range { margin-left: auto; }
+.sparkline { display: block; width: 100%; }
+
+/* ---------- Zeitraumknöpfe ---------- */
+.range { display: inline-flex; gap: 1px; flex: none; }
+.range__btn {
+  border: 0; background: transparent; color: var(--c-muted); font-size: var(--fs-range);
+  padding: 4px 8px; border-radius: var(--radius-control); min-height: 26px;
+}
+.range__btn:hover { background: var(--c-hover); color: var(--c-text); }
+.range__btn[aria-pressed="true"] { color: var(--c-text); font-weight: 700; background: var(--c-active); }
+
+/* ---------- Heatmap ---------- */
+.heatmap { display: grid; gap: 2px; font-size: var(--fs-axis); color: var(--c-muted); min-width: 0; overflow-x: auto; }
+.heatmap__cell { aspect-ratio: 1.6 / 1; min-width: 12px; border-radius: 2px; background: var(--c-graph-bg); }
+.heatmap__cell:hover, .heatmap__cell:focus-visible { outline: 1px solid var(--c-text); outline-offset: 0; }
+.heatmap__rowlabel { padding-right: 6px; text-align: right; align-self: center; white-space: nowrap; }
+.heatmap__collabel { text-align: center; white-space: nowrap; }
+.heatmap__scale { display: flex; align-items: center; gap: 6px; font-size: var(--fs-axis); color: var(--c-muted); margin-top: 6px; }
+.heatmap__scale-bar { width: 120px; height: 8px; border-radius: 2px; }
+
+/* ---------- Tabelle ---------- */
+.table-wrap { overflow: auto; border: 1px solid var(--c-grid); border-radius: var(--radius-graph); min-width: 0; }
+.table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.table th, .table td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--c-grid); vertical-align: middle; }
+.table th { position: sticky; top: 0; z-index: 1; background: var(--c-card); color: var(--c-muted); font-weight: 600; white-space: nowrap; }
+.table tr:last-child td { border-bottom: 0; }
+.table td.is-num, .table th.is-num { text-align: right; }
+.table th button { border: 0; background: transparent; color: inherit; font-weight: inherit; padding: 0; display: inline-flex; gap: 4px; align-items: center; }
+.table th button:hover { color: var(--c-text); }
+.table th[aria-sort="ascending"] button::after { content: "▲"; font-size: 0.75em; }
+.table th[aria-sort="descending"] button::after { content: "▼"; font-size: 0.75em; }
+.table tbody tr.is-clickable { cursor: pointer; }
+.table tbody tr:hover td { background: var(--c-hover); }
+
+/* ---------- Ereignisliste ---------- */
+.events { list-style: none; margin: 0; padding: 0; overflow: auto; }
+.event { display: grid; grid-template-columns: auto auto 1fr; gap: 4px 10px; align-items: baseline; padding: 7px 2px; border-bottom: 1px solid var(--c-grid); }
+.event:last-child { border-bottom: 0; }
+.event__time { color: var(--c-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.event__main { min-width: 0; }
+.event__title { font-weight: 600; }
+.event__meta { color: var(--c-muted); font-size: var(--fs-range); }
+.event__msg { overflow-wrap: anywhere; }
+.event.is-clickable { cursor: pointer; }
+.event.is-clickable:hover { background: var(--c-hover); }
+
+/* ---------- Leerzustand ---------- */
+.empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; padding: 24px 12px; color: var(--c-muted); }
+.empty__icon { width: 32px; height: 32px; color: var(--c-muted); opacity: .8; }
+.empty__title { color: var(--c-text); font-weight: 700; font-size: var(--fs-card-title); }
+.empty--compact { padding: 10px; }
+
+/* ---------- Ampel (Bereichsstatus) ---------- */
+.lights { display: grid; gap: var(--sp-gap); grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.light { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-graph); background: var(--c-graph-bg); }
+.light__dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--c-muted); }
+.light--ok .light__dot { background: var(--c-ok); }
+.light--warning .light__dot { background: var(--c-warning); }
+.light--error .light__dot { background: var(--c-error); }
+.light__label { font-weight: 600; }
+.light__detail { color: var(--c-muted); font-size: var(--fs-range); margin-left: auto; text-align: right; }
+
+/* Ladeplatzhalter */
+.skeleton { background: linear-gradient(90deg, var(--c-graph-bg), var(--c-hover), var(--c-graph-bg)); background-size: 200% 100%; animation: sk 1.2s linear infinite; border-radius: var(--radius-graph); min-height: 14px; }
+@keyframes sk { to { background-position: -200% 0; } }
+
+/* ---------- Tacho (interner Verkehr) ---------- */
+.gauge { --gauge-size: 156px; display: inline-flex; flex-direction: column; align-items: center; gap: 2px; width: var(--gauge-size); text-align: center; }
+.gauge__dial { position: relative; width: var(--gauge-size); height: var(--gauge-size); }
+.gauge__arc { width: 100%; height: 100%; }
+.gauge__track, .gauge__fill { fill: none; stroke-linecap: round; }
+.gauge__track { stroke: var(--c-border); }
+.gauge__fill { transition: stroke-dashoffset .3s ease-out; }
+.gauge__center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding-top: 4%; }
+.gauge__value { font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: calc(var(--gauge-size) * 0.17); }
+.gauge--l .gauge__value { font-size: var(--fs-big); }
+.gauge__unit { font-size: 0.5em; font-weight: 600; color: var(--c-muted); margin-left: 2px; }
+.gauge[data-level="warning"] .gauge__num { color: var(--c-warning); }
+.gauge[data-level="error"] .gauge__num { color: var(--c-error); }
+.gauge__rates { display: flex; flex-direction: column; font-size: var(--fs-range); font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; }
+.gauge__rx { color: var(--c-down); }
+.gauge__tx { color: var(--c-up); }
+.gauge--s .gauge__rates { font-size: var(--fs-axis); }
+.gauge__label { font-weight: 700; margin-top: -6%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.gauge__sublabel { color: var(--c-muted); font-size: var(--fs-range); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.gauges { display: flex; flex-wrap: wrap; gap: var(--sp-col); justify-content: space-around; align-items: flex-start; }

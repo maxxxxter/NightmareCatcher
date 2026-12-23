@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Komponenten-Galerie · NightmareCatcher</title>
+<link rel="icon" href="/static/design/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/layout.css">
+<link rel="stylesheet" href="/static/css/components.css">
+<style>
+  /* Nur für die Galerie */
+  .gal-theme { background: var(--c-background); color: var(--c-text); font-family: var(--font-family); padding: var(--sp-window); }
+  .gal-theme + .gal-theme { border-top: 1px solid var(--c-border); }
+  .gal-section { margin: 18px 4px 6px; display: flex; align-items: baseline; gap: 10px; }
+  .gal-section code { color: var(--c-muted); }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: var(--sp-gap); }
+  .swatch { border: 1px solid var(--c-border); border-radius: var(--radius-graph); overflow: hidden; background: var(--c-card); }
+  .swatch__color { height: 34px; }
+  .swatch__label { padding: 4px 6px; font-size: var(--fs-range); }
+  .gal-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 8px var(--sp-window); background: var(--c-title-bar); border-bottom: 1px solid var(--c-border); position: sticky; top: 0; z-index: 40; }
+</style>
+</head>
+<body>
+<div class="gal-bar">
+  <strong>Komponenten-Galerie</strong>
+  <span class="muted">für die Pakete P6 bis P8 · Quelle: /static/js/components/</span>
+  <span style="margin-left:auto" class="range" role="group" aria-label="Theme" id="theme-switch"></span>
+  <a class="flat-btn" href="/">Zur Oberfläche</a>
+</div>
+<div id="gallery"></div>
+<script type="module" src="/static/dev/gallery.js"></script>
+</body>
+</html>

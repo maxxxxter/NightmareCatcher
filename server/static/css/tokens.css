@@ -1,0 +1,131 @@
+/* NightmareCatcher Design-Tokens (B2). Gleiche Werte wie design/tokens.json.
+ * Themes über [data-theme] auf <html>: unifi (Standard), hell, radler.
+ * Ohne gewähltes Theme und bei hellem System-Schema gilt Hell (siehe Ende). */
+
+:root {
+  --fs-base: 10pt;
+  --fs-card-title: 11pt;
+  --fs-big: 26pt;
+  --fs-big-sm: 18pt;
+  --fs-range: 9pt;
+  --fs-axis: 8pt;
+  --sp-window: 8px;
+  --sp-gap: 4px;
+  --sp-col: 12px;
+  --sp-pad: 12px;
+  --bar-h: 5px;
+  --nav-h: 44px;
+  --focus-w: 2px;
+}
+
+:root,
+[data-theme="unifi"] {
+  --c-background: #0b0f17;
+  --c-title-bar: #111826;
+  --c-card: #151c28;
+  --c-graph-bg: #0f1520;
+  --c-grid: #1f2a3a;
+  --c-border: #243145;
+  --c-text: #e8eef7;
+  --c-muted: #7b8aa3;
+  --c-down: #4797ff;
+  --c-up: #7ad3ff;
+  --c-ping: #f5a524;
+  --c-plan: #c084fc;
+  --c-ok: #34d399;
+  --c-warning: #fbbf24;
+  --c-error: #f87171;
+  --c-accent: #4797ff;
+  --font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --radius-card: 12px;
+  --radius-graph: 6px;
+  --radius-control: 6px;
+  color-scheme: dark;
+}
+
+[data-theme="hell"] {
+  --c-background: #eef1f5;
+  --c-title-bar: #ffffff;
+  --c-card: #ffffff;
+  --c-graph-bg: #f6f8fb;
+  --c-grid: #dde3eb;
+  --c-border: #d5dce6;
+  --c-text: #10161f;
+  --c-muted: #5b6878;
+  --c-down: #0a7d32;
+  --c-up: #0067c5;
+  --c-ping: #b45309;
+  --c-plan: #9333ea;
+  --c-ok: #059669;
+  --c-warning: #b45309;
+  --c-error: #dc2626;
+  --c-accent: #0a7d32;
+  --font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --radius-card: 10px;
+  --radius-graph: 5px;
+  --radius-control: 6px;
+  color-scheme: light;
+}
+
+[data-theme="radler"] {
+  --c-background: #080f18;
+  --c-title-bar: #0e1623;
+  --c-card: #0e1623;
+  --c-graph-bg: #080f18;
+  --c-grid: #232e3f;
+  --c-border: #3a4c63;
+  --c-text: #eef2f7;
+  --c-muted: #8a9aae;
+  --c-down: #3c88fd;
+  --c-up: #65adff;
+  --c-ping: #c8d2de;
+  --c-plan: #3a4c63;
+  --c-ok: #65adff;
+  --c-warning: #e5b552;
+  --c-error: #f2766b;
+  --c-accent: #3c88fd;
+  --font-family: "Martian Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --radius-card: 0px;
+  --radius-graph: 0px;
+  --radius-control: 0px;
+  color-scheme: dark;
+}
+
+/* Kein Theme gewählt und System hell: Hell */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --c-background: #eef1f5;
+    --c-title-bar: #ffffff;
+    --c-card: #ffffff;
+    --c-graph-bg: #f6f8fb;
+    --c-grid: #dde3eb;
+    --c-border: #d5dce6;
+    --c-text: #10161f;
+    --c-muted: #5b6878;
+    --c-down: #0a7d32;
+    --c-up: #0067c5;
+    --c-ping: #b45309;
+    --c-plan: #9333ea;
+    --c-ok: #059669;
+    --c-warning: #b45309;
+    --c-error: #dc2626;
+    --c-accent: #0a7d32;
+    --font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    --radius-card: 10px;
+    --radius-graph: 5px;
+    --radius-control: 6px;
+    color-scheme: light;
+  }
+}
+
+/* Abgeleitete Farben (in allen Themes gleich berechnet) */
+:root, [data-theme] {
+  --c-hover: color-mix(in srgb, var(--c-text) 11%, transparent);
+  --c-active: color-mix(in srgb, var(--c-text) 16%, transparent);
+  --c-ok-bg: color-mix(in srgb, var(--c-ok) 16%, transparent);
+  --c-warning-bg: color-mix(in srgb, var(--c-warning) 16%, transparent);
+  --c-error-bg: color-mix(in srgb, var(--c-error) 16%, transparent);
+  --c-accent-bg: color-mix(in srgb, var(--c-accent) 16%, transparent);
+  --c-unknown-bg: color-mix(in srgb, var(--c-muted) 16%, transparent);
+  --c-track: color-mix(in srgb, var(--c-muted) 22%, transparent);
+}

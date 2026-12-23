@@ -1,0 +1,7 @@
+{
+  "/api/v2/meta/categories": {
+    "packet_loss": "Paketverlust",
+    "wifi_congestion": "WLAN-Auslastung",
+    "new_device": "Neues Gerät"
+  }
+}

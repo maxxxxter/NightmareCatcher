@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="NightmareCatcher">
+  <!-- Vorläufiges Logo im Stil des Speed-Monitor-Icons (Kachel, Verlauf, runde Striche). Endgültiges Icon: Paket P9. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#121c2c"/><stop offset="1" stop-color="#070d16"/></linearGradient>
+    <linearGradient id="bl" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#3c88fd"/><stop offset="1" stop-color="#65adff"/></linearGradient>
+  </defs>
+  <rect x="2" y="2" width="252" height="252" rx="54" fill="url(#bg)" stroke="#2a3850" stroke-width="4"/>
+  <circle cx="128" cy="128" r="74" fill="none" stroke="url(#bl)" stroke-width="20"/>
+  <path d="M128 66 L128 190 M74 98 L182 158 M74 158 L182 98" stroke="url(#bl)" stroke-width="12" stroke-linecap="round" opacity=".55"/>
+  <circle cx="128" cy="128" r="22" fill="#eef2f7"/>
+</svg>
