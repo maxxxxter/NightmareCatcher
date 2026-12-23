@@ -26,6 +26,22 @@ export class ApiError extends Error {
 
 const defaultHeaders = new Map();   // name -> wert
 
+/**
+ * Lesbare Fehlermeldung aus einer Fehlerantwort: detail (Text), FastAPI-422 mit
+ * detail-Array ([{ loc, msg, type }] → erste msg), message; sonst „HTTP <status>“.
+ */
+export function errorMessage(data, status) {
+  const d = data && typeof data === 'object' ? (data.detail ?? data.message) : null;
+  if (typeof d === 'string' && d) return d;
+  if (Array.isArray(d) && d.length) {
+    const first = d[0];
+    if (typeof first === 'string') return first;
+    if (first && typeof first.msg === 'string') return first.msg;
+  }
+  if (d && typeof d === 'object' && typeof d.msg === 'string') return d.msg;
+  return `HTTP ${status}`;
+}
+
 const params = new URLSearchParams(location.search);
 export const DEMO = params.has('demo') && params.get('demo') !== '0';
 
@@ -75,8 +91,7 @@ async function request(method, url, body, { signal, timeout = 15000 } = {}) {
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
-    const msg = (data && (data.detail || data.message)) || `HTTP ${res.status}`;
-    const err = new ApiError(res.status, typeof msg === 'string' ? msg : `HTTP ${res.status}`, url, data);
+    const err = new ApiError(res.status, errorMessage(data, res.status), url, data);
     err.retryAfter = Number(res.headers.get('Retry-After')) || null;
     throw err;
   }

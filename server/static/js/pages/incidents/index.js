@@ -20,6 +20,8 @@ const TRIGGERS = { anomaly: 'bei Auffälligkeit', command: 'auf Befehl', manual:
 let s = null;
 
 function detailId(ctx) { return ctx.route.params[0] || null; }
+/** Störungs-IDs sind ganze Zahlen; alles andere ist sofort „nicht gefunden“ (kein 422 vom Server). */
+function validId(id) { return /^\d+$/.test(String(id)); }
 
 function enc(v) { return encodeURIComponent(v); }
 
@@ -30,7 +32,7 @@ export default {
 
   sources(ctx) {
     const id = detailId(ctx);
-    if (id) return { incident: `/api/v2/incidents/${enc(id)}` };
+    if (id) return validId(id) ? { incident: `/api/v2/incidents/${enc(id)}` } : {};
     const q = ctx.route.query;
     const r = enc(ctx.range);
     const ev = [`range=${r}`, 'limit=300'];
@@ -62,7 +64,7 @@ export default {
   update(data, meta, ctx) {
     if (!s) return;
     s.ctx = ctx;
-    if (s.mode === 'detail') renderDetail(demoTime(data.incident), meta.errors.incident);
+    if (s.mode === 'detail') { if (validId(detailId(ctx))) renderDetail(demoTime(data.incident), meta.errors.incident); }
     else {
       const sub = RANGE_LABELS[ctx.range] || ctx.range;
       s.listCard.update({ subtitle: sub }); s.evCard.update({ subtitle: sub });
@@ -204,15 +206,18 @@ function buildDetail(ctx) {
   s.detailMsg = h('div');
   s.el.append(h('div', { class: 'pg-incidents-top' }, back), s.head, s.detailMsg, s.detailMain);
   replace(s.head, pageHeader(`Störung ${detailId(ctx)}`, 'Lädt …'));
+  if (!validId(detailId(ctx))) renderDetail(null, { status: 404, message: 'Ungültige Störungsnummer' });
 }
 
 function renderDetail(inc, err) {
   const msg = offline(err, 'Die Störung')
-    || (err && err.status === 404 ? createEmpty({ icon: 'empty', title: 'Störung nicht gefunden', text: 'Vielleicht wurde sie beim Aufräumen alter Daten gelöscht.', action: { label: 'Zur Liste', onClick: () => s.ctx.navigate('incidents') } }).el : null)
+    || (err && (err.status === 404 || err.status === 422) ? createEmpty({ icon: 'empty', title: 'Störung nicht gefunden', text: 'Vielleicht wurde sie beim Aufräumen alter Daten gelöscht.', action: { label: 'Zur Liste', onClick: () => s.ctx.navigate('incidents') } }).el : null)
     || (err && err.notImplemented ? createEmpty({ icon: 'soon', title: 'Störungsfälle folgen', text: 'Die Detailansicht füllt sich, sobald die Diagnose-Engine Störungen anlegt.' }).el : null)
     || (err ? createEmpty({ icon: 'error', title: 'Störung konnte nicht geladen werden', text: err.message }).el : null);
   if (msg || !inc) {
-    document.title = (err && err.status === 404 ? 'Störung nicht gefunden' : 'Störungen') + TITLE_SUFFIX;
+    const missing = err && (err.status === 404 || err.status === 422);
+    document.title = (missing ? 'Störung nicht gefunden' : 'Störungen') + TITLE_SUFFIX;
+    if (missing) replace(s.head, pageHeader('Störung nicht gefunden', ''));
     s.detailMain.hidden = true;
     replace(s.detailMsg, msg || createEmpty({ icon: 'empty', title: 'Keine Daten' }).el);
     return;

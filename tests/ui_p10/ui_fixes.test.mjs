@@ -38,3 +38,14 @@ test('Störungs-Ampel folgt inc.level', () => {
   assert.equal(worstIncidentLevel([{ status: 'open', level: 'warning' }]), 'warning');
   assert.equal(worstIncidentLevel([]), 'unknown');
 });
+
+test('errorMessage: FastAPI-422 mit detail-Array liefert die erste msg', async () => {
+  globalThis.location ??= { search: '' };
+  globalThis.document ??= { addEventListener() {}, hidden: false };
+  const { errorMessage } = await import('../../server/static/js/core/api.js');
+  assert.equal(errorMessage({ detail: [{ loc: ['path', 'id'], msg: 'Input should be a valid integer', type: 'int_parsing' }] }, 422), 'Input should be a valid integer');
+  assert.equal(errorMessage({ detail: 'Nicht gefunden' }, 404), 'Nicht gefunden');
+  assert.equal(errorMessage({ message: 'kaputt' }, 500), 'kaputt');
+  assert.equal(errorMessage('<html>', 502), 'HTTP 502');
+  assert.equal(errorMessage(null, 500), 'HTTP 500');
+});
