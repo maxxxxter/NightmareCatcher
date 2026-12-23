@@ -26,6 +26,7 @@ def test_tokens_css_matches_json(theme):
         var = "--c-" + key.replace("_", "-")
         assert re.search(r"%s:\s*%s;" % (re.escape(var), re.escape(value)), block), f"{theme}: {var} != {value}"
     assert f"--radius-card: {TOKENS['themes'][theme]['card_radius_px']}px;" in block
+    assert f"--font-mono: {TOKENS['themes'][theme]['font_family_mono']};" in block
 
 
 def test_light_scheme_fallback_is_hell():

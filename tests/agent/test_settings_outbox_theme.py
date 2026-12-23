@@ -131,6 +131,7 @@ def test_theme_matches_design_tokens():
     for name, t in tokens["themes"].items():
         assert theme.THEMES[name]["colors"] == t["colors"], name
         assert theme.THEMES[name]["font_family"] == t["font_family"]
+        assert theme.THEMES[name]["font_family_mono"] == t["font_family_mono"]
         assert theme.THEMES[name]["card_radius_px"] == t["card_radius_px"]
         assert theme.THEMES[name]["label"] == t["label"]
     assert theme.FONT_SIZES_PT == tokens["font_sizes_pt"]
