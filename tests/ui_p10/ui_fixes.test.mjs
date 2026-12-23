@@ -58,3 +58,17 @@ test('dateMarks: Datum nur bei Tageswechsel', () => {
   assert.deepEqual(dateMarks([day(22, 23), day(22, 23), day(23, 0), day(23, 1), day(24, 2)]), [true, false, true, false, true]);
   assert.deepEqual(dateMarks([]), []);
 });
+
+test('headersFor: Admin-Passwort nur an geschützte Pfade', async () => {
+  globalThis.location ??= { search: '' };
+  globalThis.document ??= { addEventListener() {}, hidden: false };
+  const { headersFor } = await import('../../server/static/js/core/api.js');
+  const paths = ['/api/v2/admin/', '/api/v2/notify/', '/api/v2/bridge/test'];
+  const m = new Map([['X-Admin-Password', { value: 'x', paths }], ['X-Alle', { value: '1', paths: null }]]);
+  assert.deepEqual(headersFor('/api/v2/admin/settings', m), { 'X-Admin-Password': 'x', 'X-Alle': '1' });
+  assert.deepEqual(headersFor('/api/v2/notify/test', m), { 'X-Admin-Password': 'x', 'X-Alle': '1' });
+  assert.deepEqual(headersFor('/api/v2/bridge/test', m), { 'X-Admin-Password': 'x', 'X-Alle': '1' });
+  assert.deepEqual(headersFor('/api/v2/overview?range=24h', m), { 'X-Alle': '1' });
+  assert.deepEqual(headersFor('/api/v2/bridge/status', m), { 'X-Alle': '1' });
+  assert.deepEqual(headersFor('/api/v2/administration', m), { 'X-Alle': '1' });
+});
