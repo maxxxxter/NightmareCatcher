@@ -12,7 +12,7 @@
 //     unmount(),                        // beim Verlassen: Timer/Listener/Diagramme aufräumen
 //   }
 //   ctx = { route: { page, params, query }, range, navigate, setQuery, api, refresh }
-import { h, replace } from './core/dom.js';
+import { h, replace, keepFocus } from './core/dom.js';
 import { api, poller, registerFixtures, DEMO } from './core/api.js';
 import { parseHash, navigate, setQuery, onRoute } from './core/router.js';
 import { THEMES, getChosenTheme, getServerTheme, setTheme, applyServerUi, applyTheme } from './core/theme.js';
@@ -56,20 +56,33 @@ const menu = document.getElementById('menu');
 function renderMenu() {
   const chosen = getChosenTheme();
   const server = THEMES.find(t => t.id === getServerTheme());
-  const item = (label, checked, onclick) => h('button', { type: 'button', class: 'menu__item', role: 'menuitemradio', 'aria-checked': String(checked), onclick }, label);
-  replace(menu,
+  const item = (label, checked, onclick) => h('button', { type: 'button', class: 'menu__item', role: 'menuitemradio', 'aria-checked': String(checked), tabindex: '-1', onclick }, label);
+  keepFocus(menu, () => replace(menu,
     h('div', { class: 'menu__label' }, 'Darstellung'),
     item(server ? `Wie Einstellungen (${server.label})` : 'Wie System (hell/dunkel)', !chosen, () => { setTheme(null); renderMenu(); }),
     THEMES.map(t => item(t.label, chosen === t.id, () => { setTheme(t.id); renderMenu(); })),
     h('hr'),
     h('div', { class: 'menu__label' }, 'Entwicklung'),
-    h('a', { class: 'menu__item', role: 'menuitem', href: '/static/dev/gallery.html' }, 'Komponenten-Galerie'),
-  );
+    h('a', { class: 'menu__item', role: 'menuitem', href: '/static/dev/gallery.html', tabindex: '-1' }, 'Komponenten-Galerie'),
+  ));
 }
+// Menü per Tastatur: Pfeil hoch/runter, Pos1/Ende; Tab schließt (Fokus geht weiter).
+menu.addEventListener('keydown', (e) => {
+  const items = [...menu.querySelectorAll('.menu__item')];
+  if (!items.length) return;
+  const i = items.indexOf(document.activeElement);
+  let next = null;
+  if (e.key === 'ArrowDown') next = items[(i + 1) % items.length];
+  else if (e.key === 'ArrowUp') next = items[(i - 1 + items.length) % items.length];
+  else if (e.key === 'Home') next = items[0];
+  else if (e.key === 'End') next = items[items.length - 1];
+  else if (e.key === 'Tab') { toggleMenu(false); menuBtn.focus(); return; }
+  if (next) { e.preventDefault(); next.focus(); }
+});
 function toggleMenu(open = menu.hidden) {
   menu.hidden = !open;
   menuBtn.setAttribute('aria-expanded', String(open));
-  if (open) { renderMenu(); const f = menu.querySelector('button, a'); if (f) f.focus(); }
+  if (open) { renderMenu(); const f = menu.querySelector('[aria-checked="true"]') || menu.querySelector('.menu__item'); if (f) f.focus(); }
 }
 menuBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(); });
 document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) toggleMenu(false); });

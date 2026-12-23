@@ -54,6 +54,23 @@ export function cssVar(name, el = document.documentElement) {
   return getComputedStyle(el).getPropertyValue(name).trim();
 }
 
+/**
+ * Macht ein Nicht-Knopf-Element (li, tr) bedienbar wie einen Link/Knopf: role, tabindex,
+ * Klick, Enter und Leertaste (nur wenn das Element selbst den Fokus hat, nicht ein Knopf darin).
+ */
+export function makeActivatable(el, onActivate, { role = 'link', label } = {}) {
+  el.classList.add('is-clickable');
+  el.tabIndex = 0;
+  el.setAttribute('role', role);
+  if (label) el.setAttribute('aria-label', label);
+  el.addEventListener('click', (e) => onActivate(e));
+  el.addEventListener('keydown', (e) => {
+    if (e.target !== el) return;
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); onActivate(e); }
+  });
+  return el;
+}
+
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
 const FOCUS_KEYS = ['data-focus-key', 'data-key', 'data-id'];
 

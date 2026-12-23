@@ -450,7 +450,7 @@ function renderTable() {
         { key: 'state', label: 'Zustand', sortValue: r => (r.state === 1 ? 0 : 1), format: v => createChip({ level: v === 1 ? 'ok' : 'error', label: v === 1 ? 'online' : 'offline' }).el },
       ],
       rows: data, rowKey: 'device_mac', sort: { key: 'device_name', dir: 'asc' }, maxHeight: 420,
-      onRowClick: r => select(r.device_mac), caption: 'UniFi-Geräte',
+      onRowClick: r => select(r.device_mac), rowRole: 'button', caption: 'UniFi-Geräte',
     });
   } else S.table.update(props);
   if (!S.tableMounted) { card.setBody(S.table.el); S.tableMounted = true; }

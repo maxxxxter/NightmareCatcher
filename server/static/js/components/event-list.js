@@ -1,4 +1,4 @@
-import { h, keepFocus } from '../core/dom.js';
+import { h, keepFocus, makeActivatable } from '../core/dom.js';
 import { fmtDateTime, fmtRelative, categoryLabel, severityLevel, severityLabel, sourceLabel } from '../core/format.js';
 import { createChip } from './chip.js';
 import { createEmpty } from './empty.js';
@@ -7,7 +7,7 @@ import { createEmpty } from './empty.js';
  * Ereignisliste.
  * createEventList({
  *   events: [{ id, ts, severity: 'critical'|'warning'|'info', category, device_name?, floor?, source?, message? }],
- *   limit?: 100, maxHeight?: 420, onClick?: (ereignis) => void,
+ *   limit?: 100, maxHeight?: 420, onClick?: (ereignis) => void, itemRole?: 'link'|'button',
  *   empty?: { title, text }   // Leerzustand
  * }) → { el, update(patch) }
  */
@@ -32,11 +32,7 @@ export function createEventList(props = {}) {
           h('div', { class: 'event__title' }, title),
           e.message ? h('div', { class: 'event__msg' }, e.message) : null,
           h('div', { class: 'event__meta' }, meta)));
-      if (p.onClick) {
-        li.classList.add('is-clickable'); li.tabIndex = 0;
-        li.addEventListener('click', () => p.onClick(e));
-        li.addEventListener('keydown', (k) => { if (k.key === 'Enter') p.onClick(e); });
-      }
+      if (p.onClick) makeActivatable(li, () => p.onClick(e), { role: p.itemRole || 'link' });
       return li;
     }));
   }
