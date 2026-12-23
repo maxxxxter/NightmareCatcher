@@ -45,12 +45,23 @@ GROUP_CATEGORIES_INFO = {"user_marker", "traceroute"}   # Info-Ereignisse, die t
 
 _lock = threading.RLock()
 _last_event_id: Optional[int] = None
+# Für den Dispatcher (notify): Start der letzten abgeschlossenen Runde (snap.now) und die IDs der Fälle,
+# die vor der ersten Runde nach dem Start schon offen waren (wann erfasst, welche IDs).
+last_cycle_started_ts: float = 0.0
+startup_open: Optional[tuple[float, frozenset[int]]] = None
 
 
 def reset() -> None:
     """Für Tests."""
-    global _last_event_id
+    global _last_event_id, last_cycle_started_ts, startup_open
     _last_event_id = None
+    last_cycle_started_ts = 0.0
+    startup_open = None
+
+
+def startup_open_ids() -> Optional[tuple[float, frozenset[int]]]:
+    """(Zeitpunkt, IDs) der beim Start offenen Fälle, sobald die erste Runde gelaufen ist, sonst None."""
+    return startup_open
 
 
 def min_confidence(s: dict) -> float:
@@ -298,10 +309,13 @@ def _close(inc: dict, now: float, reason: str) -> None:
 
 def run_cycle(now: Optional[float] = None) -> dict:
     """Eine Diagnose-Runde. Gibt eine kleine Zusammenfassung zurück (für Tests und Log)."""
+    global last_cycle_started_ts, startup_open
     with _lock:
         snap = build(now)
         findings = evaluate(snap)
         open_incidents = repo_incidents.list_open()
+        if startup_open is None:
+            startup_open = (time.time(), frozenset(i["id"] for i in open_incidents))
         open_by_key = {(i["scope"] or {}).get("key"): i for i in open_incidents if (i["scope"] or {}).get("key")}
         opened, updated, closed = [], [], []
         min_conf, close_s = min_confidence(snap.settings), close_after(snap.settings)
@@ -322,6 +336,7 @@ def run_cycle(now: Optional[float] = None) -> dict:
             if snap.now - last >= hold:
                 _close(inc, snap.now, "seit einigen Minuten unauffällig")
                 closed.append(inc["id"])
+        last_cycle_started_ts = snap.now
         return {"findings": len(findings), "opened": opened, "updated": updated, "closed": closed}
 
 

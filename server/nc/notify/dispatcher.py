@@ -4,6 +4,9 @@ Ablauf
 - Ein Listener (core.events.add_listener) legt jedes neue Ereignis in eine Queue.
 - Der Loop "notify_dispatch" ruft alle TICK_SECONDS step() auf.
 - step() filtert (Mindest-Schwere, Kategorie-Schalter, Marker), sammelt und verschickt:
+  * Zurückhalten: Ein Ereignis ohne Störungsfall wartet, bis die nächste Diagnose-Runde gelaufen
+    ist (höchstens LOOSE_HOLD_SECONDS = 35 s, kritische höchstens 40 s) und wird dann neu
+    zugeordnet. So kommen Folge-Ereignisse offener Fälle nicht einzeln noch einmal.
   * Bündelung: Nach einer Ruhephase geht die erste Meldung sofort raus. Was danach
     innerhalb von notify_bundle_minutes kommt, wird gesammelt und am Ende des Fensters
     als eine Nachricht verschickt (0 = alles sofort).
@@ -37,6 +40,10 @@ from nc.settings import store as settings
 log = logging.getLogger("nc.notify")
 
 TICK_SECONDS = 5
+# Lose Ereignisse (noch keinem Störungsfall zugeordnet) warten eine Diagnose-Runde (30 s) ab, bevor sie
+# einzeln gemeldet werden; kritische höchstens CRITICAL_MAX_DELAY.
+LOOSE_HOLD_SECONDS = 35
+CRITICAL_MAX_DELAY = 40
 MAX_QUEUE = 2000
 MAX_LINES = 15
 FAIL_EVENT_COOLDOWN = 3600
@@ -69,8 +76,11 @@ def _event_line(e: dict) -> str:
 
 
 def _incident_severity(inc: dict, evs: list[dict]) -> str:
-    sev = (inc.get("scope") or {}).get("severity")
-    return policy.worst([e.get("severity") for e in evs] + ([sev] if sev else []) or ["warning"])
+    """Schwere eines offenen Falls wie in der Übersicht (engine.incident_level): Stufe des Befunds
+    (scope.level, ältere Fälle scope.severity), critical bei einem kritischen Ereignis, aber nur
+    warning, solange der Befund unsicher ist (Konfidenz unter 0,6)."""
+    from nc.diagnosis.engine import incident_level
+    return incident_level({**inc, "status": "open"}, any(e.get("severity") == "critical" for e in evs))
 
 
 @dataclass
@@ -87,6 +97,7 @@ class _Item:
 class Dispatcher:
     pending: list[_Item] = field(default_factory=list)
     notified: dict[int, dict] = field(default_factory=dict)   # offene, bereits gemeldete Fälle
+    held: list[tuple[dict, float]] = field(default_factory=list)   # lose Ereignisse (Ereignis, angekommen)
     last_flush_ts: float = 0.0
     quiet_held: bool = False
     baseline_done: bool = False
@@ -96,15 +107,49 @@ class Dispatcher:
     # --- Sammeln ------------------------------------------------------------
 
     def _baseline(self) -> None:
-        """Vor dem Start geöffnete Fälle nicht erneut melden (sie wurden vor einem Neustart
-        schon gemeldet), ihr Ende aber schon."""
-        for inc in repo_incidents.list_open():
-            if inc["opened_ts"] < self.started_ts:
-                self.notified[inc["id"]] = inc
+        """Beim Start schon offene Fälle nicht erneut melden (sie wurden vor einem Neustart schon
+        gemeldet), ihr Ende aber schon. Maßgeblich sind die IDs der Fälle, die vor der ersten
+        Diagnose-Runde offen waren – nicht opened_ts: Die erste Runde nach dem Start öffnet Fälle mit
+        opened_ts in der Vergangenheit (Beginn des Befunds), die sind trotzdem neu."""
+        from nc.diagnosis import engine
+        with engine._lock:                 # keine Runde dazwischen
+            snap = engine.startup_open_ids()
+            ids = set(snap[1]) if snap is not None and snap[0] >= self.started_ts - 1 else None
+            for inc in repo_incidents.list_open():
+                # Ohne Runde seit dem Start kann nur ein Marker einen Fall geöffnet haben (opened_ts = jetzt).
+                old = inc["id"] in ids if ids is not None else inc["opened_ts"] < self.started_ts
+                if old:
+                    self.notified[inc["id"]] = inc
         self.baseline_done = True
 
     def _pending_incident_ids(self) -> set[int]:
         return {i.incident["id"] for i in self.pending if i.kind == "incident"}
+
+    def _to_incident(self, e: dict, inc_id: int) -> bool:
+        """Ereignis einem Fall zuordnen. False = Fall nicht (mehr) offen, Ereignis bleibt lose."""
+        if inc_id in self.notified:
+            self.suppressed += 1
+            return True
+        if inc_id in self._pending_incident_ids():
+            for item in self.pending:
+                if item.kind == "incident" and item.incident["id"] == inc_id:
+                    item.events.append(e)
+                    item.severity = policy.worst([item.severity, e.get("severity")])
+            return True
+        inc = repo_incidents.get(inc_id)
+        if inc and inc["status"] == "open":
+            self.pending.append(_Item("incident", policy.worst([e.get("severity")]), e["ts"], [e], inc))
+            return True
+        return False
+
+    def _release_due(self, e: dict, arrived: float, now: float) -> bool:
+        """Loses Ereignis jetzt freigeben? Nach einer abgeschlossenen Diagnose-Runde, die nach seiner
+        Ankunft begann (dann hätte sie es zugeordnet), spätestens nach LOOSE_HOLD_SECONDS, kritische
+        spätestens nach CRITICAL_MAX_DELAY."""
+        from nc.diagnosis import engine
+        limit = min(LOOSE_HOLD_SECONDS, CRITICAL_MAX_DELAY) if e.get("severity") == "critical" \
+            else LOOSE_HOLD_SECONDS
+        return now - arrived >= limit or engine.last_cycle_started_ts >= arrived
 
     def collect(self, s: dict, now: float) -> None:
         if not self.baseline_done:
@@ -113,21 +158,20 @@ class Dispatcher:
         new_events = [e for e in _drain() if policy.event_qualifies(e, s)]
         for e in new_events:
             inc_id = repo_incidents.incident_for_event(e["id"]) if e.get("id") else None
-            if inc_id is None:
+            if inc_id is None or not self._to_incident(e, inc_id):
+                # Noch keinem Fall zugeordnet: Die Diagnose (alle 30 s) ordnet Folge-Ereignisse offener
+                # Fälle erst in ihrer nächsten Runde zu. Bis dahin zurückhalten, dann neu prüfen.
+                self.held.append((e, now))
+        still: list[tuple[dict, float]] = []
+        for e, arrived in self.held:
+            inc_id = repo_incidents.incident_for_event(e["id"]) if e.get("id") else None
+            if inc_id is not None and self._to_incident(e, inc_id):
+                continue
+            if self._release_due(e, arrived, now):
                 loose.append(e)
-            elif inc_id in self.notified:
-                self.suppressed += 1
-            elif inc_id in self._pending_incident_ids():
-                for item in self.pending:
-                    if item.kind == "incident" and item.incident["id"] == inc_id:
-                        item.events.append(e)
-                        item.severity = policy.worst([item.severity, e.get("severity")])
             else:
-                inc = repo_incidents.get(inc_id)
-                if inc and inc["status"] == "open":
-                    self.pending.append(_Item("incident", policy.worst([e.get("severity")]), e["ts"], [e], inc))
-                else:
-                    loose.append(e)
+                still.append((e, arrived))
+        self.held = still
         if loose:
             self.pending.append(_Item("events", policy.worst(e.get("severity") for e in loose),
                                       min(e["ts"] for e in loose), loose))
@@ -357,7 +401,7 @@ def reset() -> None:
 def status() -> dict:
     s = settings.get_all(mask_secrets=False)
     d = DISPATCHER
-    return {"pending": sum(max(1, len(i.events)) for i in d.pending),
+    return {"pending": sum(max(1, len(i.events)) for i in d.pending) + len(d.held),
             "quiet_now": policy.in_quiet_hours(s), "last_flush_ts": d.last_flush_ts or None,
             "open_incidents_notified": sorted(d.notified)}
 

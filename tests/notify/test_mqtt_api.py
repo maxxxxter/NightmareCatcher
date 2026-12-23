@@ -73,7 +73,9 @@ def test_mqtt_as_notification_channel(notify_db, fake_broker):
     from nc.notify import dispatcher
     _mqtt_settings(fake_broker.port)
     emit("agent", "critical", "disconnect", "TV-Box weg", device_name="TV-Box")
-    dispatcher.DISPATCHER.step()
+    now = time.time()
+    dispatcher.DISPATCHER.step(now)
+    dispatcher.DISPATCHER.step(now + dispatcher.LOOSE_HOLD_SECONDS)       # lose Ereignisse warten eine Runde
     assert _wait(lambda: fake_broker.by_topic("nightmarecatcher/notification"))
     payload = json.loads(fake_broker.by_topic("nightmarecatcher/notification")[0]["payload"])
     assert payload["title"] == "TV-Box weg" and payload["level"] == "critical"
