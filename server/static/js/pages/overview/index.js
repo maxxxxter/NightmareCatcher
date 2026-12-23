@@ -8,7 +8,7 @@ import { pageHeader } from '../../core/page.js';
 import { fmtTime, fmtRelative, fmtNumber, deviceTypeLabel, levelLabel, DASH } from '../../core/format.js';
 import { createCard, createLights, createEventList, createEmpty, createChip, createGauge } from '../../components/index.js';
 import { createDiagnosis, createMarkButton, demoTime, uiLevel, useStyle } from './shared.js';
-import { confidenceInfo, topUplinks, throughputKey, trafficStatus } from './logic.js';
+import { confidenceInfo, incidentFloor, incidentLevel, topUplinks, throughputKey, trafficStatus, worstIncidentLevel } from './logic.js';
 
 const AREA_LINKS = { agents: ['devices'], lan: ['network'], wlan: ['network'], gateway: ['network'], internet: null };
 const AREA_DEFAULTS = [
@@ -161,15 +161,16 @@ function renderIncidents(ov, err) {
     return;
   }
   const list = ov.open_incidents || [];
-  s.incCard.update({ status: list.length ? { level: 'warning', label: `${list.length} offen` } : { level: 'ok', label: 'Keine' } });
+  s.incCard.update({ status: list.length ? { level: worstIncidentLevel(list), label: `${list.length} offen` } : { level: 'ok', label: 'Keine' } });
   if (!list.length) { replace(s.incBody, createEmpty({ icon: 'ok', compact: true, title: 'Keine offenen Störungen', text: 'Es läuft gerade nichts aus dem Ruder.' }).el); return; }
   replace(s.incBody, h('ul', { class: 'pg-overview-inc' }, list.map((inc) => {
     const ci = confidenceInfo(inc.confidence);
     const bits = [`seit ${fmtTime(inc.opened_ts)} (${fmtRelative(inc.opened_ts)})`, `${inc.event_count} ${inc.event_count === 1 ? 'Ereignis' : 'Ereignisse'}`];
     if (ci) bits.push(`Sicherheit ${ci.label}`);
-    if (inc.scope && inc.scope.floor) bits.push(inc.scope.floor);
+    const floor = incidentFloor(inc);
+    if (floor) bits.push(floor);
     return h('li', null, h('a', { class: 'pg-overview-inc__item', href: `#/incidents/${encodeURIComponent(inc.id)}` },
-      createChip({ level: 'warning', label: 'Offen' }).el,
+      createChip({ level: incidentLevel(inc), label: 'Offen' }).el,
       h('span', { class: 'pg-overview-inc__main' },
         h('span', { class: 'pg-overview-inc__title' }, inc.title),
         h('span', { class: 'pg-overview-inc__meta' }, bits.join(' · '))),

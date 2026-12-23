@@ -22,3 +22,19 @@ test('trafficStatus: veraltete Werte sind nicht „Normal“', () => {
   assert.equal(trafficStatus([{ level: 'critical' }]).label, 'Überlastet');
   assert.equal(trafficStatus([{ level: 'unknown', utilization_pct: null, rx_bps: 1 }]).label, 'Normal');
 });
+
+import { incidentFloor, worstIncidentLevel, incidentLevel } from '../../server/static/js/pages/overview/logic.js';
+
+test('incidentFloor: scope.floor oder scope.floors', () => {
+  assert.equal(incidentFloor({ scope: { floor: 'EG' } }), 'EG');
+  assert.equal(incidentFloor({ scope: { floors: ['EG', '1.OG'] } }), 'EG, 1.OG');
+  assert.equal(incidentFloor({ scope: {} }), '');
+  assert.equal(incidentFloor(null), '');
+});
+
+test('Störungs-Ampel folgt inc.level', () => {
+  assert.equal(incidentLevel({ status: 'open', level: 'critical' }), 'error');
+  assert.equal(worstIncidentLevel([{ status: 'open', level: 'warning' }, { status: 'open', level: 'critical' }]), 'error');
+  assert.equal(worstIncidentLevel([{ status: 'open', level: 'warning' }]), 'warning');
+  assert.equal(worstIncidentLevel([]), 'unknown');
+});

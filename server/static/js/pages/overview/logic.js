@@ -35,6 +35,19 @@ export function incidentDuration(inc, nowSec = Date.now() / 1000) {
   return Math.max(0, end - inc.opened_ts);
 }
 
+/** Etage(n) einer Störung als Text: scope.floor oder scope.floors (kommagetrennt), sonst ''. */
+export function incidentFloor(inc) {
+  const sc = (inc && inc.scope) || {};
+  if (sc.floor) return String(sc.floor);
+  return Array.isArray(sc.floors) ? sc.floors.filter(Boolean).join(', ') : '';
+}
+
+/** Schlimmste Stufe mehrerer Störungen (error vor warning vor ok). */
+export function worstIncidentLevel(list) {
+  const lv = (list || []).map(incidentLevel);
+  return lv.includes('error') ? 'error' : lv.includes('warning') ? 'warning' : lv.length ? 'ok' : 'unknown';
+}
+
 /** Stufe einer Störung für die Anzeige: offen → warning (ab Konfidenz 0,75 mit Schwere error, wenn level gesetzt), zu → ok. */
 export function incidentLevel(inc) {
   if (!inc) return 'unknown';

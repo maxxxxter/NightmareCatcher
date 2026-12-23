@@ -10,7 +10,7 @@ import {
 import { createCard, createChip, createEmpty, createEventList, createMetric, createTable } from '../../components/index.js';
 import { createDiagnosis, demoTime, useStyle } from '../overview/shared.js';
 import {
-  analyzeHops, buildTimeline, confidenceInfo, filterEvents, filterIncidents, incidentDuration, incidentLevel, mergeOptions, timelinePos,
+  analyzeHops, buildTimeline, confidenceInfo, filterEvents, filterIncidents, incidentDuration, incidentFloor, incidentLevel, mergeOptions, timelinePos, worstIncidentLevel,
 } from '../overview/logic.js';
 
 const STATUS_FILTERS = [{ id: '', label: 'Alle' }, { id: 'open', label: 'Offen' }, { id: 'closed', label: 'Behoben' }];
@@ -105,7 +105,7 @@ function buildList(ctx) {
   s.table = createTable({
     columns: [
       { key: 'status', label: 'Status', sortValue: r => (r.status === 'open' ? 0 : 1), format: (v, r) => createChip({ level: incidentLevel(r), label: r.status === 'open' ? 'Offen' : 'Behoben' }).el },
-      { key: 'title', label: 'Störung', format: (v, r) => h('span', { class: 'pg-incidents-title' }, h('b', null, r.title), r.scope && r.scope.floor ? h('span', { class: 'muted' }, ` · ${r.scope.floor}`) : null) },
+      { key: 'title', label: 'Störung', format: (v, r) => h('span', { class: 'pg-incidents-title' }, h('b', null, r.title), incidentFloor(r) ? h('span', { class: 'muted' }, ` · ${incidentFloor(r)}`) : null) },
       { key: 'opened_ts', label: 'Beginn', format: v => fmtDateTime(v) },
       { key: 'duration', label: 'Dauer', align: 'right', sortValue: r => incidentDuration(r), format: (v, r) => fmtDuration(incidentDuration(r)) },
       { key: 'confidence', label: 'Sicherheit', align: 'right', format: (v) => { const ci = confidenceInfo(v); return ci ? `${ci.label} (${ci.pct} %)` : DASH; } },
@@ -156,7 +156,7 @@ function renderList(data, err) {
   }
   const items = filterIncidents(data && data.items, s.ctx.route.query.status);
   const open = items.filter(i => i.status === 'open').length;
-  s.listCard.update({ status: open ? { level: 'warning', label: `${open} offen` } : { level: 'ok', label: 'Keine offen' } });
+  s.listCard.update({ status: open ? { level: worstIncidentLevel(items.filter(i => i.status === 'open')), label: `${open} offen` } : { level: 'ok', label: 'Keine offen' } });
   if (!s.listBody.contains(s.table.el)) replace(s.listBody, s.table.el);
   s.table.update({ rows: items });
 }
@@ -224,14 +224,15 @@ function renderDetail(inc, err) {
     h('span', { class: 'page-head__sub' }, `${span} · ${fmtDuration(dur)}`)));
 
   // Ursache
-  const d = inc.diagnosis || { level: inc.status === 'open' ? 'warning' : 'ok', text: inc.title, confidence: inc.confidence, cause_rule: inc.cause_rule, affected: [], evidence: [] };
+  // Ohne eigenen Befund gilt die Ampel des Falls (inc.level: ok | warning | critical).
+  const d = inc.diagnosis || { level: inc.level || (inc.status === 'open' ? 'warning' : 'ok'), text: inc.title, confidence: inc.confidence, cause_rule: inc.cause_rule, affected: [], evidence: [] };
   s.diag.update(inc.status === 'closed' ? { ...d, since_ts: null } : d, { note: inc.cause_rule ? `Regel: ${inc.cause_rule}` : '' });
   const ci = confidenceInfo(d.confidence ?? inc.confidence);
   s.diagCard.update({ status: ci ? { level: ci.pct >= 75 ? 'ok' : ci.pct >= 50 ? 'info' : 'unknown', label: `Sicherheit ${ci.label}` } : null });
 
   // Kennzahlen
   const scope = inc.scope || {};
-  const where = [scope.floor, ...(Array.isArray(scope.devices) ? scope.devices : [])].filter(Boolean).join(', ');
+  const where = [incidentFloor(inc), ...(Array.isArray(scope.devices) ? scope.devices : [])].filter(Boolean).join(', ');
   const sevCount = (inc.events || []).reduce((acc, e) => { acc[e.severity] = (acc[e.severity] || 0) + 1; return acc; }, {});
   replace(s.factsBody,
     createMetric({ label: 'Dauer', value: fmtDuration(dur), size: 'sm', hint: inc.status === 'open' ? 'läuft noch' : 'abgeschlossen' }).el,
