@@ -164,7 +164,10 @@ def build_state(s: dict, now: float | None = None) -> dict:
         if area in areas:
             areas[area] = LEVEL_OF[policy.worst([_sev(areas[area]), e["severity"]])]
     open_incidents = repo_incidents.list_open()
-    levels = list(areas.values()) + (["warning"] if open_incidents else [])
+    # offene Störungen mit ihrer echten Stufe wie in der Übersicht (engine.incident_level)
+    from nc.diagnosis.engine import open_incident_levels    # spät: Diagnose zieht viele Module nach
+    inc_levels = open_incident_levels(open_incidents)
+    levels = list(areas.values()) + list(inc_levels.values())
     status = LEVEL_OF[policy.worst(_sev(lv) for lv in levels)] if levels else "ok"
     last = max(recent, key=lambda e: e["ts"]) if recent else None
     return {
