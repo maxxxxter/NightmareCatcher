@@ -13,7 +13,8 @@ from __future__ import annotations
 from typing import Any, Literal, Optional
 
 from ncommon.categories import AGENT_CATEGORIES
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from ncommon.hosts import is_valid_target
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Level = Literal["ok", "warning", "critical", "unknown"]
 Severity = Literal["info", "warning", "critical"]
@@ -132,10 +133,39 @@ class AgentCommandsOut(_Model):
     commands: list[AgentCommand]
 
 
+class TraceroutePayload(BaseModel):
+    """Auftrag traceroute: Ziel optional (sonst wählt der Agent sein Internet-Ziel)."""
+    model_config = ConfigDict(extra="forbid")
+    target: Optional[str] = Field(default=None, max_length=253)
+    trigger: Optional[Literal["mark", "anomaly", "manual"]] = None
+
+    @field_validator("target")
+    @classmethod
+    def _target(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and not is_valid_target(v):
+            raise ValueError("Nur IP-Adresse oder Hostname erlaubt (nicht mit '-' beginnend)")
+        return v
+
+
+class MeasureNowPayload(BaseModel):
+    """Auftrag measure_now: nur der Auslöser."""
+    model_config = ConfigDict(extra="forbid")
+    trigger: Optional[Literal["mark", "anomaly", "manual"]] = None
+
+
+COMMAND_PAYLOADS = {"traceroute": TraceroutePayload, "measure_now": MeasureNowPayload}
+
+
 class AgentCommandCreateIn(_Model):
     device_name: str = Field(min_length=1, max_length=80)
     kind: Literal["traceroute", "measure_now"]
     payload: dict = {}
+
+    @model_validator(mode="after")
+    def _check_payload(self):
+        # Je Auftragsart nur bekannte Felder; ungültig -> 422.
+        self.payload = COMMAND_PAYLOADS[self.kind].model_validate(self.payload).model_dump(exclude_none=True)
+        return self
 
 
 class AgentCommandCreateOut(_Model):

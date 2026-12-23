@@ -52,10 +52,13 @@ def test_report_clamps_future_timestamp_and_received(clients):
 
 
 def test_command_channel_roundtrip(clients):
-    remote, _ = clients
-    cid = remote.post("/api/v2/agent/commands", json={"device_name": "Notebook", "kind": "traceroute",
+    remote, local = clients
+    # Aufträge von Hand anlegen ist Admin-Sache (lokal oder mit Passwort)
+    assert remote.post("/api/v2/agent/commands", json={"device_name": "Notebook", "kind": "measure_now"}
+                       ).status_code == 403
+    cid = local.post("/api/v2/agent/commands", json={"device_name": "Notebook", "kind": "traceroute",
                                                        "payload": {"target": "1.1.1.1"}}).json()["id"]
-    assert remote.post("/api/v2/agent/commands", json={"device_name": "x", "kind": "rm -rf"}).status_code == 422
+    assert local.post("/api/v2/agent/commands", json={"device_name": "x", "kind": "rm -rf"}).status_code == 422
     cmds = remote.post("/api/report", json=_report()).json()["commands"]
     assert [c["id"] for c in cmds] == [cid] and cmds[0]["payload"]["target"] == "1.1.1.1"
     assert remote.get("/api/v2/agent/commands", params={"device": "Notebook"}).json() == {"commands": []}

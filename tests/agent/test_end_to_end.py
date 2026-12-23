@@ -11,7 +11,7 @@ from test_agent_core import HOPS, WLAN, fake_ping, wait_for
 
 @pytest.fixture()
 def core_for(clients, monkeypatch):
-    remote, _local = clients
+    remote, local = clients
     monkeypatch.setattr(agent_mod, "ping_host", fake_ping({"8.8.8.8": 4}))
     made = []
 
@@ -22,6 +22,7 @@ def core_for(clients, monkeypatch):
                          wlan_fn=lambda: WLAN, mac_fn=lambda: None)
         made.append(core)
         return core
+    make.admin = local  # Aufträge von Hand anlegen: nur Admin
     yield make, remote
     for c in made:
         c.close()
@@ -40,7 +41,7 @@ def test_report_command_traceroute_roundtrip(core_for):
     assert row["rssi_dbm"] == -60 and row["band"] == "5" and row["bssid"] == "aa:bb:cc:dd:ee:01"
     assert row["tx_rate_mbps"] == 866.7
 
-    cid = remote.post("/api/v2/agent/commands", json={
+    cid = make.admin.post("/api/v2/agent/commands", json={
         "device_name": "PC-Test", "kind": "traceroute",
         "payload": {"target": "1.1.1.1", "trigger": "mark"}}).json()["id"]
     core.cycle()  # Auftrag kommt mit der Report-Antwort
@@ -61,7 +62,7 @@ def test_report_command_traceroute_roundtrip(core_for):
 def test_measure_now_roundtrip(core_for):
     make, remote = core_for
     core = make()
-    cid = remote.post("/api/v2/agent/commands",
+    cid = make.admin.post("/api/v2/agent/commands",
                       json={"device_name": "PC-Test", "kind": "measure_now", "payload": {}}).json()["id"]
     core.cycle()
     assert core.wake.is_set()

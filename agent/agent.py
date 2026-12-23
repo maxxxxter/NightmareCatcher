@@ -60,6 +60,8 @@ MARK_PATH = "/api/v2/mark"
 MARK_V1_PATH = "/api/mark"
 
 ANOMALY_TRACE_COOLDOWN_S = 300   # höchstens eine Auffälligkeits-Traceroute je Ziel in 5 min
+MAX_TRACE_QUEUE = 8              # laufende + wartende Traceroutes (je Ziel höchstens eine)
+MAX_PENDING_MEASURE = 20         # gesammelte measure_now-Aufträge bis zur nächsten Messung
 COMMAND_POLL_SECONDS = 5         # Zusatzabfrage der Aufträge bei langen Meldeintervallen
 TRACE_MAX_HOPS = 20
 
@@ -439,9 +441,16 @@ class AgentCore:
                 self.post_result(cid, {"ok": False, "error": "Ungültiges Ziel"})
                 return
             why = {"mark": "Marker", "anomaly": "Auffälligkeit"}.get(payload.get("trigger"), "Server")
+            if self.start_trace(target, "command", command_id=cid) is None:
+                self.log(f"[{self._now()}] Auftrag #{cid}: Traceroute zu {target} läuft bereits "
+                         "oder Warteschlange voll - übersprungen")
+                self.post_result(cid, {"ok": False, "error": "Traceroute läuft bereits oder Warteschlange voll"})
+                return
             self.log(f"[{self._now()}] Auftrag #{cid}: Traceroute zu {target} ({why})")
-            self.start_trace(target, "command", command_id=cid)
         elif kind == "measure_now":
+            if len(self._pending_measure) >= MAX_PENDING_MEASURE:
+                self.post_result(cid, {"ok": False, "error": "Zu viele offene Messaufträge"})
+                return
             self.log(f"[{self._now()}] Auftrag #{cid}: sofort messen")
             self._pending_measure.append(cid)
             self.wake.set()
@@ -491,8 +500,12 @@ class AgentCore:
         return True
 
     def start_trace(self, target: str, trigger: str, command_id: Optional[int] = None):
-        """Startet eine Traceroute im Hintergrund (blockiert die Messung nicht)."""
+        """Startet eine Traceroute im Hintergrund (blockiert die Messung nicht).
+        Gibt None zurück (und startet nichts), wenn zum selben Ziel schon eine läuft
+        oder wartet oder die Warteschlange voll ist."""
         with self._state_lock:
+            if target in self._tracing or len(self._tracing) >= MAX_TRACE_QUEUE:
+                return None
             self._tracing.add(target)
             running = len(self._tracing)
         self._set_status(traces_running=running)
