@@ -224,7 +224,8 @@ class AgentCore:
                  trace_fn: Optional[Callable[[str], list]] = None,
                  wlan_fn: Optional[Callable[[], Optional[dict]]] = None,
                  mac_fn: Callable[[], Optional[str]] = local_mac,
-                 trace_workers: int = 2) -> None:
+                 trace_workers: int = 2,
+                 wlan_problem_fn: Optional[Callable[[], Optional[str]]] = None) -> None:
         self.cfg = cfg
         self.a = cfg["agent"]
         self.url = str(self.a["server_url"]).rstrip("/")
@@ -236,6 +237,9 @@ class AgentCore:
         self.headers = auth_headers(cfg)
         self.trace_fn = trace_fn or (lambda target: tracer.trace(target, max_hops=TRACE_MAX_HOPS))
         self.wlan_fn = wlan_fn or get_wlan_info
+        if wlan_problem_fn is None and self.wlan_fn is get_wlan_info:
+            wlan_problem_fn = wlan_utils.last_problem
+        self.wlan_problem_fn = wlan_problem_fn
         self._mac_fallback = mac_fn() if mac_fn else None
 
         self.wake = threading.Event()
@@ -394,7 +398,11 @@ class AgentCore:
                 wlan = None
 
         payload = build_payload(self.cfg, ts, results, wlan, self._mac_fallback)
-        problem = wlan_utils.last_problem() if wlan is None and self.wlan_fn is get_wlan_info else None
+        problem = self.wlan_problem_fn() if wlan is None and self.wlan_problem_fn else None
+        if problem == wlan_utils.PROBLEM_LOCATION:
+            # WLAN-Adapter vorhanden, Werte aber gesperrt (Windows 11 24H2 ohne
+            # Ortungsfreigabe): nicht als LAN melden, WLAN-Felder bleiben leer.
+            payload["connection_type"] = "WLAN"
         if problem == wlan_utils.PROBLEM_LOCATION and self._last_wlan_problem != problem:
             self.log(f"[{self._now()}] WLAN-Werte gesperrt: Windows verlangt die Ortungsfreigabe "
                      "(Einstellungen > Datenschutz > Ortung, 'Desktop-Apps Zugriff erlauben').")

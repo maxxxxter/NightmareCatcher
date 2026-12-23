@@ -50,3 +50,43 @@ def test_total_loss_stays_critical(monkeypatch):
     monkeypatch.setattr(agent_mod, "ping_host", fake_ping({"1.1.1.1": 8}))
     _, ev = agent_mod._measure("Internet-1", "1.1.1.1", make_cfg(ping_count=8))
     assert ev["severity"] == "critical"
+
+
+def test_wlan_without_location_permission_reports_wlan(monkeypatch):
+    import wlan_utils
+    monkeypatch.setattr(agent_mod, "ping_host", fake_ping())
+    cfg = make_cfg()
+    core = AgentCore(cfg, build_targets(cfg), FakeServer().client(), log=lambda m: None,
+                     trace_fn=lambda t: [], wlan_fn=lambda: None, mac_fn=lambda: None,
+                     wlan_problem_fn=lambda: wlan_utils.PROBLEM_LOCATION)
+    try:
+        p = core.cycle()
+        assert p["connection_type"] == "WLAN"
+        assert p["rssi_dbm"] is None and p["bssid"] is None and p["wlan_signal_percent"] is None
+        assert core.snapshot()["wlan_problem"] == wlan_utils.PROBLEM_LOCATION
+    finally:
+        core.close()
+
+
+def test_no_wlan_adapter_reports_lan(monkeypatch):
+    import wlan_utils
+    monkeypatch.setattr(agent_mod, "ping_host", fake_ping())
+    cfg = make_cfg()
+    for problem in (None, wlan_utils.PROBLEM_NO_ADAPTER):
+        core = AgentCore(cfg, build_targets(cfg), FakeServer().client(), log=lambda m: None,
+                         trace_fn=lambda t: [], wlan_fn=lambda: None, mac_fn=lambda: None,
+                         wlan_problem_fn=lambda: problem)
+        try:
+            assert core.cycle()["connection_type"] == "LAN"
+        finally:
+            core.close()
+
+
+def test_default_wlan_fn_uses_last_problem():
+    cfg = make_cfg()
+    import wlan_utils
+    core = AgentCore(cfg, build_targets(cfg), FakeServer().client(), mac_fn=lambda: None)
+    try:
+        assert core.wlan_problem_fn is wlan_utils.last_problem
+    finally:
+        core.close()
