@@ -59,6 +59,26 @@ export function topUplinks(items, n = 4) {
   }).slice(0, n);
 }
 
+/** Veralteter Durchsatz-Eintrag: Ampel „unknown“, aber noch eine Auslastung (wie isStale in core/format.js). */
+function staleItem(it) {
+  if (!it || String(it.level || '').toLowerCase() !== 'unknown') return false;
+  return it.utilization_pct != null && isFinite(it.utilization_pct);
+}
+
+/**
+ * Status der Karte „Interner Verkehr“ aus den gezeigten Uplinks: kritisch vor Warnung
+ * vor veraltet; „Normal“ nur, wenn alle Werte aktuell und in Ordnung sind.
+ * → { level, label, title? }
+ */
+export function trafficStatus(items) {
+  const lv = (items || []).map(it => String((it && it.level) || '').toLowerCase());
+  if (lv.some(l => l === 'critical' || l === 'error')) return { level: 'error', label: 'Überlastet' };
+  if (lv.some(l => l === 'warning' || l === 'warn')) return { level: 'warning', label: 'Hoch ausgelastet' };
+  const stale = (items || []).filter(staleItem).length;
+  if (stale) return { level: 'unknown', label: 'Daten veraltet', title: `${stale} von ${items.length} Werten sind veraltet.` };
+  return { level: 'ok', label: 'Normal' };
+}
+
 /** Schlüssel eines Durchsatz-Eintrags (Gerät + Port). */
 export function throughputKey(it) { return `${it.device_mac}|${it.port_idx ?? 'up'}`; }
 

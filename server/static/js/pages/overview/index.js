@@ -8,7 +8,7 @@ import { pageHeader } from '../../core/page.js';
 import { fmtTime, fmtRelative, fmtNumber, deviceTypeLabel, levelLabel, DASH } from '../../core/format.js';
 import { createCard, createLights, createEventList, createEmpty, createChip, createGauge } from '../../components/index.js';
 import { createDiagnosis, createMarkButton, demoTime, uiLevel, useStyle } from './shared.js';
-import { confidenceInfo, topUplinks, throughputKey } from './logic.js';
+import { confidenceInfo, topUplinks, throughputKey, trafficStatus } from './logic.js';
 
 const AREA_LINKS = { agents: ['devices'], lan: ['network'], wlan: ['network'], gateway: ['network'], internet: null };
 const AREA_DEFAULTS = [
@@ -222,11 +222,7 @@ function renderTraffic(lan, err) {
 
   const keys = items.map(throughputKey);
   for (const [k, g] of s.gauges) if (!keys.includes(k)) { g.gauge.destroy(); s.gauges.delete(k); }
-  const worst = items.reduce((acc, it) => {
-    const l = uiLevel(it.level);
-    return l === 'error' || (l === 'warning' && acc !== 'error') ? l : acc;
-  }, 'ok');
-  s.trafficCard.update({ status: worst === 'ok' ? { level: 'ok', label: 'Normal' } : { level: worst, label: worst === 'error' ? 'Überlastet' : 'Hoch ausgelastet' } });
+  s.trafficCard.update({ status: trafficStatus(items) });
 
   const nodes = items.map((it) => {
     const k = throughputKey(it);

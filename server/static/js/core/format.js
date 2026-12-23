@@ -113,6 +113,19 @@ export function severityLabel(sev) { return SEVERITY_LABELS[String(sev || '').to
 const LEVEL_LABELS = { ok: 'In Ordnung', warning: 'Auffällig', error: 'Gestört', info: 'Info', unknown: 'Keine Daten' };
 export function levelLabel(level) { return LEVEL_LABELS[level] || LEVEL_LABELS.unknown; }
 
+/**
+ * Veralteter Messwert: Server-Ampel „unknown“, aber eine Auslastung ist noch da
+ * (/api/v2/lan/throughput lässt bei zu alten Uplink-Werten die letzte utilization_pct
+ * stehen; ohne Link-Geschwindigkeit ist „unknown“ dagegen der Normalfall). Solche Werte
+ * werden grau als „veraltet“ gezeigt und nie nach den Schwellen eingefärbt.
+ * Akzeptiert API-Felder (utilization_pct) und Tacho-Felder (utilizationPct).
+ */
+export function isStale(item) {
+  if (!item || String(item.level || '').toLowerCase() !== 'unknown') return false;
+  const pct = item.utilization_pct ?? item.utilizationPct;
+  return pct != null && isFinite(pct);
+}
+
 /** Stufe aus Prozentwert nach Vorgabe: ab 70 % warning, ab 90 % error. */
 export function percentLevel(p, warnFrom = 70, errorFrom = 90) {
   if (p == null || !isFinite(p)) return 'unknown';

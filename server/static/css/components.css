@@ -153,6 +153,9 @@
 .gauge__unit { font-size: 0.5em; font-weight: 600; color: var(--c-muted); margin-left: 2px; }
 .gauge[data-level="warning"] .gauge__num { color: var(--c-warning); }
 .gauge[data-level="error"] .gauge__num { color: var(--c-error); }
+.gauge[data-level="stale"] .gauge__num, .gauge[data-level="stale"] .gauge__rx, .gauge[data-level="stale"] .gauge__tx { color: var(--c-muted); }
+.gauge__stale { color: var(--c-muted); font-size: var(--fs-range); font-style: italic; }
+.gauge__stale[hidden] { display: none; }
 .gauge__rates { display: flex; flex-direction: column; font-size: var(--fs-range); font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; }
 .gauge__rx { color: var(--c-down); }
 .gauge__tx { color: var(--c-up); }

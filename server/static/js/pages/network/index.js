@@ -4,7 +4,7 @@
 import { h, replace, svg } from '../../core/dom.js';
 import { pageHeader } from '../../core/page.js';
 import {
-  fmtBps, fmtNumber, fmtPercent, fmtDuration, deviceTypeLabel, severityLevel, levelLabel, DASH,
+  fmtBps, fmtNumber, fmtPercent, fmtDuration, deviceTypeLabel, isStale, severityLevel, levelLabel, DASH,
 } from '../../core/format.js';
 import {
   createCard, createChart, createChip, createEmpty, createGauge, createMetric, createTable,
@@ -31,12 +31,13 @@ function gaugeData(item) {
     rxBps: item ? item.rx_bps : null,
     txBps: item ? item.tx_bps : null,
     linkMbps: item ? item.link_mbps : null,
-    level: item && item.level && item.level !== 'unknown' ? item.level : null,
+    // „unknown“ bleibt erhalten: mit Werten zeigt der Tacho „veraltet“ (grau) statt Schwellenfarbe.
+    level: item && item.level ? item.level : null,
   };
 }
 
 function itemLevel(item) {
-  if (!item) return 'unknown';
+  if (!item || isStale(item)) return 'unknown';
   const l = severityLevel(item.level);
   return l !== 'unknown' && l !== 'info' ? l : utilLevel(item.utilization_pct);
 }
@@ -169,9 +170,12 @@ function renderGauges() {
   }
   const levels = items.map(itemLevel);
   const nErr = levels.filter(l => l === 'error').length, nWarn = levels.filter(l => l === 'warning').length;
+  const nStale = items.filter(isStale).length;
   card.update({
     subtitle: `${items.length} Uplinks · stärkste zuerst`,
-    status: nErr ? { level: 'error', label: `${nErr} überlastet` } : nWarn ? { level: 'warning', label: `${nWarn} stark ausgelastet` } : { level: 'ok', label: 'Genug Luft' },
+    status: nErr ? { level: 'error', label: `${nErr} überlastet` } : nWarn ? { level: 'warning', label: `${nWarn} stark ausgelastet` }
+      : nStale ? { level: 'unknown', label: nStale === items.length ? 'Daten veraltet' : `${nStale} veraltet`, title: 'Für diese Uplinks liegen nur alte Werte vor.' }
+        : { level: 'ok', label: 'Genug Luft' },
   });
 
   const row = S.gaugeRow;
@@ -263,7 +267,7 @@ function renderDetail() {
   D.card.update({
     title: name,
     subtitle: [type === 'ap' ? 'Access Point' : typeLabel(type), model, floor].filter(Boolean).join(' · '),
-    status: uplink ? { level: lvl, label: uplink.utilization_pct != null ? `Uplink ${fmtNumber(uplink.utilization_pct)} %` : 'Uplink ohne Link-Angabe' }
+    status: uplink ? { level: lvl, label: isStale(uplink) ? 'Uplink: Daten veraltet' : uplink.utilization_pct != null ? `Uplink ${fmtNumber(uplink.utilization_pct)} %` : 'Uplink ohne Link-Angabe' }
       : node ? { level: lvl } : null,
   });
 

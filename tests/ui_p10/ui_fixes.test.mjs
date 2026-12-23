@@ -1,0 +1,24 @@
+// Node-Tests für die Korrekturen aus dem Oberflächen-Review (P10-D3).
+// Aufruf über test_ui_p10.py oder: node --test tests/ui_p10/
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { isStale } from '../../server/static/js/core/format.js';
+import { trafficStatus } from '../../server/static/js/pages/overview/logic.js';
+
+test('isStale: nur „unknown“ mit noch vorhandener Auslastung ist veraltet', () => {
+  assert.equal(isStale({ level: 'unknown', utilization_pct: 42 }), true);
+  assert.equal(isStale({ level: 'unknown', utilizationPct: 0 }), true);
+  assert.equal(isStale({ level: 'unknown', utilization_pct: null, rx_bps: 5 }), false); // ohne Link: normal
+  assert.equal(isStale({ level: 'ok', utilization_pct: 42 }), false);
+  assert.equal(isStale(null), false);
+});
+
+test('trafficStatus: veraltete Werte sind nicht „Normal“', () => {
+  assert.equal(trafficStatus([{ level: 'ok', utilization_pct: 5 }]).label, 'Normal');
+  assert.equal(trafficStatus([{ level: 'unknown', utilization_pct: 95 }]).label, 'Daten veraltet');
+  assert.equal(trafficStatus([{ level: 'unknown', utilization_pct: 95 }]).level, 'unknown');
+  assert.equal(trafficStatus([{ level: 'ok', utilization_pct: 5 }, { level: 'unknown', utilization_pct: 9 }]).label, 'Daten veraltet');
+  assert.equal(trafficStatus([{ level: 'warning', utilization_pct: 75 }, { level: 'unknown', utilization_pct: 9 }]).level, 'warning');
+  assert.equal(trafficStatus([{ level: 'critical' }]).label, 'Überlastet');
+  assert.equal(trafficStatus([{ level: 'unknown', utilization_pct: null, rx_bps: 1 }]).label, 'Normal');
+});
