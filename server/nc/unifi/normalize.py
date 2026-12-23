@@ -116,7 +116,8 @@ def device_from_integration(dev: dict, detail: Optional[dict] = None, stats: Opt
         out["port_table"] = [{
             "port_idx": _first(p, "idx", "portIdx", "index"),
             "name": p.get("name"),
-            "up": str(p.get("state", "")).upper() == "UP",
+            # fehlt state, ist der Zustand unbekannt (None) - nicht "getrennt"
+            "up": (str(p["state"]).upper() == "UP") if p.get("state") not in (None, "") else None,
             "speed": _num(_first(p, "speedMbps", "speed")) or 0,
         } for p in ports if isinstance(p, dict)]
     return out
