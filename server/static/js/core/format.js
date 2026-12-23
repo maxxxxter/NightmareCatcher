@@ -125,16 +125,21 @@ export function percentLevel(p, warnFrom = 70, errorFrom = 90) {
 // Einzige Quelle ist der Server (/api/v2/meta/categories, aus ncommon/categories.py).
 // Die Liste hier ist nur der Rückfall, solange der Endpunkt fehlt.
 
+// Rückfall, solange /api/v2/meta/categories nicht geladen ist (Quelle: common/ncommon/categories.py).
 const FALLBACK_CATEGORIES = {
   packet_loss: 'Paketverlust', jitter: 'Jitter', disconnect: 'Verbindungsabbruch',
-  port_errors: 'Port-Fehler', device_offline: 'Gerät offline',
+  wifi_signal: 'WLAN-Signal schwach', traceroute: 'Traceroute',
+  port_errors: 'Port-Fehler', port_down: 'Port getrennt', port_speed: 'Link-Geschwindigkeit gefallen',
+  device_offline: 'Gerät offline', lan_saturation: 'LAN-Auslastung', new_device: 'Neues Gerät',
   wifi_quality: 'WLAN-Qualität', wifi_congestion: 'WLAN-Auslastung', wifi_roaming: 'WLAN-Roaming',
   gateway_load: 'Router-Auslastung', gateway_reboot: 'Router-Neustart',
-  wan_latency: 'Internet-Latenz', wan_status: 'WAN-Status',
+  wan_latency: 'Internet-Latenz', wan_status: 'WAN-Status', bridge_alert: 'Speed-Monitor-Meldung',
+  speedtest: 'Speedtest (alt)',
   ping_timeout: 'Ping-Ausfall', ping_latency: 'Ping-Latenz',
+  internet_ping_timeout: 'Internet-Ping: Zeitüberschreitung', internet_ping_latency: 'Internet-Ping: hohe Latenz',
   watch_timeout: 'Wächter: Ausfall', watch_latency: 'Wächter: Latenz',
-  controller_log: 'UniFi-Log', controller_alarm: 'UniFi-Alarm',
-  device_renamed: 'Namensänderung', user_marker: 'Marker', new_device: 'Neues Gerät',
+  controller_log: 'UniFi-Log', controller_alarm: 'UniFi-Alarm', device_renamed: 'Namensänderung',
+  diagnosis: 'Diagnose', user_marker: 'Marker', notify_failed: 'Benachrichtigung fehlgeschlagen', system: 'System',
 };
 let categories = { ...FALLBACK_CATEGORIES };
 let categoriesLoaded = null;

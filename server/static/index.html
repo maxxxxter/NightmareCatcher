@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="dark light">
 <title>NightmareCatcher</title>
-<link rel="icon" href="/static/design/logo.svg" type="image/svg+xml">
+<link rel="icon" href="/static/favicon-32.png" type="image/png" sizes="32x32">
 <script>
-  // Theme vor dem ersten Zeichnen setzen (kein Aufblitzen)
-  try { var t = localStorage.getItem('nc-theme'); if (t) document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+  // Theme vor dem ersten Zeichnen setzen (kein Aufblitzen): eigene Wahl, sonst zuletzt bekannte Server-Einstellung
+  try { var t = localStorage.getItem('nc-theme') || localStorage.getItem('nc-theme-server'); if (t) document.documentElement.setAttribute('data-theme', t); } catch (e) {}
 </script>
 <link rel="stylesheet" href="/static/css/tokens.css">
 <link rel="stylesheet" href="/static/css/base.css">

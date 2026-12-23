@@ -33,7 +33,9 @@ def test_report_command_traceroute_roundtrip(core_for):
     core.cycle()
     assert core.status["server"] == "ok"
 
-    status = remote.get("/api/status").json()
+    from nc.db import repo_measurements
+    status = repo_measurements.device_status(stale_after_seconds=600, loss_warn=5, loss_crit=20,
+                                             jitter_warn=30, jitter_crit=60)
     row = next(r for r in status if r["target_label"] == "Gateway")
     assert row["rssi_dbm"] == -60 and row["band"] == "5" and row["bssid"] == "aa:bb:cc:dd:ee:01"
     assert row["tx_rate_mbps"] == 866.7
@@ -75,7 +77,7 @@ def test_measure_now_roundtrip(core_for):
 def test_events_are_accepted_by_server(core_for):
     make, remote = core_for
     make().cycle()  # 8.8.8.8 mit 100 % Verlust -> Ereignis packet_loss
-    items = remote.get("/api/events").json()
+    items = remote.get("/api/v2/events").json()
     assert any(e.get("category") == "packet_loss" and e.get("source") == "agent" for e in items)
 
 

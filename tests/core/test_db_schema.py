@@ -19,7 +19,7 @@ def _v14_db(path):
 
 def test_v14_database_is_migrated_to_latest(tmp_path):
     from nc import db
-    from nc.db import repo_measurements, repo_settings, repo_speedtest
+    from nc.db import repo_measurements, repo_settings
     from nc.db.schema import LATEST_VERSION, current_version
     path = tmp_path / "v14.db"
     _v14_db(path)
@@ -34,7 +34,8 @@ def test_v14_database_is_migrated_to_latest(tmp_path):
     assert {"rssi_dbm", "band", "bssid", "tx_rate_mbps"} <= cols
     # Bestandsdaten bleiben erhalten
     assert repo_measurements.devices() == ["PC"]
-    assert repo_speedtest.history(0)[0]["down_mbps"] == 500
+    # Alttabelle speedtest_history bleibt stehen (keine destruktive Migration)
+    assert conn.execute("SELECT down_mbps FROM speedtest_history").fetchone()[0] == 500
     assert repo_settings.get("mail_to") == "x@example.org"
     db.close()
 

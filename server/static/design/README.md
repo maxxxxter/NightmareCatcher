@@ -43,7 +43,7 @@ Alle haben die Form `createX(props) → { el, update(patch), destroy?() }`. Diag
 Farben in Props sind Token-Namen ohne Präfix (`down`, `up`, `ping`, `ok`, `warning`, `error`, `accent`, `plan`, `muted`).
 
 ## Regeln
-- Keine festen Farben, Größen oder Schriften in Seiten, nur Tokens (`var(--c-…)`, `var(--fs-…)`).
+- Keine festen Farben, Größen oder Schriften in Seiten, nur Tokens (`var(--c-…)`, `var(--fs-…)`). Für MAC, BSSID, IP und Log-Zeilen `var(--font-mono)` (oder Klasse `.mono`).
 - Stufen heißen überall `ok / warning / error / info / unknown`; Server-Schweregrade über `severityLevel()` umsetzen.
 - Texte aus dem Netz (Gerätenamen, Log-Zeilen) nur über `h()` oder `textContent` einsetzen, nie per `innerHTML`.
 - Seiteneigene Stile in `js/pages/<id>/` als CSS-Datei, mit Präfix `.pg-<id>-`.

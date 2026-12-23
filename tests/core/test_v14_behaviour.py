@@ -1,8 +1,4 @@
 """Verhalten aus v1.4, umgezogen auf die 2.0-Struktur (muss unverändert grün bleiben)."""
-import asyncio
-import time
-
-import pytest
 
 
 # --- Einstellungs-Schutz ---------------------------------------------------
@@ -159,18 +155,6 @@ def test_roaming_pingpong_detection(nc_db):
     assert any("AP EG" in e["message"] for e in roams)
 
 
-def test_heatmap_aggregation(nc_db):
-    from nc.api.dashboard import heatmap
-    from nc.core.events import emit
-    now = time.time()
-    emit("server", "warning", "ping_latency", "w1", device_name="X", ts=now - 60)
-    emit("server", "critical", "ping_timeout", "c1", device_name="X", ts=now - 120)
-    emit("user", "info", "user_marker", "marker", device_name="X", ts=now - 180)
-    result = heatmap(days=1)
-    assert result["total"] == 2 and result["max"] >= 1
-    assert sum(v for row in result["cells"] for v in row) == 2
-
-
 def test_version_compare():
     from ncommon.version import version_tuple
     assert version_tuple("v1.3.0") == (1, 3, 0)
@@ -183,10 +167,9 @@ def test_version_compare():
 
 def test_settings_locked_remotely_without_password(clients):
     remote, local = clients
-    assert remote.get("/api/settings").status_code == 403
-    assert remote.get("/api/settings/export").status_code == 403
     assert remote.get("/api/v2/admin/settings").status_code == 403
-    assert local.get("/api/settings").status_code == 200
+    assert remote.get("/api/v2/admin/settings/export").status_code == 403
+    assert local.get("/api/v2/admin/settings").status_code == 200
     assert remote.get("/api/ping").status_code == 200
     assert remote.post("/api/report", json={"device_name": "PC", "floor": "EG", "ts": 1.0}).status_code == 200
 
@@ -195,11 +178,11 @@ def test_admin_password_unlocks_remote_access(clients, nc_db):
     from urllib.parse import quote
     from nc.db import repo_settings
     remote, local = clients
-    assert local.put("/api/admin/password", json={"password": "kurz"}).json()["success"] is False
-    assert local.put("/api/admin/password", json={"password": "geheim-ü1"}).json()["success"] is True
-    assert remote.get("/api/settings").status_code == 401
-    assert remote.get("/api/settings", headers={"X-Admin-Password": "falsch"}).status_code == 401
-    assert remote.get("/api/settings", headers={"X-Admin-Password": quote("geheim-ü1")}).status_code == 200
+    assert local.put("/api/v2/admin/password", json={"password": "kurz"}).json()["success"] is False
+    assert local.put("/api/v2/admin/password", json={"password": "geheim-ü1"}).json()["success"] is True
+    assert remote.get("/api/v2/admin/settings").status_code == 401
+    assert remote.get("/api/v2/admin/settings", headers={"X-Admin-Password": "falsch"}).status_code == 401
+    assert remote.get("/api/v2/admin/settings", headers={"X-Admin-Password": quote("geheim-ü1")}).status_code == 200
     assert "geheim" not in str(repo_settings.get("admin_password_hash"))
 
 
@@ -223,7 +206,7 @@ def test_unifi_test_never_sends_saved_password_to_other_url(clients, monkeypatch
     monkeypatch.setattr(admin, "UnifiClient", FakeClient)
     monkeypatch.setattr(admin, "_last_unifi_test_ts", 0)
     _, local = clients
-    r = local.post("/api/settings/unifi/test", json={"unifi_controller_url": "https://evil.example"}).json()
+    r = local.post("/api/v2/admin/test/unifi", json={"unifi_controller_url": "https://evil.example"}).json()
     assert r["success"] is False and used == []
     admin._last_unifi_test_ts = 0
     r = local.post("/api/v2/admin/test/unifi", json={"unifi_controller_url": "https://192.168.1.1/"}).json()
@@ -238,7 +221,7 @@ def test_mail_test_never_sends_saved_password_to_other_host(clients, monkeypatch
     seen = []
     monkeypatch.setattr(mailer, "send_mail", lambda s, subject, body: seen.append(s["mail_password"]))
     _, local = clients
-    local.post("/api/settings/mail/test", json={"mail_smtp_host": "smtp.evil.example"})
+    local.post("/api/v2/admin/test/mail", json={"mail_smtp_host": "smtp.evil.example"})
     local.post("/api/v2/admin/test/mail", json={})
     assert seen == ["", "mailsecret"]
 

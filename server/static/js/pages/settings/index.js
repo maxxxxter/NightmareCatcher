@@ -11,7 +11,7 @@
 // erhalten (nur in diesem Tab).
 import { h, replace } from '../../core/dom.js';
 import { pageHeader } from '../../core/page.js';
-import { setTheme, getChosenTheme } from '../../core/theme.js';
+import { previewTheme, setServerTheme } from '../../core/theme.js';
 import { createCard, createChip, createEmpty, createGauge } from '../../components/index.js';
 import { admin, getPassword, setPassword } from './admin-api.js';
 import { createForm, pairLabel } from './form.js';
@@ -42,6 +42,7 @@ export default {
   update() {},
   route() {},
   unmount() {
+    previewTheme(null);  // ungespeicherte Vorschau verwerfen
     for (const fn of teardown) { try { fn(); } catch (e) { console.error(e); } }
     teardown = [];
     root = null;
@@ -342,7 +343,7 @@ function build(ctx, schema, values, status) {
   const barText = h('span', { class: 'pg-settings-bar__text', role: 'status', 'aria-live': 'polite' });
   const discardBtn = h('button', { type: 'button', class: 'btn', onclick: () => {
     form.discard(); for (const x of extras) x.discard(); keptDraft = null;
-    const t = form.saved('theme'); if (t && getChosenTheme() !== t) setTheme(t);
+    previewTheme(null);
   } }, 'Verwerfen');
   const saveBtn = h('button', { type: 'button', class: 'btn btn--primary', onclick: () => save() }, 'Speichern');
   const bar = h('div', { class: 'pg-settings-bar', 'aria-label': 'Änderungen speichern', role: 'region' }, barText, h('div', { class: 'row' }, discardBtn, saveBtn));
@@ -397,7 +398,7 @@ function build(ctx, schema, values, status) {
       }
       for (const x of extras) await x.save();
       keptDraft = null;
-      if (themeChanged) setTheme(form.saved('theme'));
+      if (themeChanged) { setServerTheme(form.saved('theme')); previewTheme(null); }
       toast('ok', 'Gespeichert. Die Werte gelten sofort.');
     } catch (e) {
       if (e.status === 422 && e.body && e.body.errors) { form.setServerErrors(e.body.errors); toast('error', 'Nicht gespeichert: Bitte die markierten Felder prüfen.'); scrollToError(); }

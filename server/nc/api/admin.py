@@ -1,8 +1,9 @@
 """Admin-Bereich: Einstellungen, Sicherung, Verbindungstests, Zugangsschutz.
 
-Neue Pfade unter /api/v2/admin/*; die v1-Pfade bleiben als Alias, bis P8 die
-neue Einstellungen-Seite fertig hat. Alles außer status/schema/defaults ist
-durch core.auth.require_admin geschützt.
+Alle Pfade liegen unter /api/v2/admin/*. Die v1-Aliase (/api/settings …) sind
+entfallen: Die alte Einstellungsseite ist weg, und v1.4-Agenten rufen nur
+/api/report, /api/ping und /api/version auf. Alles außer status/schema/defaults
+ist durch core.auth.require_admin geschützt.
 """
 from __future__ import annotations
 
@@ -32,12 +33,11 @@ ADMIN = [Depends(auth.require_admin)]
 AUTOSTART_NAME = "NightmareCatcher-Server"
 
 
-def route(method: str, v2: str, *aliases: str, protected: bool = True, **kw) -> Callable:
-    """Registriert einen Endpunkt unter /api/v2/admin/<v2> und den alten Pfaden."""
+def route(method: str, v2: str, protected: bool = True, **kw) -> Callable:
+    """Registriert einen Endpunkt unter /api/v2/admin/<v2>."""
     def deco(fn):
-        for i, path in enumerate((f"/api/v2/admin/{v2}", *aliases)):
-            router.add_api_route(path, fn, methods=[method], dependencies=ADMIN if protected else [],
-                                 include_in_schema=(i == 0), **kw)
+        router.add_api_route(f"/api/v2/admin/{v2}", fn, methods=[method],
+                             dependencies=ADMIN if protected else [], **kw)
         return fn
     return deco
 
@@ -46,12 +46,12 @@ def _settings_error(e: SettingsError) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": "Ungültige Einstellungen", "errors": e.errors})
 
 
-@route("GET", "settings", "/api/settings")
+@route("GET", "settings")
 def get_settings() -> dict:
     return settings.get_all(mask_secrets=True)
 
 
-@route("PUT", "settings", "/api/settings")
+@route("PUT", "settings")
 def update_settings(payload: dict = Body(...)):
     """Teil-Objekt übernehmen. "" behält Geheimnisse; zum Leeren eines Geheimnisses
     {"_clear": ["agent_token", ...]} mitschicken (nur Geheimnis-Schlüssel, sonst 422)."""
@@ -66,7 +66,7 @@ def update_settings(payload: dict = Body(...)):
     return settings.get_all(mask_secrets=True)
 
 
-@route("GET", "settings/defaults", "/api/settings/defaults", protected=False)
+@route("GET", "settings/defaults", protected=False)
 def get_defaults() -> dict:
     return settings.get_recommended()
 
@@ -77,14 +77,14 @@ def get_schema() -> dict:
     return schema.describe()
 
 
-@route("GET", "settings/export", "/api/settings/export")
+@route("GET", "settings/export")
 def export_settings() -> dict:
     """Sicherung inkl. Zugangsdaten im Klartext - Datei sorgsam aufbewahren."""
     return {"nightmarecatcher_settings": settings.get_all(mask_secrets=False),
             "floor_map": repo_unifi.floor_entries(), "exported_at": time.time(), "app_version": APP_VERSION}
 
 
-@route("POST", "settings/import", "/api/settings/import")
+@route("POST", "settings/import")
 def import_settings(payload: dict = Body(...)):
     data = payload.get("nightmarecatcher_settings")
     if not isinstance(data, dict):
@@ -102,7 +102,7 @@ def import_settings(payload: dict = Body(...)):
     return {"success": True, "message": f"{len(known)} Einstellung(en) importiert. Seite neu laden, um sie zu sehen."}
 
 
-@route("PUT", "floor-map", "/api/unifi/floor-map")
+@route("PUT", "floor-map")
 def update_floor_map(payload: dict = Body(...)) -> dict:
     # GUI-Änderungen sind immer manuell und übersteuern die Automatik.
     for mac, floor in payload.items():
@@ -110,24 +110,24 @@ def update_floor_map(payload: dict = Body(...)) -> dict:
     return {"status": "ok"}
 
 
-@route("GET", "autostart", "/api/autostart")
+@route("GET", "autostart")
 def get_autostart() -> dict:
     return {"supported": autostart.is_supported(), "enabled": autostart.is_enabled(AUTOSTART_NAME)}
 
 
-@route("PUT", "autostart", "/api/autostart")
+@route("PUT", "autostart")
 def set_autostart(payload: dict = Body(...)) -> dict:
     enabled = autostart.set_enabled(AUTOSTART_NAME, bool(payload.get("enabled")))
     return {"supported": autostart.is_supported(), "enabled": enabled}
 
 
-@route("GET", "status", "/api/admin/status", protected=False, response_model=AdminStatusOut)
+@route("GET", "status", protected=False, response_model=AdminStatusOut)
 def admin_status(request: Request) -> AdminStatusOut:
     return AdminStatusOut(password_set=auth.has_password(), local=auth.is_local(request),
                           agent_token_set=bool(settings.get("agent_token")))
 
 
-@route("PUT", "password", "/api/admin/password", response_model=ResultOut)
+@route("PUT", "password", response_model=ResultOut)
 def set_admin_password(payload: dict = Body(...)) -> ResultOut:
     password = str(payload.get("password") or "")
     if password and len(password) < 6:
@@ -142,7 +142,7 @@ def loops() -> list[dict]:
     return loop_status()
 
 
-@route("POST", "test/mail", "/api/settings/mail/test", response_model=ResultOut)
+@route("POST", "test/mail", response_model=ResultOut)
 async def test_mail(payload: dict = Body(default={})) -> ResultOut:
     saved = settings.get_all(mask_secrets=False)
     s = dict(saved)
@@ -167,7 +167,7 @@ async def test_mail(payload: dict = Body(default={})) -> ResultOut:
 _last_unifi_test_ts: float = 0.0
 
 
-@route("POST", "test/unifi", "/api/settings/unifi/test", response_model=UnifiTestOut)
+@route("POST", "test/unifi", response_model=UnifiTestOut)
 async def test_unifi(payload: dict = Body(default={})) -> UnifiTestOut:
     """Prüft die alte API (Login mit Nutzer/Passwort) und - falls ein API-Key gesetzt ist - die
     Integration API getrennt. Gespeicherte Geheimnisse gehen nur an den gespeicherten Controller."""

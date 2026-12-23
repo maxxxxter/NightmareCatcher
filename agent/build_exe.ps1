@@ -16,6 +16,8 @@ if (-not $Python) {
 }
 $Icon = Join-Path $PSScriptRoot "..\assets\icon\nightmarecatcher.ico"
 $TrayPng = Join-Path $PSScriptRoot "..\assets\icon\png\nightmarecatcher-64.png"
+$WinPng32 = Join-Path $PSScriptRoot "..\assets\icon\png\nightmarecatcher-32.png"
+$WinPng16 = Join-Path $PSScriptRoot "..\assets\icon\png\nightmarecatcher-16.png"
 
 & $Python -m pip install --disable-pip-version-check -q pyinstaller
 if ($LASTEXITCODE -ne 0) { throw "pip install pyinstaller fehlgeschlagen" }
@@ -23,6 +25,8 @@ if ($LASTEXITCODE -ne 0) { throw "pip install pyinstaller fehlgeschlagen" }
 & $Python -m PyInstaller --noconfirm --clean --onefile --windowed --name NightmareCatcher-Agent `
     --icon "$Icon" `
     --add-data "${TrayPng};assets" `
+    --add-data "${WinPng32};assets" `
+    --add-data "${WinPng16};assets" `
     --paths ..\common `
     --collect-submodules ncommon `
     --collect-submodules pystray `

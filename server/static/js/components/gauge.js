@@ -66,6 +66,7 @@ export function createGauge(props = {}) {
     el.style.setProperty('--gauge-size', `${px}px`);
     label.textContent = o.label || '';
     sub.textContent = o.sublabel || '';
+    sub.title = o.sublabel || '';
     sub.hidden = !o.sublabel;
 
     const pct = d.utilizationPct != null && isFinite(d.utilizationPct) && d.linkMbps !== 0 ? Math.max(0, Math.min(100, d.utilizationPct)) : null;

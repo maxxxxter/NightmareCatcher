@@ -36,6 +36,7 @@ export function createCard(props = {}) {
   function render() {
     title.textContent = p.title ?? '';
     subtitle.textContent = p.subtitle ?? '';
+    subtitle.title = p.subtitle ? String(p.subtitle) : '';
     subtitle.hidden = !p.subtitle;
     replace(actions, p.actions || [], p.status ? chip.el : null);
     if (p.status) chip.update({ level: p.status.level, label: p.status.label, title: p.status.title });

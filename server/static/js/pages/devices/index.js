@@ -290,7 +290,7 @@ function nameCell(r) {
     h('div', { class: 'pg-devices-name__line' }, main, tags),
     h('div', { class: 'pg-devices-name__sub' },
       r.ip ? h('span', null, r.ip) : null,
-      r.name ? h('span', { class: 'pg-devices-name__mac' }, r.mac) : (unknown ? h('span', { class: 'pg-devices-name__mac' }, 'neu im Netz, noch ohne Namen') : null)));
+      r.name ? h('span', { class: 'pg-devices-name__mac pg-devices-mono' }, r.mac) : (unknown ? h('span', { class: 'pg-devices-name__mac' }, 'neu im Netz, noch ohne Namen') : null)));
 }
 
 function connCell(r) {

@@ -35,8 +35,8 @@ def test_clear_only_secrets_and_all_or_nothing(clients):
     # ungültiger anderer Wert verhindert auch das Leeren
     r = local.put("/api/v2/admin/settings", json={"theme": "lila", "_clear": ["unifi_api_key"]})
     assert r.status_code == 422 and store.get("unifi_api_key") == "key-1"
-    # Erfolgsfall mit gleichzeitiger normaler Änderung, auch über den v1-Alias
-    r = local.put("/api/settings", json={"theme": "hell", "_clear": ["unifi_api_key", "mqtt_password"]})
+    # Erfolgsfall mit gleichzeitiger normaler Änderung
+    r = local.put("/api/v2/admin/settings", json={"theme": "hell", "_clear": ["unifi_api_key", "mqtt_password"]})
     assert r.status_code == 200
     assert r.json()["unifi_api_key"] is False and r.json()["mqtt_password"] is False
     assert store.get("theme") == "hell" and store.get("unifi_api_key") == ""

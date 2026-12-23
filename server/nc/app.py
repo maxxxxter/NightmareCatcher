@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 import nc  # noqa: F401 - hängt common/ in sys.path ein
@@ -129,8 +129,13 @@ def create_app(cfg: Optional[Config] = None, start_loops: Optional[bool] = None,
         return FileResponse(static_dir / "index.html")
 
     @app.get("/settings", include_in_schema=False)
-    async def settings_page() -> FileResponse:
-        return FileResponse(static_dir / "settings.html")
+    async def settings_page() -> RedirectResponse:
+        # Die alte Einstellungsseite ist in der neuen Oberfläche aufgegangen.
+        return RedirectResponse("/#/settings", status_code=307)
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> FileResponse:
+        return FileResponse(static_dir / "favicon-32.png", media_type="image/png")
 
     if static_dir.is_dir():
         app.mount("/static", StaticFiles(directory=static_dir), name="static")

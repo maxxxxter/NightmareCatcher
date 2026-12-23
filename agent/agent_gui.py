@@ -314,6 +314,7 @@ class AgentGUI:
         self.root.title(APP_TITLE)
         self.root.geometry("760x680")
         self.root.minsize(620, 520)
+        self._set_window_icon()
 
         self.log_queue: "queue.Queue[str]" = queue.Queue()
         self.status_queue: "queue.Queue[dict]" = queue.Queue()
@@ -546,6 +547,28 @@ class AgentGUI:
         self._render()
 
     # --- Tray ---------------------------------------------------------------
+
+    def _set_window_icon(self) -> None:
+        """Fenster-/Taskleisten-Symbol aus den App-Icon-PNGs (Tk liest PNG selbst)."""
+        try:
+            from ncommon.tray import icon_path
+        except Exception:
+            return
+        images = []
+        for size in (64, 32, 16):
+            p = icon_path(size)
+            if p is None:
+                continue
+            try:
+                images.append(tk.PhotoImage(file=str(p)))
+            except tk.TclError:
+                pass
+        if images:
+            self._icon_images = images  # Referenz halten, sonst räumt Tk die Bilder ab
+            try:
+                self.root.iconphoto(True, *images)
+            except tk.TclError:
+                pass
 
     def _setup_tray(self) -> None:
         try:

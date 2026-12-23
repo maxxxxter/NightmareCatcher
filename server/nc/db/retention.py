@@ -4,9 +4,10 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from nc.db import (repo_agent_commands, repo_clients, repo_events, repo_incidents, repo_measurements,
-                   repo_notify_log, repo_ping, repo_speedtest, repo_lan_throughput, repo_topology, repo_traceroutes, repo_unifi,
+from nc.db import (repo_agent_commands, repo_clients, repo_events, repo_incidents, repo_lan_throughput,
+                   repo_measurements, repo_notify_log, repo_ping, repo_topology, repo_traceroutes, repo_unifi,
                    repo_wan_context)
+from nc.db.conn import tx
 
 DAY = 86400
 RETENTION = {
@@ -22,7 +23,7 @@ RETENTION = {
     "wan_context": 30 * DAY,
     "topology_links": 7 * DAY,
     "notify_log": 90 * DAY,
-    "speedtest_history": 90 * DAY,
+    "speedtest_history": 90 * DAY,  # Alttabelle aus v1.x: wird nicht mehr beschrieben, läuft nur aus
     "lan_throughput": 3 * DAY,
     "lan_throughput_5m": 30 * DAY,
 }
@@ -42,5 +43,6 @@ def prune(now: Optional[float] = None) -> None:
     repo_wan_context.prune(now - r["wan_context"])
     repo_topology.prune(now - r["topology_links"])
     repo_notify_log.prune(now - r["notify_log"])
-    repo_speedtest.prune(now - r["speedtest_history"])
+    with tx() as c:
+        c.execute("DELETE FROM speedtest_history WHERE ts < ?", (now - r["speedtest_history"],))
     repo_lan_throughput.prune(now - r["lan_throughput"], now - r["lan_throughput_5m"], now)

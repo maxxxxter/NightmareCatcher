@@ -114,7 +114,7 @@ def test_settings_put_validates_types(clients):
     _, local = clients
     r = local.put("/api/v2/admin/settings", json={"watch_warn_ms": "viel", "theme": "lila"})
     assert r.status_code == 422 and set(r.json()["errors"]) == {"watch_warn_ms", "theme"}
-    r = local.put("/api/settings", json={"watch_warn_ms": "150", "theme": "hell"})
+    r = local.put("/api/v2/admin/settings", json={"watch_warn_ms": "150", "theme": "hell"})
     assert r.status_code == 200 and r.json()["watch_warn_ms"] == 150 and r.json()["theme"] == "hell"
 
 
@@ -124,7 +124,7 @@ def test_settings_schema_and_defaults_open(clients):
     keys = {s["key"]: s for s in schema["settings"]}
     assert keys["unifi_api_key"]["secret"] is True and keys["theme"]["choices"] == ["unifi", "hell", "radler"]
     assert "general" in schema["groups"]
-    defaults = remote.get("/api/settings/defaults").json()
+    defaults = remote.get("/api/v2/admin/settings/defaults").json()
     assert "unifi_password" not in defaults and defaults["theme"] == "unifi"
 
 
@@ -135,9 +135,9 @@ def test_export_import_roundtrip(clients):
     assert exported["nightmarecatcher_settings"]["mail_password"] == "pw"
     exported["nightmarecatcher_settings"]["watch_warn_ms"] = 333
     exported["nightmarecatcher_settings"]["speedtest_interval_hours"] = 6  # Altlast wird ignoriert
-    r = local.post("/api/settings/import", json=exported).json()
+    r = local.post("/api/v2/admin/settings/import", json=exported).json()
     assert r["success"] is True
-    assert local.get("/api/settings").json()["watch_warn_ms"] == 333
+    assert local.get("/api/v2/admin/settings").json()["watch_warn_ms"] == 333
 
 
 def test_meta_categories_and_version(clients):
@@ -149,10 +149,23 @@ def test_meta_categories_and_version(clients):
     assert remote.get("/api/v2/meta/floors").json() == ["Keller", "EG", "1.OG", "2.OG"]
 
 
-def test_removed_speed_endpoints_answer_empty(clients):
+def test_legacy_v1_endpoints_removed(clients):
+    """Nur die alte Übersicht/Einstellungsseite brauchte diese Pfade; sie sind mit ihr entfallen."""
+    remote, local = clients
+    for path in ("/api/unifi/throughput", "/api/speedtest", "/api/heatmap", "/api/history", "/api/server-pings",
+                 "/api/gateway/health", "/api/status", "/api/events", "/api/unifi/devices", "/api/floors"):
+        assert remote.get(path).status_code == 404, path
+    for path in ("/api/settings", "/api/settings/defaults", "/api/settings/export", "/api/autostart",
+                 "/api/admin/status"):
+        assert local.get(path).status_code == 404, path
+
+
+def test_v14_agent_endpoints_kept(clients):
+    """Ein v1.4-Agent ruft /api/report und /api/ping; die v1.4-Oberfläche des Agenten nichts weiter."""
     remote, _ = clients
-    assert remote.get("/api/unifi/throughput").json()["removed"] is True
-    assert remote.get("/api/speedtest").json()["removed"] is True
+    assert remote.get("/api/ping").json()["status"] == "ok"
+    assert remote.post("/api/report", json=_report()).status_code == 200
+    assert remote.get("/api/version").status_code == 200
 
 
 def test_events_v2_filters(clients):
@@ -170,7 +183,7 @@ def test_v1_mark_creates_event(clients):
     remote, _ = clients
     r = remote.post("/api/mark", json={"note": "Video ruckelt"}).json()
     assert r["status"] == "ok" and r["event_id"]
-    events = remote.get("/api/events").json()
+    events = remote.get("/api/v2/events").json()
     assert events[0]["category"] == "user_marker" and "Video ruckelt" in events[0]["message"]
 
 
