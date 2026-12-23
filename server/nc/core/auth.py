@@ -4,15 +4,21 @@ Admin-Bereich (Einstellungen, Export, Verbindungstests):
 - Vom Server-PC selbst (127.0.0.1/::1) immer erlaubt - aber nur, wenn die
   Anfrage nicht über einen Reverse-Proxy kommt (Forwarded-/X-Forwarded-For-/
   X-Real-IP-Header). Sonst wäre über einen lokalen Proxy jeder "lokal".
+  Zusätzlich muss der Host-Header localhost/127.0.0.1/[::1] sein (beliebiger
+  Port): Schutz gegen DNS-Rebinding, bei dem eine fremde Webseite im Browser
+  am Server-PC unter ihrem eigenen Namen auf 127.0.0.1 zugreift.
 - Von anderen Geräten nur mit Admin-Passwort (Header X-Admin-Password,
   URL-kodiert). Ohne Passwort ist der Bereich nur am Server-PC erreichbar.
 - Nach 5 falschen Passwörtern in 5 Minuten wird die Adresse für den Rest des
-  Fensters mit 429 abgewiesen.
+  Fensters mit 429 abgewiesen. Ein fehlender/leerer Header ist 401, zählt aber
+  nicht als Fehlversuch (Neuladen der Seite sperrt nicht).
 
 Agenten (POST /api/report, /api/v2/traceroute, /api/v2/agent/*):
 - Ist in den Einstellungen ein agent_token gesetzt, müssen Agenten ihn als
   Header X-Agent-Token (oder Authorization: Bearer ...) mitschicken.
 - Ohne Token bleibt der Empfang offen (abwärtskompatibel zu v1.x-Agenten).
+- Falsche Tokens zählen wie falsche Admin-Passwörter (eigener Zähler je
+  Adresse): nach 5 Fehlversuchen in 5 Minuten 429 mit Retry-After.
 
 Das Admin-Passwort liegt nur als gesalzener PBKDF2-Hash in der DB und ist
 kein Teil der normalen Einstellungen (kein Export/Import).
@@ -75,10 +81,24 @@ def client_host(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
+def host_name(host_header: str) -> str:
+    """Hostname aus einem Host-Header ohne Port: 'localhost:8000' -> 'localhost',
+    '[::1]:8000' -> '::1'."""
+    h = (host_header or "").strip().lower()
+    if h.startswith("["):
+        end = h.find("]")
+        return h[1:end] if end > 0 else ""
+    if h.count(":") == 1:
+        h = h.split(":", 1)[0]
+    return h
+
+
 def is_local(request: Request) -> bool:
     if client_host(request) not in LOCAL_HOSTS:
         return False
-    return not any(h in request.headers for h in PROXY_HEADERS)
+    if any(h in request.headers for h in PROXY_HEADERS):
+        return False
+    return host_name(request.headers.get("host", "")) in LOCAL_HOSTS
 
 
 def _prune_failures(host: str, now: float) -> deque:
@@ -88,14 +108,14 @@ def _prune_failures(host: str, now: float) -> deque:
     return dq
 
 
-def _check_rate_limit(host: str) -> None:
+def _check_rate_limit(host: str, what: str = "Passwörter") -> None:
     now = time.time()
     with _fail_lock:
         dq = _prune_failures(host, now)
         if len(dq) >= LOGIN_MAX_FAILURES:
             wait = int(LOGIN_WINDOW_SECONDS - (now - dq[0])) + 1
             raise HTTPException(status_code=429, headers={"Retry-After": str(wait)},
-                                detail=f"Zu viele falsche Passwörter. Bitte {wait} s warten.")
+                                detail=f"Zu viele falsche {what}. Bitte {wait} s warten.")
 
 
 def _record_failure(host: str) -> None:
@@ -126,7 +146,11 @@ def require_admin(request: Request) -> None:
     host = client_host(request)
     _check_rate_limit(host)
     # Der Browser schickt das Passwort URL-kodiert (Header erlauben nur ASCII).
-    if not check_password(unquote(request.headers.get(HEADER) or "")):
+    given = unquote(request.headers.get(HEADER) or "")
+    if not given:
+        # Kein Passwort mitgeschickt (z. B. Seite neu geladen): kein Fehlversuch.
+        raise HTTPException(status_code=401, detail="Admin-Passwort erforderlich oder falsch.")
+    if not check_password(given):
         _record_failure(host)
         raise HTTPException(status_code=401, detail="Admin-Passwort erforderlich oder falsch.")
     _clear_failures(host)
@@ -148,5 +172,12 @@ def require_agent(request: Request) -> None:
     expected = store.get("agent_token") or ""
     if not expected:
         return
-    if not hmac.compare_digest(_agent_token_from(request).encode(), str(expected).encode()):
+    # Eigener Zähler je Adresse (gleiche Regel wie beim Admin-Passwort: 5 Fehler in 5 Minuten).
+    key = f"agent:{client_host(request)}"
+    _check_rate_limit(key, "Agent-Tokens")
+    given = _agent_token_from(request)
+    if not hmac.compare_digest(given.encode(), str(expected).encode()):
+        if given:  # fehlendes Token (alter Agent) ist kein Rateversuch
+            _record_failure(key)
         raise HTTPException(status_code=401, detail="Agent-Token fehlt oder ist falsch.")
+    _clear_failures(key)

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from nc.api.models import (AgentCommand, AgentCommandCreateIn, AgentCommandCreateOut, AgentCommandResultIn,
                            AgentCommandsOut, ReportIn, ReportOut, StatusOut, TracerouteCreatedOut, TracerouteIn,
                            TracerouteOut)
-from nc.core.auth import require_agent
+from nc.core.auth import require_admin, require_agent
 from nc.core.events import emit
 from nc.core.registry import register_router
 from nc.core.timerange import since
@@ -22,6 +22,9 @@ from nc.settings import store as settings
 
 router = APIRouter(tags=["ingest"])
 register_router(router)
+
+# Höchstens so viele offene Aufträge je Gerät (sonst 429).
+MAX_OPEN_COMMANDS = 20
 
 # Zeitstempel weit in der Zukunft (falsche Uhr am Agent-PC) werden auf "jetzt" gesetzt.
 MAX_FUTURE_SKEW = 300
@@ -78,10 +81,14 @@ def agent_command_result(command_id: int, payload: AgentCommandResultIn) -> Stat
     return StatusOut()
 
 
-@router.post("/api/v2/agent/commands", response_model=AgentCommandCreateOut)
+@router.post("/api/v2/agent/commands", response_model=AgentCommandCreateOut,
+             dependencies=[Depends(require_admin)])
 def create_agent_command(payload: AgentCommandCreateIn) -> AgentCommandCreateOut:
-    """Auftrag an einen Agenten (z. B. Traceroute vom Marker-Knopf). Offen wie das Dashboard;
-    nur harmlose Auftragsarten sind erlaubt."""
+    """Auftrag an einen Agenten von Hand (Admin). Der Marker legt seine Aufträge serverseitig
+    an (diagnosis.engine), nicht über diesen Endpunkt. Payload je Art geprüft (models)."""
+    if repo_agent_commands.count_open(payload.device_name) >= MAX_OPEN_COMMANDS:
+        raise HTTPException(status_code=429, headers={"Retry-After": "60"},
+                            detail=f"Schon {MAX_OPEN_COMMANDS} offene Aufträge für dieses Gerät.")
     return AgentCommandCreateOut(id=repo_agent_commands.create(payload.device_name, payload.kind, payload.payload))
 
 

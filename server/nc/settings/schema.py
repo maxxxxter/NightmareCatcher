@@ -243,6 +243,31 @@ _BOOL_STR = {"true": True, "1": True, "ja": True, "yes": True, "on": True,
              "false": False, "0": False, "nein": False, "no": False, "off": False}
 
 
+# Ziele, die als Argument an ping/traceroute gehen: nur IP-Adressen und Hostnamen.
+HOST_KEYS = frozenset({"ping_target_local", "ping_target_internet"})
+
+
+def _check_host(value: str) -> str:
+    from ncommon.hosts import is_valid_target
+    if not is_valid_target(value):
+        raise ValueError("Nur IP-Adresse oder Hostname erlaubt (Buchstaben, Ziffern, '.', '-', ':'; "
+                         "nicht mit '-' beginnend)")
+    return value
+
+
+def _check_watch_targets(value: list) -> list:
+    for t in value:
+        if not isinstance(t, dict):
+            raise ValueError("Jeder Wächter braucht name/host/port")
+        host = str(t.get("host") or "").strip()
+        if host:
+            try:
+                _check_host(host)
+            except ValueError as e:
+                raise ValueError(f"Wächter '{t.get('name') or host}': {e}") from None
+    return value
+
+
 def coerce(key: str, value: Any) -> Any:
     """Prüft und wandelt einen Wert passend zum Schema. Wirft ValueError mit deutscher Meldung.
     None und "" werden unverändert durchgereicht (bedeuten "nicht ändern", siehe store.update)."""
@@ -280,10 +305,14 @@ def coerce(key: str, value: Any) -> Any:
         value = str(value).strip()
         if spec.choices is not None and value not in spec.choices:
             raise ValueError(f"Erlaubt: {', '.join(spec.choices)}")
+        if key in HOST_KEYS and value:
+            _check_host(value)
         return value
     if t == "list":
         if not isinstance(value, list):
             raise ValueError("Liste erwartet")
+        if key == "watch_targets":
+            return _check_watch_targets(value)
         return value
     if t == "dict":
         if not isinstance(value, dict):

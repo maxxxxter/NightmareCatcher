@@ -31,9 +31,12 @@ TARGET_KEYS = {
     "telegram": ((), "notify_telegram_bot_token"),
     "gotify": (("notify_gotify_url",), "notify_gotify_token"),
     "webhook": ((), None),
-    "mail": (("mail_smtp_host", "mail_username"), "mail_password"),
-    "mqtt": (("mqtt_host", "mqtt_username"), "mqtt_password"),
+    "mail": (("mail_smtp_host", "mail_username", "mail_smtp_port"), "mail_password"),
+    "mqtt": (("mqtt_host", "mqtt_username", "mqtt_port"), "mqtt_password"),
 }
+# Schalter, die beim Test nicht von an auf aus gehen dürfen, solange das gespeicherte
+# Geheimnis mitgeschickt wird (sonst ginge es im Klartext über die Leitung).
+SECURITY_FLAGS = {"mail": ("mail_use_tls",)}
 # Für den Test genügt "eingerichtet"; der Ein-Schalter muss noch nicht gespeichert sein.
 ENABLE_KEYS = {"ntfy": "notify_ntfy_enabled", "telegram": "notify_telegram_enabled",
                "gotify": "notify_gotify_enabled", "webhook": "notify_webhook_enabled",
@@ -50,7 +53,8 @@ def _merged(payload: dict, channel: str) -> dict:
             except Exception:  # noqa: BLE001 - ungültige Testwerte ignorieren
                 pass
     targets, secret = TARGET_KEYS[channel]
-    if secret and not payload.get(secret) and any(s[k] != saved[k] for k in targets):
+    downgraded = any(saved[k] and not s[k] for k in SECURITY_FLAGS.get(channel, ()))
+    if secret and not payload.get(secret) and (downgraded or any(s[k] != saved[k] for k in targets)):
         s[secret] = ""
     s[ENABLE_KEYS[channel]] = True
     if channel == "mail":

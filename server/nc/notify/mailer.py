@@ -3,6 +3,7 @@ welche Geräte an Lags/Störungen beteiligt waren."""
 from __future__ import annotations
 
 import smtplib
+import ssl
 import time
 from collections import Counter, defaultdict
 from email.message import EmailMessage
@@ -77,15 +78,17 @@ def send_mail(s: dict, subject: str, body: str) -> None:
     host = s["mail_smtp_host"]
     port = int(s["mail_smtp_port"])
 
+    # Zertifikat und Hostname des Mailservers prüfen (Standard-Kontext des Systems).
+    context = ssl.create_default_context()
     if port == 465:
-        with smtplib.SMTP_SSL(host, port, timeout=20) as smtp:
+        with smtplib.SMTP_SSL(host, port, timeout=20, context=context) as smtp:
             if s["mail_username"]:
                 smtp.login(s["mail_username"], s["mail_password"])
             smtp.send_message(msg)
     else:
         with smtplib.SMTP(host, port, timeout=20) as smtp:
             if s["mail_use_tls"]:
-                smtp.starttls()
+                smtp.starttls(context=context)
             if s["mail_username"]:
                 smtp.login(s["mail_username"], s["mail_password"])
             smtp.send_message(msg)

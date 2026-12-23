@@ -395,3 +395,57 @@ def test_event_message_without_answer_has_no_none(monkeypatch):
     assert ev["severity"] == "critical" and ev["detail"]["jitter_ms"] is None
     _, ev = agent_mod._measure("Internet-1", "1.1.1.1", cfg)
     assert "Jitter 1.0 ms, Latenz 5.0 ms" in ev["message"]
+
+
+# --------------------------------------------------------------------------- Aufträge begrenzen
+
+def test_duplicate_running_trace_not_started_twice(make_core, server):
+    import threading
+    release = threading.Event()
+    started = []
+
+    def slow(target):
+        started.append(target)
+        release.wait(3)
+        return HOPS
+    core = make_core(trace_fn=slow)
+    core.handle_command({"id": 101, "kind": "traceroute", "payload": {"target": "1.1.1.1"}})
+    core.handle_command({"id": 102, "kind": "traceroute", "payload": {"target": "1.1.1.1"}})
+    assert server.bodies("/api/v2/agent/commands/102/result")[0]["result"]["ok"] is False
+    assert core.start_trace("1.1.1.1", "manual") is None
+    release.set()
+    wait_for(lambda: not core._tracing)
+    assert started == ["1.1.1.1"]
+
+
+def test_trace_queue_capped(make_core, server):
+    import threading
+    import agent as agent_mod
+    release = threading.Event()
+    core = make_core(trace_fn=lambda t: (release.wait(3), HOPS)[1])
+    for i in range(agent_mod.MAX_TRACE_QUEUE):
+        assert core.start_trace(f"10.0.0.{i + 1}", "manual") is not None
+    assert core.start_trace("10.0.1.1", "manual") is None
+    release.set()
+    wait_for(lambda: not core._tracing)
+
+
+def test_measure_now_queue_capped(make_core, server):
+    import agent as agent_mod
+    core = make_core()
+    for i in range(agent_mod.MAX_PENDING_MEASURE + 3):
+        core.handle_command({"id": 200 + i, "kind": "measure_now", "payload": {}})
+    assert len(core._pending_measure) == agent_mod.MAX_PENDING_MEASURE
+    assert server.bodies(f"/api/v2/agent/commands/{200 + agent_mod.MAX_PENDING_MEASURE}/result")
+
+
+def test_rate_limited_token_is_buffered_not_dropped(make_core, server, tmp_path):
+    box = Outbox(tmp_path / "o.db")
+    server.status["/api/report"] = 429
+    core = make_core(outbox=box)
+    core.cycle()
+    assert box.count() == 1 and core.status["server"] == "auth"
+    server.status.clear()
+    core.cycle()
+    assert box.count() == 0
+    box.close()

@@ -26,6 +26,7 @@ import re
 import threading
 import time
 from typing import Optional
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -178,6 +179,19 @@ def to_context(vals: dict) -> dict:
 
 # --------------------------------------------------------------------------- Abruf
 
+def safe_url(url: str) -> str:
+    """URL ohne Benutzer/Passwort (http://user:pw@host/... -> http://***@host/...) und ohne
+    Query - so darf sie in Ereignisse und Logs."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "(ungültige Adresse)"
+    netloc = parts.netloc
+    if "@" in netloc:
+        netloc = "***@" + netloc.rsplit("@", 1)[1]
+    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+
+
 async def fetch(url: str, client: Optional[httpx.AsyncClient] = None) -> str:
     """/metrics holen (Zeitlimit 5 s, höchstens 1 MB)."""
     if not url.lower().startswith(("http://", "https://")):
@@ -232,7 +246,7 @@ async def poll_once(url: str, client: Optional[httpx.AsyncClient] = None) -> boo
             await asyncio.to_thread(
                 emit, "bridge", "info", "system",
                 f"Speed-Monitor nicht erreichbar ({e}). Internet-Kontext kommt jetzt vom Gateway.",
-                detail={"url": url, "error": str(e)})
+                detail={"url": safe_url(url), "error": str(e)})
         return False
 
     await asyncio.to_thread(repo_wan_context.insert, SOURCE, ts=now, **ctx)
@@ -242,7 +256,7 @@ async def poll_once(url: str, client: Optional[httpx.AsyncClient] = None) -> boo
                        wan=wan, values=ctx, reported_down=False)
     if recovered:
         await asyncio.to_thread(emit, "bridge", "info", "system", "Speed-Monitor wieder erreichbar.",
-                                detail={"url": url})
+                                detail={"url": safe_url(url)})
     return True
 
 

@@ -148,10 +148,16 @@ async def test_mail(payload: dict = Body(default={})) -> ResultOut:
     s = dict(saved)
     for key, value in payload.items():
         if key in schema.BY_KEY and value not in (None, ""):
-            s[key] = value
-    # Gespeichertes Passwort nur an den gespeicherten SMTP-Server schicken.
+            try:
+                s[key] = schema.coerce(key, value)
+            except ValueError:
+                return ResultOut(success=False, message=f"Ungültiger Wert für {key}.")
+    # Gespeichertes Passwort nur an den gespeicherten SMTP-Server schicken - gleicher Port und
+    # STARTTLS nicht abgeschaltet (sonst ginge es im Klartext oder an einen anderen Dienst).
     if not payload.get("mail_password") and (s["mail_smtp_host"] != saved["mail_smtp_host"]
-                                              or s["mail_username"] != saved["mail_username"]):
+                                              or s["mail_username"] != saved["mail_username"]
+                                              or int(s["mail_smtp_port"]) != int(saved["mail_smtp_port"])
+                                              or (saved["mail_use_tls"] and not s["mail_use_tls"])):
         s["mail_password"] = ""
     if not s["mail_smtp_host"] or not s["mail_to"]:
         return ResultOut(success=False, message="SMTP-Server und Empfängeradresse erforderlich.")
@@ -182,7 +188,16 @@ async def test_unifi(payload: dict = Body(default={})) -> UnifiTestOut:
     saved = settings.get_all(mask_secrets=False)
     url = payload.get("unifi_controller_url") or saved["unifi_controller_url"]
     username = payload.get("unifi_username") or saved["unifi_username"]
-    same_controller = url.rstrip("/") == (saved["unifi_controller_url"] or "").rstrip("/")
+    verify_ssl = saved["unifi_verify_ssl"]
+    if payload.get("unifi_verify_ssl") not in (None, ""):
+        try:
+            verify_ssl = schema.coerce("unifi_verify_ssl", payload["unifi_verify_ssl"])
+        except ValueError:
+            pass
+    # Gespeicherte Geheimnisse nur an den gespeicherten Controller - und nicht, wenn die
+    # Zertifikatsprüfung für den Test abgeschaltet wird (sonst abgreifbar per Man-in-the-Middle).
+    same_controller = (url.rstrip("/") == (saved["unifi_controller_url"] or "").rstrip("/")
+                       and not (saved["unifi_verify_ssl"] and not verify_ssl))
     password = payload.get("unifi_password")
     if not password and same_controller and username == saved["unifi_username"]:
         # Gespeichertes Passwort nur für den gespeicherten Controller verwenden.
@@ -191,7 +206,6 @@ async def test_unifi(payload: dict = Body(default={})) -> UnifiTestOut:
     if not api_key and same_controller:
         api_key = saved["unifi_api_key"]          # gespeicherter Key ebenso nur für den gespeicherten Controller
     site = payload.get("unifi_site") or saved["unifi_site"]
-    verify_ssl = payload.get("unifi_verify_ssl", saved["unifi_verify_ssl"])
 
     legacy = await _test_unifi_legacy(url, username, password, site, verify_ssl)
     integration = await _test_unifi_integration(url, api_key, site, verify_ssl)

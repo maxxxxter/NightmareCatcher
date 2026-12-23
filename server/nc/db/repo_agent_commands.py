@@ -26,6 +26,13 @@ def create(device_name: str, kind: str, payload: Optional[dict] = None) -> int:
         return cur.lastrowid
 
 
+def count_open(device_name: str) -> int:
+    """Nicht erledigte, nicht verfallene Aufträge eines Geräts (abgeholt oder nicht)."""
+    r = query_one("SELECT COUNT(*) AS n FROM agent_commands WHERE device_name = ? AND done_ts IS NULL "
+                  "AND created_ts >= ?", (device_name, time.time() - EXPIRE_SECONDS))
+    return int(r["n"]) if r else 0
+
+
 def pick_pending(device_name: str) -> list[dict]:
     """Offene, nicht verfallene Aufträge abholen und als abgeholt markieren."""
     now = time.time()
