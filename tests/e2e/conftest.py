@@ -218,13 +218,20 @@ def start_agent(tmp: Path, log_dir: Path, cfg_path: Path, name: str, *, agent_di
     return Proc(name, cmd, cwd=agent_dir, env=env, log_dir=log_dir)
 
 
+V14_COMMIT = "c6131b27a28656ccabebe7b9ff91979384bf1c26"  # v1.4.0 auf main
+
+
 def git_archive_v14(dest: Path) -> Path:
-    """Holt den v1.4-Stand (origin/main) per git archive nach dest. Gibt dest zurück."""
+    """Holt den v1.4-Stand per git archive nach dest. Gibt dest zurück.
+
+    Fest auf den v1.4.0-Commit gepinnt: nach dem Merge von 2.0 zeigt origin/main nicht mehr auf 1.4."""
+    pytest.importorskip("uvicorn", reason="uvicorn fehlt (für den v1.4-Server nötig)")
     dest.mkdir(parents=True, exist_ok=True)
-    ref = os.environ.get("NC_E2E_V14_REF", "origin/main")
-    ok = subprocess.run(["git", "rev-parse", "--verify", "-q", ref], cwd=ROOT, capture_output=True).returncode == 0
+    ref = os.environ.get("NC_E2E_V14_REF", V14_COMMIT)
+    ok = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], cwd=ROOT,
+                        capture_output=True).returncode == 0
     if not ok:
-        subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=ROOT, capture_output=True, timeout=60)
+        subprocess.run(["git", "fetch", "-q", "origin", ref], cwd=ROOT, capture_output=True, timeout=60)
     arch = subprocess.run(["git", "archive", ref, "server", "agent"], cwd=ROOT, capture_output=True, timeout=60)
     if arch.returncode != 0:
         pytest.skip(f"v1.4-Stand ({ref}) nicht verfügbar: {arch.stderr.decode()[:200]}")

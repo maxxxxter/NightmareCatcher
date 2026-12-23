@@ -1,4 +1,4 @@
-"""Erzeugt eine echte v1.4-Datenbank mit dem Code von v1.4 (origin/main).
+"""Erzeugt eine echte v1.4-Datenbank mit dem Code von v1.4 (v1.4.0, Commit c6131b2).
 
 Ablauf: v1.4-Stand per ``git archive`` in einen Temp-Ordner holen, den alten Server
 (``server/main.py`` über uvicorn) mit leerer DB starten, gegen den simulierten

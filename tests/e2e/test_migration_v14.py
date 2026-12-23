@@ -1,11 +1,11 @@
 """Migration v1.4 → 2.0 mit echtem Altbestand und alter Agent gegen den neuen Server.
 
-1. Mit dem Code von v1.4 (origin/main, per ``git archive``) eine echte Datenbank
+1. Mit dem Code von v1.4 (v1.4.0, Commit c6131b2, per ``git archive``) eine echte Datenbank
    erzeugen (``make_v14_db.py``: alter Server-Prozess, alte API, simulierter Controller).
 2. Neuen Server auf genau dieser Datei starten: startet, Schema migriert, Messwerte,
    Ereignisse, Einstellungen (inkl. UniFi-Zugang, Mail, Admin-Passwort), Etagen und
    Speedtest-Altdaten sind übernommen; die Oberfläche lädt.
-3. v1.4-Agent (``agent/agent.py`` aus origin/main, unverändert) meldet sich beim neuen
+3. v1.4-Agent (``agent/agent.py`` aus v1.4.0, unverändert) meldet sich beim neuen
    Server; seine Daten erscheinen in ``/api/v2/clients``, ``/api/v2/overview``,
    ``/api/v2/latency/distribution``.
 """
@@ -138,7 +138,7 @@ def test_unifi_geraete_und_oberflaeche(migrated):
 
 
 def test_alter_agent_v14_meldet_an_neuen_server(migrated):
-    """Unveränderter v1.4-Agent (origin/main) im CLI-Betrieb gegen den neuen Server."""
+    """Unveränderter v1.4-Agent (v1.4.0, Commit c6131b2) im CLI-Betrieb gegen den neuen Server."""
     tmp, api = migrated["tmp"], migrated["api"]
     old_agent = tmp / "v14-work" / "v14" / "agent"
     assert (old_agent / "agent.py").exists()
