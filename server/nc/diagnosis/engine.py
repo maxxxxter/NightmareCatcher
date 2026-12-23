@@ -197,12 +197,17 @@ def _trace_target(snap: Snapshot, agent_name: str) -> str:
 
 
 def _request_traces(snap: Snapshot, names: list[str], trigger: str, force: bool = False) -> list[int]:
+    """Traceroute-Aufträge anlegen. Liegt für dasselbe Gerät und Ziel schon ein offener Auftrag
+    (noch nicht erledigt, nicht verfallen), wird dessen ID zurückgegeben statt einen zweiten anzulegen,
+    z. B. Marker kurz nach einer automatisch angestoßenen Traceroute."""
     ids = []
     for name in names:
         if not force and not core_events.should_fire(("diagnosis_trace", name), TRACE_COOLDOWN_SECONDS, snap.now):
             continue
-        ids.append(repo_agent_commands.create(name, "traceroute",
-                                              {"target": _trace_target(snap, name), "trigger": trigger}))
+        target = _trace_target(snap, name)
+        existing = repo_agent_commands.find_open(name, "traceroute", target)
+        ids.append(existing if existing is not None else
+                   repo_agent_commands.create(name, "traceroute", {"target": target, "trigger": trigger}))
     return ids
 
 

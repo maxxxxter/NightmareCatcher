@@ -26,6 +26,17 @@ def create(device_name: str, kind: str, payload: Optional[dict] = None) -> int:
         return cur.lastrowid
 
 
+def find_open(device_name: str, kind: str, target: Optional[str] = None) -> Optional[int]:
+    """Jüngster noch offener Auftrag (nicht erledigt, nicht verfallen) dieser Art für das Gerät,
+    bei ``target`` nur mit demselben Ziel im Payload. Für das Wiederverwenden statt Doppeln."""
+    rows = query("SELECT * FROM agent_commands WHERE device_name = ? AND kind = ? AND done_ts IS NULL "
+                 "AND created_ts >= ? ORDER BY id DESC", (device_name, kind, time.time() - EXPIRE_SECONDS))
+    for r in rows:
+        if target is None or loads(r["payload_json"], {}).get("target") == target:
+            return r["id"]
+    return None
+
+
 def pick_pending(device_name: str) -> list[dict]:
     """Offene, nicht verfallene Aufträge abholen und als abgeholt markieren."""
     now = time.time()

@@ -54,3 +54,32 @@ def test_gateway_wan_status_cleared_by_later_context_up(diag):
     assert _area(diag.overview(), "internet")["level"] == "critical"
     repo_wan_context.insert("unifi_gateway", ts=now - 20, up=True)
     assert _area(diag.overview(), "internet")["level"] != "critical"
+
+
+# --------------------------------------------------------------------------- 3. Doppelte Traceroute
+
+def test_mark_reuses_open_traceroute(diag):
+    from nc.db import repo_agent_commands
+    measure("PC-A")
+    first = diag.mark("ruckelt", "PC-A")
+    second = diag.mark("immer noch", "PC-A")
+    traces = [c for c in repo_agent_commands.recent() if c["kind"] == "traceroute"]
+    assert len(traces) == 1
+    assert traces[0]["id"] in first["commands"] and traces[0]["id"] in second["commands"]
+    # erledigt -> der nächste Marker darf wieder eine eigene Traceroute anstoßen
+    repo_agent_commands.complete(traces[0]["id"], "PC-A", {"ok": True})
+    third = diag.mark("schon wieder", "PC-A")
+    traces = [c for c in repo_agent_commands.recent() if c["kind"] == "traceroute"]
+    assert len(traces) == 2 and traces[0]["id"] in third["commands"]
+
+
+def test_mark_after_auto_trace_does_not_double(diag):
+    from nc.db import repo_agent_commands
+    measure("PC-A", loss_inet=20)
+    measure("PC-B", loss_inet=15, floor="1.OG")
+    diag.run_cycle()                                    # Fall auf -> automatische Traceroute
+    before = [c for c in repo_agent_commands.recent() if c["kind"] == "traceroute" and c["device_name"] == "PC-A"]
+    assert len(before) == 1
+    res = diag.mark("ruckelt", "PC-A")
+    after = [c for c in repo_agent_commands.recent() if c["kind"] == "traceroute" and c["device_name"] == "PC-A"]
+    assert len(after) == 1 and after[0]["id"] in res["commands"]
