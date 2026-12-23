@@ -116,7 +116,7 @@ def diagnosis_from(findings: list[Finding], snap: Snapshot, area_list: list[dict
             "since_ts": None, "affected": [], "evidence": [], "incident_id": None}
 
 
-def _critical_incidents(ids: list[int]) -> set[int]:
+def critical_incidents(ids: list[int]) -> set[int]:
     """IDs der Fälle, denen mindestens ein kritisches Ereignis zugeordnet ist (eine Abfrage)."""
     if not ids:
         return set()
@@ -124,6 +124,9 @@ def _critical_incidents(ids: list[int]) -> set[int]:
     rows = query(f"SELECT DISTINCT ie.incident_id FROM incident_events ie JOIN events e ON e.id = ie.event_id "
                  f"WHERE ie.incident_id IN ({marks}) AND e.severity = 'critical'", tuple(ids))
     return {r["incident_id"] for r in rows}
+
+
+_critical_incidents = critical_incidents        # alter Name
 
 
 def incident_level(inc: dict, has_critical_event: bool = False) -> str:
@@ -141,6 +144,19 @@ def incident_level(inc: dict, has_critical_event: bool = False) -> str:
     if level == "critical" and conf is not None and conf < LIKELY_CONFIDENCE:
         level = "warning"
     return level
+
+
+def open_incident_levels(incidents: list[dict]) -> dict[int, str]:
+    """Stufe je offenem Fall wie in der Übersicht (IncidentSummary.level), mit einer Abfrage.
+    Gemeinsame Grundlage für Übersicht, Heimnetz-Ampel (home-health) und MQTT-Zustand."""
+    crit = critical_incidents([i["id"] for i in incidents if i.get("status") == "open"])
+    return {i["id"]: incident_level(i, i["id"] in crit) for i in incidents}
+
+
+def is_outside_incident(inc: dict) -> bool:
+    """Fall betrifft die Leitung nach draußen (Bereich internet bzw. scope.outside)."""
+    scope = inc.get("scope") or {}
+    return scope.get("area") in ("internet", "outside") or scope.get("outside") is True
 
 
 def incident_summary(inc: dict, counts: Optional[dict] = None, critical: Optional[set] = None) -> dict:

@@ -7,10 +7,12 @@ nicht. Sonst würde der Speed-Monitor seine eigene WAN-Störung als
 „Heimnetz rot“ zurückbekommen.
 
 Quellen:
-- offene Störungsfälle (P3, Tabelle incidents); Stufe aus ``scope.level``,
-  sonst ``warning``; Fälle mit ``scope.area == "internet"`` zählen nicht,
+- offene Störungsfälle (P3, Tabelle incidents); Stufe genau wie in der Übersicht
+  (``engine.incident_level``: kritisch mit Sicherheit unter 0,6 -> warning); Fälle
+  draußen (``scope.area`` internet/outside bzw. ``scope.outside``) zählen nicht,
 - Ereignisse der letzten 15 min (warning/critical, Überwachungs-Schalter
-  beachtet),
+  beachtet) ohne: Agent-Verlust/Jitter zu Internet-Zielen, Diagnose-Meldungen
+  zu Fällen (zählen über den Fall), ``notify_failed``,
 - Gateway-Auslastung (CPU, Speicher, Temperatur),
 - UniFi-Geräte offline.
 """
@@ -24,12 +26,15 @@ from ncommon.version import APP_VERSION
 
 from nc.core import state
 from nc.db import repo_events, repo_incidents, repo_unifi
+from nc.diagnosis import engine
+from nc.diagnosis.snapshot import target_kind
 from nc.settings import store as settings
 
 EVENT_WINDOW_S = 900
 DEVICE_FRESH_S = 300
 MAX_REASONS = 6
 MAX_INCIDENTS = 5
+MAX_EVENTS = 5000
 _ORDER = {"unknown": -1, "ok": 0, "warning": 1, "critical": 2}
 
 
@@ -51,21 +56,33 @@ def _is_legacy_internet_ping(e: dict) -> bool:
             and " zu Internet (" in (e.get("message") or ""))
 
 
-def _is_outside_event(e: dict) -> bool:
+#: Ereignisse, die nichts über das Heimnetz sagen (Benachrichtigung fehlgeschlagen u. ä.).
+_IGNORED_CATEGORIES = {"notify_failed", "user_marker"}
+
+
+def _is_agent_internet_event(e: dict, s: dict) -> bool:
+    """Agent-Meldung (Verlust/Jitter) zu einem Internet-Ziel: Bei einer WAN-Störung melden alle
+    Agenten Verlust zu 1.1.1.1 & Co. – das ist draußen, nicht im Heimnetz."""
+    if e.get("source") != "agent":
+        return False
+    d = e.get("detail") or {}
+    label, ip = d.get("target_label"), d.get("target_ip")
+    if not (label or ip):
+        return False
+    if str(label or "").strip().lower().startswith("internet"):
+        return True
+    return target_kind(str(label or ""), ip, s) == "internet"
+
+
+def _is_outside_event(e: dict, s: Optional[dict] = None) -> bool:
     if e.get("source") == "bridge":
         return True
     cat = CATEGORIES.get(e.get("category") or "", {})
     if cat.get("area") == "internet":       # u. a. internet_ping_timeout/_latency, wan_*, bridge_alert
         return True
+    if s is not None and _is_agent_internet_event(e, s):
+        return True
     return _is_legacy_internet_ping(e)
-
-
-def _incident_level(inc: dict) -> Optional[str]:
-    scope = inc.get("scope") or {}
-    if scope.get("area") == "internet" or scope.get("outside") is True:
-        return None
-    lvl = scope.get("level")
-    return lvl if lvl in ("warning", "critical") else "warning"
 
 
 def compute(now: Optional[float] = None) -> dict:
@@ -84,16 +101,23 @@ def compute(now: Optional[float] = None) -> dict:
             worst = level
 
     incidents = []
-    for inc in repo_incidents.list_open():
-        lvl = _incident_level(inc)
+    open_incidents = repo_incidents.list_open()
+    levels = engine.open_incident_levels(open_incidents)
+    for inc in open_incidents:
+        lvl = None if engine.is_outside_incident(inc) else levels[inc["id"]]
         if lvl is None:
             continue
         incidents.append({"id": inc["id"], "title": inc["title"], "opened_ts": inc["opened_ts"]})
         bump(lvl, inc["title"])
 
-    events = repo_events.since(now - EVENT_WINDOW_S)
-    for e in reversed(events):            # neueste zuerst
-        if _is_outside_event(e):
+    events = repo_events.search(now - EVENT_WINDOW_S, limit=MAX_EVENTS)    # neueste zuerst, mit detail
+    for e in events:
+        if e["category"] in _IGNORED_CATEGORIES or _is_outside_event(e, s):
+            continue
+        if e["category"] == "diagnosis" and (e.get("detail") or {}).get("incident_id"):
+            # Diagnose-Meldungen gehören zu einem Fall; der zählt oben mit seiner Stufe (offen, drinnen)
+            # bzw. gar nicht (draußen oder geschlossen). Sonst würde z. B. „Störung erkannt“ eines
+            # WAN-Falls das Heimnetz rot färben.
             continue
         toggle = CATEGORY_TOGGLE.get(e["category"])
         if toggle and not s.get(toggle, True):

@@ -185,3 +185,45 @@ def test_server_ping_critical_only_after_three_timeouts_in_row(nc_db):
     assert sev() == ["warning"]
     ping.record(targets, [None], s, 1008.0)
     assert sorted(sev()) == ["critical", "warning"]
+
+
+# --------------------------------------------------------------------------- 6. home-health
+
+def test_home_health_ignores_wan_side_effects(nc_db):
+    from nc.bridge import home_health
+    from nc.core import state
+    from nc.core.events import emit
+    from nc.db import repo_incidents
+    state.gateway_health.update({"cpu": 10, "levels": {"cpu": "ok"}})
+    emit("agent", "critical", "packet_loss", "Auffällig zu Internet (1.1.1.1): 100% Verlust, keine Antwort",
+         device_name="PC-A", detail={"target_label": "Internet", "target_ip": "1.1.1.1", "loss_percent": 100})
+    emit("agent", "warning", "packet_loss", "Auffällig zu Google (8.8.8.8): 20% Verlust",
+         device_name="PC-A", detail={"target_label": "Google", "target_ip": "8.8.8.8", "loss_percent": 20})
+    inc = repo_incidents.open_incident("Internetleitung (draußen)", "wan_outside", 0.8,
+                                       {"area": "internet", "outside": True, "level": "critical"})
+    emit("diagnosis", "critical", "diagnosis", "Störung erkannt: Internetleitung (draußen)",
+         detail={"incident_id": inc})
+    emit("system", "warning", "notify_failed", "Benachrichtigung über ntfy fehlgeschlagen")
+    d = home_health.compute()
+    assert d["level"] == "ok", d
+    # Gateway-Ziel des Agenten bleibt drinnen
+    emit("agent", "warning", "packet_loss", "Auffällig zu Gateway (192.168.1.1): 20% Verlust",
+         device_name="PC-A", detail={"target_label": "Gateway", "target_ip": "192.168.1.1", "loss_percent": 20})
+    assert home_health.compute()["level"] == "warning"
+
+
+def test_home_health_incident_level_matches_overview(nc_db):
+    from nc.bridge import home_health
+    from nc.core.events import emit
+    from nc.db import repo_incidents
+    from nc.diagnosis import engine
+    inc = repo_incidents.open_incident("Switch EG wackelt", "port_errors", 0.5, {"level": "critical", "area": "lan"})
+    emit("diagnosis", "critical", "diagnosis", "Störung erkannt: Switch EG wackelt (Sicherheit 50 %)",
+         detail={"incident_id": inc})
+    summary = engine.incident_summaries(repo_incidents.list_open())[0]
+    d = home_health.compute()
+    assert summary["level"] == "warning" and d["level"] == "warning"
+    # sicherer Befund -> beide critical
+    repo_incidents.update(inc, confidence=0.8)
+    summary = engine.incident_summaries(repo_incidents.list_open())[0]
+    assert summary["level"] == "critical" and home_health.compute()["level"] == "critical"
