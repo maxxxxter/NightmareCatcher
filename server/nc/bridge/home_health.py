@@ -1,0 +1,112 @@
+"""F10: Ampel „Heimnetz“ für den Speed-Monitor (GET /api/v2/home-health).
+
+Bewusst **nur drinnen**: Was die Leitung nach draußen betrifft (Bereich
+``internet``, Meldungen des Speed-Monitors, der Internet-Dauerping), zählt hier
+nicht. Sonst würde der Speed-Monitor seine eigene WAN-Störung als
+„Heimnetz rot“ zurückbekommen.
+
+Quellen:
+- offene Störungsfälle (P3, Tabelle incidents); Stufe aus ``scope.level``,
+  sonst ``warning``; Fälle mit ``scope.area == "internet"`` zählen nicht,
+- Ereignisse der letzten 15 min (warning/critical, Überwachungs-Schalter
+  beachtet),
+- Gateway-Auslastung (CPU, Speicher, Temperatur),
+- UniFi-Geräte offline.
+"""
+from __future__ import annotations
+
+import time
+from typing import Optional
+
+from ncommon.categories import CATEGORIES, CATEGORY_TOGGLE
+from ncommon.version import APP_VERSION
+
+from nc.core import state
+from nc.db import repo_events, repo_incidents, repo_unifi
+from nc.settings import store as settings
+
+EVENT_WINDOW_S = 900
+DEVICE_FRESH_S = 300
+MAX_REASONS = 6
+MAX_INCIDENTS = 5
+_ORDER = {"unknown": -1, "ok": 0, "warning": 1, "critical": 2}
+
+
+def _is_outside_event(e: dict) -> bool:
+    if e.get("source") == "bridge":
+        return True
+    cat = CATEGORIES.get(e.get("category") or "", {})
+    if cat.get("area") == "internet":
+        return True
+    # Der feste Internet-Dauerping hat (noch) keine eigene Kategorie.
+    if e.get("category") in ("ping_timeout", "ping_latency") and " zu Internet " in (e.get("message") or ""):
+        return True
+    return False
+
+
+def _incident_level(inc: dict) -> Optional[str]:
+    scope = inc.get("scope") or {}
+    if scope.get("area") == "internet" or scope.get("outside") is True:
+        return None
+    lvl = scope.get("level")
+    return lvl if lvl in ("warning", "critical") else "warning"
+
+
+def compute(now: Optional[float] = None) -> dict:
+    now = now or time.time()
+    s = settings.get_all(mask_secrets=False)
+    worst = "ok"
+    reasons: list[str] = []
+
+    def bump(level: str, reason: str) -> None:
+        nonlocal worst
+        if level not in ("warning", "critical"):
+            return
+        if reason not in reasons:
+            reasons.append(reason)
+        if _ORDER[level] > _ORDER[worst]:
+            worst = level
+
+    incidents = []
+    for inc in repo_incidents.list_open():
+        lvl = _incident_level(inc)
+        if lvl is None:
+            continue
+        incidents.append({"id": inc["id"], "title": inc["title"], "opened_ts": inc["opened_ts"]})
+        bump(lvl, inc["title"])
+
+    events = repo_events.since(now - EVENT_WINDOW_S)
+    for e in reversed(events):            # neueste zuerst
+        if _is_outside_event(e):
+            continue
+        toggle = CATEGORY_TOGGLE.get(e["category"])
+        if toggle and not s.get(toggle, True):
+            continue
+        bump(e["severity"], (e["message"] or "")[:90])
+
+    gw = state.gateway_health or {}
+    if s.get("monitor_gateway", True):
+        levels = gw.get("levels", {}) or {}
+        for key, label in (("cpu", "Router-CPU"), ("mem", "Router-Speicher"), ("temp", "Router-Temperatur")):
+            bump(levels.get(key, "ok"), f"{label} erhöht")
+
+    devices = repo_unifi.latest_devices()
+    if s.get("monitor_ports", True):
+        for d in devices:
+            if d["state"] is not None and d["state"] != 1 and now - d["ts"] < DEVICE_FRESH_S:
+                bump("critical", f"UniFi-Gerät offline: {d['device_name']}")
+
+    has_data = bool(incidents or events or gw or devices
+                    or any(bool(b) for b in state.ping_samples.values()))
+    level = worst if (has_data or worst != "ok") else "unknown"
+    if level == "ok":
+        text = "Heimnetz in Ordnung"
+    elif level == "unknown":
+        text = "Noch keine Daten aus dem Heimnetz"
+    else:
+        text = incidents[0]["title"] if incidents else reasons[0]
+    return {
+        "level": level, "label": "Heimnetz", "text": text, "reasons": reasons[:MAX_REASONS],
+        "open_incidents": len(incidents), "incidents": incidents[:MAX_INCIDENTS],
+        "ts": now, "version": APP_VERSION,
+    }
