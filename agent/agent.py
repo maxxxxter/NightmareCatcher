@@ -97,16 +97,33 @@ def local_mac() -> Optional[str]:
     return ":".join(f"{(node >> s) & 0xff:02x}" for s in range(40, -1, -8))
 
 
-def _level(loss: float, jitter: float, received: int, thr: dict) -> str:
-    if received == 0 or loss >= 2 * thr["loss_percent_trigger"]:
+def _is_critical(loss: float, sent: int, received: int, thr: dict, prev_over: bool = False) -> bool:
+    """Kritisch erst bei Totalausfall, bei mindestens zwei verlorenen Pings in
+    einem Durchlauf oder im zweiten Durchlauf in Folge über der kritischen
+    Schwelle. Ein einzelner verlorener Ping (1 von 8 = 12,5 %) ist höchstens
+    eine Warnung."""
+    if sent and received == 0:
+        return True
+    if loss < 2 * thr["loss_percent_trigger"]:
+        return False
+    return (sent - received) >= 2 or prev_over
+
+
+def _level(loss: float, jitter: float, received: int, thr: dict,
+           sent: Optional[int] = None, prev_over: bool = False) -> str:
+    if received == 0 or _is_critical(loss, sent if sent is not None else received + 2,
+                                     received, thr, prev_over):
         return "critical"
     if loss >= thr["loss_percent_trigger"] or jitter >= thr["jitter_ms_trigger"]:
         return "warning"
     return "ok"
 
 
-def _measure(label: str, ip: str, cfg: dict) -> tuple[dict, Optional[dict]]:
-    """Misst ein Ziel und liefert (Messwert, Ereignis oder None)."""
+def _measure(label: str, ip: str, cfg: dict, prev_over: bool = False) -> tuple[dict, Optional[dict]]:
+    """Misst ein Ziel und liefert (Messwert, Ereignis oder None).
+
+    ``prev_over``: lag der vorige Durchlauf zu diesem Ziel schon über der
+    kritischen Verlustschwelle?"""
     a = cfg["agent"]
     thr = cfg["anomaly"]
     r = ping_host(ip, count=a.get("ping_count", 8))
@@ -124,7 +141,8 @@ def _measure(label: str, ip: str, cfg: dict) -> tuple[dict, Optional[dict]]:
     if not (loss_anomaly or jitter_anomaly):
         return measurement, None
 
-    severity = "critical" if loss >= 2 * thr["loss_percent_trigger"] else "warning"
+    critical = _is_critical(loss, r["sent"], r["received"], thr, prev_over)
+    severity = "critical" if critical else "warning"
     if r["received"] == 0:
         values = "keine Antwort"   # ohne Antwort gibt es weder Jitter noch Latenz
     else:
@@ -232,6 +250,7 @@ class AgentCore:
         self._poll_supported = True
         self._auth_logged = False
         self._last_wlan_problem: Optional[str] = None
+        self._over_crit: dict[str, bool] = {}  # Ziel -> voriger Durchlauf über kritischer Schwelle
 
         self.status: dict = {
             "running": False,
@@ -366,7 +385,9 @@ class AgentCore:
         ts = time.time()
         with ThreadPoolExecutor(max_workers=len(self.targets) + 1) as pool:
             wlan_future = pool.submit(self.wlan_fn)
-            results = list(pool.map(lambda t: _measure(t[0], t[1], self.cfg), self.targets))
+            prev = dict(self._over_crit)
+            results = list(pool.map(lambda t: _measure(t[0], t[1], self.cfg, prev.get(t[1], False)),
+                                    self.targets))
             try:
                 wlan = wlan_future.result()
             except Exception:
@@ -386,8 +407,10 @@ class AgentCore:
             rows.append({
                 "label": m["target_label"], "ip": m["target_ip"], "loss_percent": loss,
                 "avg_latency_ms": m["avg_latency_ms"], "jitter_ms": m["jitter_ms"],
-                "level": _level(loss, m["jitter_ms"] or 0, m["received"], thr),
+                "level": _level(loss, m["jitter_ms"] or 0, m["received"], thr,
+                                sent=m["sent"], prev_over=prev.get(m["target_ip"], False)),
             })
+            self._over_crit[m["target_ip"]] = loss >= 2 * thr["loss_percent_trigger"]
         self._set_status(last_cycle_ts=ts, connection_type=payload["connection_type"],
                          wlan=dict(wlan) if wlan else None, wlan_problem=problem,
                          measurements=rows, events_last_cycle=len(payload["events"]))
