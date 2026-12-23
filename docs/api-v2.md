@@ -371,6 +371,19 @@ Alle Kategorien, Severities, Bereiche und Quellen aus `ncommon/categories.py`
 }
 ```
 
+Kategorien seit P10 (Paket A1):
+
+| Kategorie | Label | Bereich | Schalter | Herkunft |
+|---|---|---|---|---|
+| `internet_ping_timeout` | Internet-Ping: Ausfall | `internet` | `monitor_ping` | Dauerping des Servers zum festen Internet-Ziel |
+| `internet_ping_latency` | Internet-Ping: Latenz | `internet` | `monitor_ping` | dto., Latenzspitze (`detail.rtt_ms`) |
+| `port_speed` | Link-Geschwindigkeit gefallen | `lan` | `monitor_ports` | Infrastruktur-Port, z. B. 1000 → 100 Mbit/s (`detail.port_idx`, `from_mbps`, `to_mbps`, `uplink`) |
+
+`ping_timeout`/`ping_latency` meldet der Dauerping nur noch für das Gateway.
+Ältere Ereignisse (vor dem Update) können das Internet-Ziel noch unter
+`ping_*` tragen (Text „Dauerping zu Internet (…)“). Den Geschwindigkeitsabfall
+meldete P2 vorher als `port_errors` mit `detail.kind = "speed_drop"`.
+
 ### 5.3 Admin
 
 - **Einstellungen lesen/schreiben:** `PUT` nimmt ein Teil-Objekt. Jeder bekannte

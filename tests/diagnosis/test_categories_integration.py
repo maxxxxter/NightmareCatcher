@@ -38,3 +38,24 @@ def test_notify_policy_respects_toggle_for_new_categories():
     assert not event_qualifies({"category": "internet_ping_timeout", "severity": "critical"}, s)
     assert event_qualifies({"category": "port_speed", "severity": "warning"}, s)
     assert not event_qualifies({"category": "port_speed", "severity": "warning"}, dict(s, monitor_ports=False))
+
+
+def test_meta_categories_lists_new_categories(clients):
+    remote, _ = clients
+    cats = remote.get("/api/v2/meta/categories").json()["categories"]
+    assert cats["internet_ping_timeout"] == {"label": "Internet-Ping: Ausfall", "area": "internet",
+                                             "toggle": "monitor_ping"}
+    assert cats["internet_ping_latency"] == {"label": "Internet-Ping: Latenz", "area": "internet",
+                                             "toggle": "monitor_ping"}
+    assert cats["port_speed"] == {"label": "Link-Geschwindigkeit gefallen", "area": "lan", "toggle": "monitor_ports"}
+    assert cats["ping_timeout"]["area"] == "lan"
+
+
+def test_new_categories_filterable_in_events_api(clients):
+    from nc.core.events import emit
+    remote, _ = clients
+    emit("server", "critical", "internet_ping_timeout", "Dauerping zu Internet (1.1.1.1): keine Antwort")
+    emit("unifi", "warning", "port_speed", "Port 5 an 'Switch EG': Link-Geschwindigkeit gefallen")
+    emit("server", "critical", "ping_timeout", "Dauerping zu Gateway (192.168.1.1): keine Antwort")
+    got = remote.get("/api/v2/events", params={"category": "internet_ping_timeout,port_speed"}).json()
+    assert sorted(e["category"] for e in got) == ["internet_ping_timeout", "port_speed"]
