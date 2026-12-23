@@ -25,6 +25,12 @@ class PingResult(TypedDict):
     rtts: list[float]
 
 
+def _safe_host(host) -> bool:
+    """Defensiv: Ziele, die als Option gelesen würden ('-...') oder Leerzeichen enthalten,
+    nie an ping/traceroute übergeben (die Einstellungen prüfen strenger, siehe ncommon.hosts)."""
+    return isinstance(host, str) and bool(host) and not host.startswith("-") and not any(c.isspace() for c in host)
+
+
 def _is_windows() -> bool:
     return platform.system().lower() == "windows"
 
@@ -42,6 +48,8 @@ def tcp_check(host: str, port: int, timeout_s: float = 2.0) -> Optional[float]:
 
 def ping_once(ip: str, timeout_ms: int = 1000) -> Optional[float]:
     """Einzelner Ping; RTT in ms oder None bei Timeout/Fehler."""
+    if not _safe_host(ip):
+        return None
     if _is_windows():
         cmd = ["ping", "-n", "1", "-w", str(timeout_ms), ip]
     else:
@@ -60,6 +68,8 @@ def ping_once(ip: str, timeout_ms: int = 1000) -> Optional[float]:
 
 def ping_host(ip: str, count: int = 8, timeout_ms: int = 1000) -> PingResult:
     """Mehrere Pings mit Verlust, Mittelwert und Jitter (Standardabweichung)."""
+    if not _safe_host(ip):
+        return {"sent": count, "received": 0, "avg_latency_ms": None, "jitter_ms": None, "rtts": []}
     windows = _is_windows()
     if windows:
         cmd = ["ping", "-n", str(count), "-w", str(timeout_ms), ip]
@@ -91,6 +101,8 @@ def ping_host(ip: str, count: int = 8, timeout_ms: int = 1000) -> PingResult:
 
 def traceroute(ip: str, max_hops: int = 15) -> str:
     """Rohausgabe von tracert/traceroute (Parsen übernimmt der Aufrufer)."""
+    if not _safe_host(ip):
+        return "Traceroute fehlgeschlagen: ungültiges Ziel"
     if _is_windows():
         cmd = ["tracert", "-d", "-h", str(max_hops), ip]
     else:

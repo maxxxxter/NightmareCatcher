@@ -16,27 +16,17 @@ import re
 import subprocess
 from typing import Optional
 
+import _paths  # noqa: F401  - macht ncommon importierbar
+from ncommon.hosts import is_valid_target  # noqa: F401  - gemeinsame Regel mit dem Server
+
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MAX_HOPS_LIMIT = 64  # Obergrenze laut Vertrag
 
-_TARGET_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.\-:]{0,252})$")
 _IP_TOKEN_RE = re.compile(r"^\[?([0-9A-Fa-f:.]+)\]?$")
 _WIN_PROBE_RE = re.compile(r"(<\s*1|\d+(?:[.,]\d+)?)\s*ms|\*")
 _HOP_START_RE = re.compile(r"^\s*(\d{1,2})\s+(.*)$")
 # "<1 ms" heißt: schneller als 1 ms. Als Wert dafür 0.5 ms.
 LESS_THAN_ONE_MS = 0.5
-
-
-def is_valid_target(target: str) -> bool:
-    """Nur Hostnamen und IP-Adressen; nichts, was mit '-' beginnt."""
-    if not isinstance(target, str) or not target or len(target) > 253:
-        return False
-    try:
-        ipaddress.ip_address(target)
-        return True
-    except ValueError:
-        pass
-    return bool(_TARGET_RE.match(target)) and ".." not in target
 
 
 def _as_ip(token: str) -> Optional[str]:
