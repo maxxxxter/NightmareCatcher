@@ -104,7 +104,7 @@ const FILTERS = [
 
 const S = {
   el: null, ctx: null, view: null, mac: null,
-  filter: 'all', query: '',
+  filter: 'all', query: '', floor: '',
   cleanups: [],
   list: null, detail: null,
   lastData: null, lastMeta: null,
@@ -115,11 +115,20 @@ function viewOf(ctx) {
   return mac ? { view: 'detail', mac: mac.toLowerCase() } : { view: 'list', mac: null };
 }
 
-function queryKeep(ctx) {
+function rangeOnly(ctx) {
   const q = {};
   if (ctx.route.query.range) q.range = ctx.route.query.range;
   return q;
 }
+
+/** Adresse behalten: Zeitraum und Etagenfilter (#/devices?floor=EG, Link aus der Übersicht). */
+function queryKeep(ctx) {
+  const q = rangeOnly(ctx);
+  if (ctx.route.query.floor) q.floor = ctx.route.query.floor;
+  return q;
+}
+
+function floorOf(ctx) { return String((ctx && ctx.route.query.floor) || '').trim(); }
 
 // =====================================================================
 // Liste
@@ -144,8 +153,14 @@ function buildList() {
     type: 'button', class: 'range__btn pg-devices-filter', 'data-filter': f.id,
     onclick: () => { S.filter = f.id; renderFilters(); renderRows(); },
   }));
+  const floorChip = S.floor ? h('button', {
+    type: 'button', class: 'pg-devices-floor', title: 'Etagenfilter aufheben',
+    'aria-label': `Etagenfilter ${S.floor} aufheben`,
+    onclick: () => S.ctx.setQuery({ floor: null }),
+  }, `Etage: ${S.floor}`, h('span', { 'aria-hidden': 'true' }, ' ✕')) : null;
   const toolbar = h('div', { class: 'pg-devices-toolbar' },
     h('div', { class: 'range pg-devices-filters', role: 'group', 'aria-label': 'Geräte filtern' }, filterBtns),
+    floorChip,
     h('label', { class: 'sr-only', for: searchId }, 'Geräte durchsuchen'),
     search);
   const live = h('div', { class: 'sr-only', 'aria-live': 'polite' });
@@ -182,7 +197,7 @@ function buildList() {
     const items = L.items || [];
     filterBtns.forEach((b, i) => {
       const f = FILTERS[i];
-      const n = items.filter(f.test).length;
+      const n = items.filter(f.test).filter(c => !S.floor || String(c.floor || '').toLowerCase() === S.floor.toLowerCase()).length;
       replace(b, f.label, L.items ? h('span', { class: 'pg-devices-filter__n' }, String(n)) : null);
       b.setAttribute('aria-pressed', String(S.filter === f.id));
       b.setAttribute('aria-label', `${f.label}${L.items ? ` (${n})` : ''}`);
@@ -192,7 +207,8 @@ function buildList() {
   function filtered() {
     const f = FILTERS.find(x => x.id === S.filter) || FILTERS[0];
     const q = S.query.trim().toLowerCase();
-    return (L.items || []).filter(f.test).filter(c => !q
+    const fl = S.floor.toLowerCase();
+    return (L.items || []).filter(f.test).filter(c => !fl || String(c.floor || '').toLowerCase() === fl).filter(c => !q
       || [c.name, c.ip, c.mac, c.ap_name, c.switch_name, c.floor].some(v => v && String(v).toLowerCase().includes(q))
       || (q.replace(/[^0-9a-f]/g, '').length >= 4 && (c.mac || '').replace(/[^0-9a-f]/g, '').includes(q.replace(/[^0-9a-f]/g, ''))));
   }
@@ -390,7 +406,8 @@ function buildDetail(mac) {
       status: { level: lvl, label: levelLabel(lvl) },
       actions: chips,
     });
-    const netHref = buildHash('network', [], queryKeep(S.ctx));
+    const upMac = c.is_wired ? c.switch_mac : c.ap_mac;
+    const netHref = buildHash('network', upMac ? [upMac] : [], rangeOnly(S.ctx));
     const via = c.is_wired
       ? [h('a', { href: netHref, title: 'Im Netzplan zeigen' }, c.switch_name || c.switch_mac || 'Switch'), c.switch_port != null ? ` · Port ${c.switch_port}` : '']
       : [h('a', { href: netHref, title: 'Im Netzplan zeigen' }, c.ap_name || c.ap_mac || 'Access Point'), c.band ? ` · ${bandLabel(c.band)}` : '',
@@ -573,7 +590,7 @@ function buildDetail(mac) {
     const c = detail.client || {};
     const lat = Array.isArray(detail.latency) ? detail.latency : [];
     const gw = lat.find(s => /gateway|router/i.test(s.target || ''));
-    const netHref = buildHash('network', [], queryKeep(S.ctx));
+    const netHref = buildHash('network', c.switch_mac ? [c.switch_mac] : [], rangeOnly(S.ctx));
     const fact = (k, v, cls) => h('div', null, h('dt', null, k), h('dd', { class: cls || null }, v));
     built.cards.port.update({ subtitle: c.floor || '', status: c.switch_name || c.switch_mac ? { level: 'ok', label: 'Verbunden' } : { level: 'unknown', label: 'Unbekannt' } });
     replace(built.port,
@@ -638,7 +655,7 @@ function render() {
   if (S.list) { S.list.destroy(); S.list = null; }
   if (S.detail) { S.detail.destroy(); S.detail = null; }
   const v = viewOf(S.ctx);
-  S.view = v.view; S.mac = v.mac;
+  S.view = v.view; S.mac = v.mac; S.floor = floorOf(S.ctx);
   if (v.view === 'detail') { S.detail = buildDetail(v.mac); replace(S.el, S.detail.el); } else {
     S.list = buildList(); replace(S.el, S.list.el);
     document.title = 'Geräte · NightmareCatcher';
@@ -668,9 +685,9 @@ export default {
 
   route(ctx) {
     const v = viewOf(ctx);
-    const changed = v.view !== S.view || v.mac !== S.mac;
+    const changed = v.view !== S.view || v.mac !== S.mac || (v.view === 'list' && floorOf(ctx) !== S.floor);
     S.ctx = ctx;
-    if (changed) render();
+    if (changed) { render(); if (S.lastData && S.view === 'list' && S.list) S.list.update(S.lastData, S.lastMeta); }
   },
 
   update(data, meta, ctx) {

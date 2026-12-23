@@ -170,3 +170,6 @@
   .pg-devices-hist__track { height: 110px; }
   .pg-devices-hist__label { font-size: calc(var(--fs-axis) * 0.9); }
 }
+
+.pg-devices-floor { display: inline-flex; align-items: center; gap: 2px; padding: 2px var(--sp-col); border: 1px solid var(--c-accent); border-radius: 999px; background: transparent; color: var(--c-accent); font: inherit; font-size: var(--fs-range); cursor: pointer; }
+.pg-devices-floor:hover { background: color-mix(in srgb, var(--c-accent) 12%, transparent); }
