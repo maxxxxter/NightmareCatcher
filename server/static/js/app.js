@@ -1,0 +1,151 @@
+// Hülle der Oberfläche (B2): Navigation, Theme-Menü, Zeitraum, Poller, Seitenwechsel.
+//
+// Seitenvertrag (js/pages/<id>/index.js, default export):
+//   {
+//     title: 'Übersicht',
+//     ranges?: true,                    // Zeitraumknöpfe in der Navigation zeigen
+//     fixtures?: 'overview',            // Demo-Daten /static/dev/fixtures/<name>.json (nur mit ?demo=1)
+//     sources?(ctx) → { key: url },     // was der zentrale Poller für die Seite holt
+//     mount(el, ctx),                   // einmal beim Betreten
+//     update(data, meta, ctx),          // nach jedem Poll: data = { key: antwort|null }, meta.errors = { key: ApiError }
+//     route?(ctx),                      // Adresse innerhalb der Seite geändert (sonst neu mounten)
+//     unmount(),                        // beim Verlassen: Timer/Listener/Diagramme aufräumen
+//   }
+//   ctx = { route: { page, params, query }, range, navigate, setQuery, api, refresh }
+import { h, replace } from './core/dom.js';
+import { api, poller, registerFixtures, DEMO } from './core/api.js';
+import { parseHash, navigate, setQuery, onRoute } from './core/router.js';
+import { THEMES, getChosenTheme, setTheme, applyTheme } from './core/theme.js';
+import { loadCategories, fmtTime } from './core/format.js';
+import { createRangeSelect } from './components/range.js';
+
+export const PAGES = [
+  { id: 'overview', label: 'Übersicht' },
+  { id: 'incidents', label: 'Störungen' },
+  { id: 'devices', label: 'Geräte' },
+  { id: 'network', label: 'Netz' },
+  { id: 'patterns', label: 'Muster' },
+  { id: 'settings', label: 'Einstellungen' },
+];
+const DEFAULT_PAGE = 'overview';
+const RANGE_KEY = 'nc-range';
+
+const pageEl = document.getElementById('page');
+const navPages = document.getElementById('nav-pages');
+const banner = document.getElementById('banner');
+const statusLeft = document.getElementById('status-left');
+const statusRight = document.getElementById('status-right');
+
+let current = null;   // { id, mod, ctx }
+let offData = null;
+
+// ---------- Navigation ----------
+const links = PAGES.map(pg => h('a', { class: 'nav__link', href: `#/${pg.id}`, 'data-page': pg.id }, pg.label));
+navPages.append(...links);
+
+function storedRange() { try { return localStorage.getItem(RANGE_KEY) || '24h'; } catch { return '24h'; } }
+const rangeSel = createRangeSelect({
+  value: storedRange(),
+  onChange: (r) => { try { localStorage.setItem(RANGE_KEY, r); } catch { /* */ } setQuery({ range: r }); },
+});
+document.getElementById('nav-range').append(rangeSel.el);
+
+// ---------- Menü (Theme, alte Ansichten) ----------
+const menuBtn = document.getElementById('menu-btn');
+const menu = document.getElementById('menu');
+function renderMenu() {
+  const chosen = getChosenTheme();
+  const item = (label, checked, onclick) => h('button', { type: 'button', class: 'menu__item', role: 'menuitemradio', 'aria-checked': String(checked), onclick }, label);
+  replace(menu,
+    h('div', { class: 'menu__label' }, 'Darstellung'),
+    item('Automatisch', !chosen, () => { setTheme(null); renderMenu(); }),
+    THEMES.map(t => item(t.label, chosen === t.id, () => { setTheme(t.id); renderMenu(); })),
+    h('hr'),
+    h('div', { class: 'menu__label' }, 'Bisherige Ansichten'),
+    h('a', { class: 'menu__item', role: 'menuitem', href: '/static/legacy.html' }, 'Alte Übersicht (v1.4)'),
+    h('a', { class: 'menu__item', role: 'menuitem', href: '/settings' }, 'Alte Einstellungen'),
+    h('a', { class: 'menu__item', role: 'menuitem', href: '/static/dev/gallery.html' }, 'Komponenten-Galerie'),
+  );
+}
+function toggleMenu(open = menu.hidden) {
+  menu.hidden = !open;
+  menuBtn.setAttribute('aria-expanded', String(open));
+  if (open) { renderMenu(); const f = menu.querySelector('button, a'); if (f) f.focus(); }
+}
+menuBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(); });
+document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) toggleMenu(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { toggleMenu(false); menuBtn.focus(); } });
+
+// ---------- Status, Banner ----------
+poller.onStatus((meta) => {
+  const errs = Object.values(meta.errors);
+  const down = errs.find(e => e.status === 0);
+  const auth = errs.find(e => e.unauthorized);
+  if (down) showBanner('error', 'Server nicht erreichbar. Die Anzeige versucht es weiter.');
+  else if (auth) showBanner('warning', 'Für diese Ansicht ist eine Anmeldung nötig.');
+  else if (errs.some(e => e.status >= 500 && !e.notImplemented)) showBanner('error', 'Der Server meldet einen Fehler. Einzelne Werte fehlen.');
+  else hideBanner();
+  statusLeft.textContent = down ? 'Keine Verbindung' : `Aktualisiert ${fmtTime(meta.ts, { seconds: true })}${meta.demo ? ' · Beispieldaten' : ''}`;
+});
+function showBanner(level, text) { banner.className = `banner banner--${level}`; banner.textContent = text; banner.hidden = false; }
+function hideBanner() { banner.hidden = true; }
+
+api.get('/api/version').then((v) => {
+  if (!v) return;
+  statusRight.textContent = v.current ? `NightmareCatcher ${v.current}` : '';
+  const b = document.getElementById('update-badge');
+  if (v.update_available) { b.textContent = `Update ${v.latest}`; b.href = v.release_url || '#'; b.hidden = false; }
+}).catch(() => {});
+
+// ---------- Seitenwechsel ----------
+function makeCtx(route) {
+  const range = route.query.range || storedRange();
+  return { route, range, navigate, setQuery, api, refresh: () => poller.refresh() };
+}
+
+async function show(route) {
+  if (!PAGES.some(pg => pg.id === route.page)) { navigate(DEFAULT_PAGE, [], route.query, { replace: true }); return; }
+  for (const a of links) { if (a.dataset.page === route.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  const ctx = makeCtx(route);
+  rangeSel.update({ value: ctx.range });
+
+  if (current && current.id === route.page && current.mod.route) {
+    current.ctx = ctx;
+    current.mod.route(ctx);
+    poller.setSources(current.mod.sources ? current.mod.sources(ctx) : {});
+    return;
+  }
+  const rangeChangedOnly = current && current.id === route.page && current.ctx.range !== ctx.range
+    && JSON.stringify(current.ctx.route.params) === JSON.stringify(route.params);
+  if (rangeChangedOnly) {
+    current.ctx = ctx;
+    poller.setSources(current.mod.sources ? current.mod.sources(ctx) : {});
+    return;
+  }
+  if (current) { try { current.mod.unmount && current.mod.unmount(); } catch (e) { console.error(e); } }
+  if (offData) offData();
+  pageEl.replaceChildren();
+
+  let mod;
+  try { mod = (await import(`./pages/${route.page}/index.js`)).default; } catch (e) {
+    console.error(e); showBanner('error', 'Seite konnte nicht geladen werden.'); return;
+  }
+  current = { id: route.page, mod, ctx };
+  document.title = `${mod.title || route.page} · NightmareCatcher`;
+  document.getElementById('nav-range').hidden = !mod.ranges;
+  if (mod.fixtures) registerFixtures(mod.fixtures);
+  try { mod.mount(pageEl, ctx); } catch (e) { console.error(e); showBanner('error', 'Fehler beim Aufbau der Seite.'); }
+  offData = poller.subscribe((data, meta) => {
+    if (!current || current.mod !== mod) return;
+    try { mod.update && mod.update(data, meta, current.ctx); } catch (e) { console.error(e); }
+  });
+  poller.setSources(mod.sources ? mod.sources(ctx) : {});
+}
+
+applyTheme();
+loadCategories((u) => api.get(u)).finally(() => {
+  onRoute(show);
+  show(parseHash());
+  poller.start();
+});
+if (DEMO) document.documentElement.dataset.demo = '1';
