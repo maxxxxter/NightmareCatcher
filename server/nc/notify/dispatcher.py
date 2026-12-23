@@ -1,0 +1,312 @@
+"""Verteilt Ereignisse und Störungsfälle auf die eingerichteten Kanäle.
+
+Ablauf
+- Ein Listener (core.events.add_listener) legt jedes neue Ereignis in eine Queue.
+- Der Loop "notify_dispatch" ruft alle TICK_SECONDS step() auf.
+- step() filtert (Mindest-Schwere, Kategorie-Schalter, Marker), sammelt und verschickt:
+  * Bündelung: Nach einer Ruhephase geht die erste Meldung sofort raus. Was danach
+    innerhalb von notify_bundle_minutes kommt, wird gesammelt und am Ende des Fensters
+    als eine Nachricht verschickt (0 = alles sofort).
+  * Störungsfälle (Paket P3): Gehört ein Ereignis zu einem Störungsfall, wird der Fall
+    gemeldet ("Störung: …") und spätere Ereignisse desselben Falls nicht erneut. Ist der
+    Fall geschlossen, kommt "Behoben: …". Neue offene Fälle werden auch ohne eigenes
+    Ereignis gemeldet, wenn ihre Schwere reicht.
+  * Ruhezeit (notify_quiet_hours_start/_end): nichts wird verschickt; danach kommt eine
+    Zusammenfassung "Während der Ruhezeit".
+- Jeder Versuch steht in notify_log (sent | failed | suppressed). Schlägt ein Kanal fehl,
+  entsteht ein Ereignis notify_failed (höchstens einmal je Stunde und Kanal).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+from nc.core import events as core_events
+from nc.core.registry import register_loop
+from nc.db import repo_events, repo_incidents, repo_notify_log, repo_settings
+from nc.notify import channels, policy
+from nc.notify.channels import Message
+from nc.settings import store as settings
+
+log = logging.getLogger("nc.notify")
+
+TICK_SECONDS = 5
+MAX_QUEUE = 2000
+MAX_LINES = 15
+FAIL_EVENT_COOLDOWN = 3600
+
+_queue: deque = deque(maxlen=MAX_QUEUE)
+_qlock = threading.Lock()
+
+
+@core_events.add_listener
+def on_event(event: dict) -> None:
+    """Läuft im Thread von emit(): nur einreihen."""
+    with _qlock:
+        _queue.append(event)
+
+
+def _drain() -> list[dict]:
+    with _qlock:
+        items = list(_queue)
+        _queue.clear()
+    return items
+
+
+def _fmt_time(ts: float) -> str:
+    return time.strftime("%H:%M", time.localtime(ts))
+
+
+def _event_line(e: dict) -> str:
+    where = f" ({e['device_name']})" if e.get("device_name") and e["device_name"] not in (e.get("message") or "") else ""
+    return f"{_fmt_time(e['ts'])}  {e.get('message', '')}{where}"
+
+
+def _incident_severity(inc: dict, evs: list[dict]) -> str:
+    sev = (inc.get("scope") or {}).get("severity")
+    return policy.worst([e.get("severity") for e in evs] + ([sev] if sev else []) or ["warning"])
+
+
+@dataclass
+class _Item:
+    """Ein Baustein einer Nachricht: Ereignisse ohne Fall, ein neuer Fall oder ein behobener Fall."""
+    kind: str                      # events | incident | resolved
+    severity: str
+    ts: float
+    events: list[dict] = field(default_factory=list)
+    incident: dict | None = None
+
+
+@dataclass
+class Dispatcher:
+    pending: list[_Item] = field(default_factory=list)
+    notified: dict[int, dict] = field(default_factory=dict)   # offene, bereits gemeldete Fälle
+    last_flush_ts: float = 0.0
+    quiet_held: bool = False
+    baseline_done: bool = False
+    suppressed: int = 0
+    started_ts: float = field(default_factory=time.time)
+
+    # --- Sammeln ------------------------------------------------------------
+
+    def _baseline(self) -> None:
+        """Vor dem Start geöffnete Fälle nicht erneut melden (sie wurden vor einem Neustart
+        schon gemeldet), ihr Ende aber schon."""
+        for inc in repo_incidents.list_open():
+            if inc["opened_ts"] < self.started_ts:
+                self.notified[inc["id"]] = inc
+        self.baseline_done = True
+
+    def _pending_incident_ids(self) -> set[int]:
+        return {i.incident["id"] for i in self.pending if i.kind == "incident"}
+
+    def collect(self, s: dict, now: float) -> None:
+        if not self.baseline_done:
+            self._baseline()
+        loose: list[dict] = []
+        new_events = [e for e in _drain() if policy.event_qualifies(e, s)]
+        for e in new_events:
+            inc_id = repo_incidents.incident_for_event(e["id"]) if e.get("id") else None
+            if inc_id is None:
+                loose.append(e)
+            elif inc_id in self.notified:
+                self.suppressed += 1
+            elif inc_id in self._pending_incident_ids():
+                for item in self.pending:
+                    if item.kind == "incident" and item.incident["id"] == inc_id:
+                        item.events.append(e)
+                        item.severity = policy.worst([item.severity, e.get("severity")])
+            else:
+                inc = repo_incidents.get(inc_id)
+                if inc and inc["status"] == "open":
+                    self.pending.append(_Item("incident", policy.worst([e.get("severity")]), e["ts"], [e], inc))
+                else:
+                    loose.append(e)
+        if loose:
+            self.pending.append(_Item("events", policy.worst(e.get("severity") for e in loose),
+                                      min(e["ts"] for e in loose), loose))
+
+        # Neue offene Fälle ohne eigenes (gemeldetes) Ereignis
+        min_rank = policy.rank(s["notify_min_severity"])
+        for inc in repo_incidents.list_open():
+            if inc["id"] in self.notified or inc["id"] in self._pending_incident_ids():
+                continue
+            evs = repo_events.get_many(repo_incidents.event_ids(inc["id"]))
+            evs = [e for e in evs if e.get("category") not in policy.NEVER_NOTIFY]
+            sev = _incident_severity(inc, evs)
+            if policy.rank(sev) >= min_rank:
+                self.pending.append(_Item("incident", sev, inc["opened_ts"], evs, inc))
+
+        # Behobene Fälle
+        for inc_id in list(self.notified):
+            inc = repo_incidents.get(inc_id)
+            if inc is None:
+                self.notified.pop(inc_id, None)
+            elif inc["status"] != "open":
+                self.notified.pop(inc_id, None)
+                self.pending.append(_Item("resolved", "info", inc.get("closed_ts") or now, [], inc))
+
+    # --- Entscheiden --------------------------------------------------------
+
+    def due(self, s: dict, now: float) -> bool:
+        if not self.pending:
+            return False
+        if policy.in_quiet_hours(s, now):
+            self.quiet_held = True
+            return False
+        if self.quiet_held:
+            return True
+        window = max(0, int(s["notify_bundle_minutes"])) * 60
+        return now - self.last_flush_ts >= window
+
+    # --- Nachricht bauen ----------------------------------------------------
+
+    def build(self, s: dict) -> Message:
+        items = sorted(self.pending, key=lambda i: i.ts)
+        severity = policy.worst(i.severity for i in items if i.kind != "resolved") if any(
+            i.kind != "resolved" for i in items) else "info"
+        all_events = [e for i in items for e in i.events]
+        incident_id = next((i.incident["id"] for i in items if i.incident), None)
+
+        def incident_lines(i: _Item) -> list[str]:
+            inc = i.incident
+            if i.kind == "resolved":
+                dur = ""
+                if inc.get("closed_ts") and inc.get("opened_ts"):
+                    dur = f" nach {max(1, round((inc['closed_ts'] - inc['opened_ts']) / 60))} min"
+                return [f"Behoben{dur}: {inc['title']}"]
+            lines = [f"Störung seit {_fmt_time(inc['opened_ts'])}: {inc['title']}"]
+            if inc.get("confidence") is not None:
+                lines[0] += f" (Sicherheit {round(inc['confidence'] * 100)} %)"
+            lines += ["  " + _event_line(e) for e in i.events[:5]]
+            if len(i.events) > 5:
+                lines.append(f"  … und {len(i.events) - 5} weitere Ereignisse")
+            return lines
+
+        if len(items) == 1 and items[0].kind in ("incident", "resolved"):
+            i = items[0]
+            prefix = "Behoben" if i.kind == "resolved" else "Störung"
+            title, kind = f"{prefix}: {i.incident['title']}", i.kind
+            body = "\n".join(incident_lines(i))
+        elif len(items) == 1 and len(items[0].events) == 1:
+            e = items[0].events[0]
+            title, kind = e.get("message", "Auffälligkeit"), "events"
+            body = _event_line(e)
+        else:
+            n_inc = sum(1 for i in items if i.kind == "incident")
+            n_ev = sum(len(i.events) for i in items if i.kind == "events")
+            n_res = sum(1 for i in items if i.kind == "resolved")
+            parts = []
+            if n_inc:
+                parts.append(f"{n_inc} Störung{'en' if n_inc > 1 else ''}")
+            if n_ev:
+                parts.append(f"{n_ev} Auffälligkeit{'en' if n_ev > 1 else ''}")
+            if n_res:
+                parts.append(f"{n_res} behoben")
+            title, kind = ", ".join(parts) or "Meldungen", "events"
+            lines: list[str] = []
+            for i in items:
+                if i.kind == "events":
+                    lines += [_event_line(e) for e in i.events]
+                else:
+                    lines += incident_lines(i)
+            if len(lines) > MAX_LINES:
+                lines = lines[:MAX_LINES] + [f"… und {len(lines) - MAX_LINES} weitere Zeilen (siehe Dashboard)"]
+            body = "\n".join(lines)
+
+        if self.quiet_held:
+            kind = "quiet_summary"
+            body = (f"Während der Ruhezeit ({s['notify_quiet_hours_start']}–{s['notify_quiet_hours_end']}) "
+                    f"gesammelt:\n" + body)
+        if self.suppressed:
+            body += f"\n({self.suppressed} weitere Ereignisse zu bereits gemeldeten Störungen)"
+        return Message(title=title, body=body, severity=severity, kind=kind,
+                       incident_id=incident_id, events=all_events)
+
+    # --- Versenden ----------------------------------------------------------
+
+    def flush(self, s: dict, now: float) -> Message | None:
+        msg = self.build(s)
+        deliver(s, msg)
+        for i in self.pending:
+            if i.kind == "incident":
+                self.notified[i.incident["id"]] = i.incident
+        self.pending.clear()
+        self.quiet_held = False
+        self.suppressed = 0
+        self.last_flush_ts = now
+        return msg
+
+    def step(self, now: float | None = None) -> Message | None:
+        now = now if now is not None else time.time()
+        s = settings.get_all(mask_secrets=False)
+        self.collect(s, now)
+        if self.due(s, now):
+            return self.flush(s, now)
+        return None
+
+
+def _mail_cooldown_active(s: dict, now: float) -> bool:
+    last = repo_settings.get("mail_last_instant_ts", 0) or 0
+    return now - float(last) < max(1, int(s["mail_instant_cooldown_minutes"])) * 60
+
+
+def deliver(s: dict, msg: Message, only: list[str] | None = None) -> dict[str, str]:
+    """Verschickt msg über alle eingerichteten Kanäle (oder nur die genannten).
+    Gibt {kanal: 'sent' | 'failed: …' | 'suppressed: …'} zurück."""
+    results: dict[str, str] = {}
+    targets = [channels.CHANNELS[n] for n in only] if only else channels.active(s)
+    for ch in targets:
+        if ch.name == "mail" and msg.kind != "test" and _mail_cooldown_active(s, msg.ts):
+            repo_notify_log.insert("mail", "suppressed", msg.incident_id, f"Cooldown: {msg.title}"[:300])
+            results["mail"] = "suppressed: Cooldown"
+            continue
+        try:
+            ch.send(s, msg)
+        except Exception as e:  # noqa: BLE001 - jeder Kanal darf einzeln scheitern
+            detail = f"{type(e).__name__}: {e}"[:300]
+            repo_notify_log.insert(ch.name, "failed", msg.incident_id, detail)
+            results[ch.name] = f"failed: {detail}"
+            log.warning("Benachrichtigung über %s fehlgeschlagen: %s", ch.label, detail)
+            if msg.kind != "test":
+                try:
+                    core_events.emit("system", "warning", "notify_failed",
+                                     f"Benachrichtigung über {ch.label} fehlgeschlagen: {e}"[:300],
+                                     cooldown_key=ch.name, cooldown=FAIL_EVENT_COOLDOWN)
+                except Exception:
+                    log.exception("notify_failed konnte nicht gemeldet werden")
+            continue
+        if ch.name == "mail" and msg.kind != "test":
+            repo_settings.set("mail_last_instant_ts", msg.ts)
+        repo_notify_log.insert(ch.name, "sent", msg.incident_id, msg.title[:300])
+        results[ch.name] = "sent"
+    return results
+
+
+DISPATCHER = Dispatcher()
+
+
+def reset() -> None:
+    """Für Tests: Zustand und Queue leeren."""
+    global DISPATCHER
+    DISPATCHER = Dispatcher()
+    _drain()
+
+
+def status() -> dict:
+    s = settings.get_all(mask_secrets=False)
+    d = DISPATCHER
+    return {"pending": sum(max(1, len(i.events)) for i in d.pending),
+            "quiet_now": policy.in_quiet_hours(s), "last_flush_ts": d.last_flush_ts or None,
+            "open_incidents_notified": sorted(d.notified)}
+
+
+@register_loop("notify_dispatch")
+async def dispatch_loop() -> None:
+    while True:
+        await asyncio.sleep(TICK_SECONDS)
+        await asyncio.to_thread(DISPATCHER.step)
