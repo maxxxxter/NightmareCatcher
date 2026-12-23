@@ -607,7 +607,6 @@ function buildDetail(mac) {
   function showError(e) {
     destroyCharts();
     built = null; D.sigs = {};
-    document.title = 'Gerät nicht gefunden · Geräte · NightmareCatcher';
     replace(content, h('div', { class: 'grid' },
       h('div', { class: 'span-12' }, createCard({ title: mac, status: { level: 'unknown', label: levelLabel('unknown') }, body: e.el }).el)));
   }
@@ -620,7 +619,11 @@ function buildDetail(mac) {
       if (!detail || !detail.client) {
         // Ersatz: Kopfdaten aus der Liste, falls Detail fehlt
         const e = errorEmpty(err, 'Die Gerätedetails') || (detail || data.clients ? createEmpty({ icon: 'empty', title: 'Gerät nicht gefunden', text: 'Zu dieser MAC-Adresse liegen keine Daten vor.' }) : null);
-        if (e) showError(e);
+        if (e) {
+          const missing = (err && err.status === 404) || (!err && (detail || data.clients));
+          document.title = `${missing ? 'Gerät nicht gefunden · ' : ''}Geräte · NightmareCatcher`;
+          showError(e);
+        }
         return;
       }
       D.data = detail;
