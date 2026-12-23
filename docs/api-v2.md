@@ -114,44 +114,36 @@ gesetzt) oder offen.
 | Methode | Pfad | Schutz | Paket | Antwort |
 |---|---|---|---|---|
 | GET | `/api/ping` | offen | B1 | `{"status": "ok", "ts": …}` |
-| GET | `/api/status` | offen | B1 | Liste je Agent und Ziel (v1.4-Format, ohne Modell) |
-| GET | `/api/events?limit=` | offen | B1 | `list[EventWithRelatedOut]` |
 | GET | `/api/v2/events?range=&severity=&category=&device=&floor=&limit=` | offen | B1 | `list[EventWithRelatedOut]` |
-| GET | `/api/v2/unifi/devices` · Alias `/api/unifi/devices` | offen | B1 | `list[UnifiDeviceOut]` |
-| GET | `/api/gateway/health` | offen | B1 | `{"available": false}` oder `{"available": true, …gateway_health}` |
+| GET | `/api/v2/unifi/devices` | offen | B1 | `list[UnifiDeviceOut]` |
 | GET | `/api/health-summary` | offen | B1 | `HealthSummaryOut` |
-| GET | `/api/server-pings` | offen | B1 | Liste je Ping-Ziel (ohne Modell) |
-| GET | `/api/history?minutes=` | offen | B1 | `{"minutes", "targets": {label: [...]}}` |
-| GET | `/api/heatmap?days=` | offen | B1 | `HeatmapOut` |
 | POST | `/api/mark` | offen | B1 | v1-Marker `{"status","ts","event_id","context_count"}` |
 | GET | `/api/v2/meta/categories` | offen | B1 | `CategoriesOut` |
-| GET | `/api/v2/meta/floors` · Alias `/api/floors` | offen | B1 | `list[str]` |
+| GET | `/api/v2/meta/floors` | offen | B1 | `list[str]` |
+| GET | `/api/v2/meta/ui` | offen | P10 | `UiMetaOut` (`{"theme"}`: Farbschema-Vorgabe des Servers) |
 | GET | `/api/version` | offen | B1 | `VersionOut` |
-| GET | `/api/speedtest?days=` | offen | B1 (alt) | nur Altdaten, `"removed": true` |
-| GET | `/api/unifi/throughput` | offen | B1 (alt) | leere Antwort, `"removed": true` |
 
 ### Admin (`nc/api/admin.py`)
 
-Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert, die alten v1-Pfade
-sind Aliase (gleiche Funktion, nicht im OpenAPI-Schema). Die Aliase bleiben, bis P8
-die neue Einstellungen-Seite fertig hat.
+Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert. Die v1-Aliase
+(`/api/settings…`, `/api/admin/…`, `/api/autostart`, `/api/unifi/floor-map`) sind in 2.0 entfernt.
 
-| Methode | Pfad (v2) | v1-Alias | Schutz | Paket | Antwort |
-|---|---|---|---|---|---|
-| GET | `/api/v2/admin/settings` | `/api/settings` | Admin | B1 | dict aller Einstellungen, Geheimnisse als `true/false` |
-| PUT | `/api/v2/admin/settings` | `/api/settings` | Admin | B1 | wie GET, oder 422 `SettingsErrorOut`; `_clear` leert Geheimnisse |
-| GET | `/api/v2/admin/settings/defaults` | `/api/settings/defaults` | offen | B1 | Empfehlungen ohne Geheimnisse |
-| GET | `/api/v2/admin/settings/schema` | – | offen | B1 | `{"groups": {...}, "settings": [...]}` |
-| GET | `/api/v2/admin/settings/export` | `/api/settings/export` | Admin | B1 | Sicherung inkl. Klartext-Geheimnissen |
-| POST | `/api/v2/admin/settings/import` | `/api/settings/import` | Admin | B1 | `{"success","message"}` oder 422 |
-| PUT | `/api/v2/admin/floor-map` | `/api/unifi/floor-map` | Admin | B1 | `{"status": "ok"}` |
-| GET | `/api/v2/admin/autostart` | `/api/autostart` | Admin | B1 | `{"supported","enabled"}` |
-| PUT | `/api/v2/admin/autostart` | `/api/autostart` | Admin | B1 | `{"supported","enabled"}` |
-| GET | `/api/v2/admin/status` | `/api/admin/status` | offen | B1 | `AdminStatusOut` |
-| PUT | `/api/v2/admin/password` | `/api/admin/password` | Admin | B1 | `ResultOut` |
-| GET | `/api/v2/admin/loops` | – | Admin | B1 | `list[LoopStatus]` |
-| POST | `/api/v2/admin/test/mail` | `/api/settings/mail/test` | Admin | B1 | `ResultOut` |
-| POST | `/api/v2/admin/test/unifi` | `/api/settings/unifi/test` | Admin | B1 | `UnifiTestOut` (`ResultOut` + `legacy`, `integration`) |
+| Methode | Pfad | Schutz | Paket | Antwort |
+|---|---|---|---|---|
+| GET | `/api/v2/admin/settings` | Admin | B1 | dict aller Einstellungen, Geheimnisse als `true/false` |
+| PUT | `/api/v2/admin/settings` | Admin | B1 | wie GET, oder 422 `SettingsErrorOut`; `_clear` leert Geheimnisse |
+| GET | `/api/v2/admin/settings/defaults` | offen | B1 | Empfehlungen ohne Geheimnisse |
+| GET | `/api/v2/admin/settings/schema` | offen | B1 | `{"groups": {...}, "settings": [...]}` |
+| GET | `/api/v2/admin/settings/export` | Admin | B1 | Sicherung inkl. Klartext-Geheimnissen |
+| POST | `/api/v2/admin/settings/import` | Admin | B1 | `{"success","message"}` oder 422 |
+| PUT | `/api/v2/admin/floor-map` | Admin | B1 | `{"status": "ok"}` |
+| GET | `/api/v2/admin/autostart` | Admin | B1 | `{"supported","enabled"}` |
+| PUT | `/api/v2/admin/autostart` | Admin | B1 | `{"supported","enabled"}` |
+| GET | `/api/v2/admin/status` | offen | B1 | `AdminStatusOut` |
+| PUT | `/api/v2/admin/password` | Admin | B1 | `ResultOut` |
+| GET | `/api/v2/admin/loops` | Admin | B1 | `list[LoopStatus]` |
+| POST | `/api/v2/admin/test/mail` | Admin | B1 | `ResultOut` |
+| POST | `/api/v2/admin/test/unifi` | Admin | B1 | `UnifiTestOut` (`ResultOut` + `legacy`, `integration`) |
 
 ### Vertrags-Endpunkte der Pakete (`nc/api/_contract.py`, umgesetzt)
 
@@ -345,33 +337,27 @@ Query: `range` (Standard `24h`), `device` optional. Neueste zuerst. Liste von
 
 ### 5.2 Lesen (Basis)
 
-- **`GET /api/status`** – letzter Stand je Agent und Ziel mit Ampel (v1.4-Format plus
-  WLAN-Felder): `device_name, floor, target_label, target_ip, loss_percent,
-  avg_latency_ms, jitter_ms, connection_type, wlan_signal_percent, wlan_channel,
-  rssi_dbm, band, bssid, tx_rate_mbps, age_seconds, level`. Älter als
-  `stale_after_seconds` → `unknown`.
-- **`GET /api/events?limit=`** – neueste Ereignisse (1–1000, Standard 100), je mit
-  `related` (zeitgleiche Ereignisse anderer Quellen im Korrelationsfenster, Einträge
-  `{"id", "source", "message"}`).
+
+
 - **`GET /api/v2/events`** – gefilterte Ereignisliste, neueste zuerst. Query: `range`
   (Standard `24h`), `severity` und `category` kommagetrennt, `device`, `floor`,
   `limit` (1–2000, Standard 500).
 - **`GET /api/v2/unifi/devices`** – letzter Stand je UniFi-Gerät (`UnifiDeviceOut`)
   mit Etage aus der Zuordnung (`floor_source`: `auto` | `manual`).
-- **`GET /api/gateway/health`** – Laufzeitzustand `state.gateway_health` (cpu, mem,
-  temp, uptime, wan_latency_ms, wan_status, www_status, levels).
+
 - **`GET /api/health-summary`** – schlechtester Zustand über alle überwachten Bereiche
   (Live-Werte und Ereignisse der letzten 15 min), höchstens 6 Gründe; `unknown`, wenn
   noch keine Daten da sind.
-- **`GET /api/server-pings`** – je Ping-/Wächter-Ziel: `label, ip, samples,
-  current_ms, avg_ms, max_ms, loss_percent, level, warn_ms, crit_ms`.
-- **`GET /api/history?minutes=`** – Ping-Verlauf je Ziel (1 bis 43 200 min, Standard 1440).
-- **`GET /api/heatmap?days=`** – Warnungen/kritische Ereignisse nach Wochentag × Stunde
-  (1–90 Tage, Standard 30), Modell `HeatmapOut`.
+
+
+
 - **`POST /api/mark`** – v1-Marker (`{"note": "..."}`), erzeugt ein `user_marker`-Ereignis.
   Der 2.0-Marker mit Analyse ist `POST /api/v2/mark` (P3).
 - **`GET /api/version`** – `VersionOut` (`current`, `latest`, `update_available`, `release_url`).
 - **`GET /api/v2/meta/floors`** – `["Keller", "EG", "1.OG", "2.OG"]`.
+- **`GET /api/v2/meta/ui`** – `{"theme": "radler|unifi|hell|…"}`, Vorgabe des Servers, wenn der Browser kein eigenes Farbschema gewählt hat.
+
+Entfernt in 2.0 (nur von der alten Übersicht genutzt): `/api/status`, `/api/events`, `/api/unifi/devices`, `/api/floors`, `/api/gateway/health`, `/api/server-pings`, `/api/history`, `/api/heatmap`, `/api/speedtest`, `/api/unifi/throughput`. Gegenstücke: `/api/v2/events`, `/api/v2/unifi/devices`, `/api/v2/meta/floors`, `/api/v2/overview`, `/api/v2/patterns`, `/api/v2/lan/throughput`.
 
 #### `GET /api/v2/meta/categories`
 

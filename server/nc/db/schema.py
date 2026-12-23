@@ -269,14 +269,38 @@ def current_version(conn: sqlite3.Connection) -> int:
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
-def migrate(conn: sqlite3.Connection) -> int:
-    """Führt alle ausstehenden Migrationen aus; gibt die neue Version zurück."""
+def _has_tables(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").fetchone() is not None
+
+
+def _backup(conn: sqlite3.Connection, target: str) -> None:
+    """Sichert die Datenbank vor einer Migration (einmalig, eine vorhandene Sicherung bleibt)."""
+    import os
+    if os.path.exists(target):
+        return
+    try:
+        dst = sqlite3.connect(target)
+        try:
+            conn.backup(dst)
+        finally:
+            dst.close()
+        log.info("Datenbank vor der Migration gesichert: %s", target)
+    except sqlite3.Error:
+        log.exception("Sicherung vor der Migration fehlgeschlagen (%s)", target)
+
+
+def migrate(conn: sqlite3.Connection, backup_path: str | None = None) -> int:
+    """Führt alle ausstehenden Migrationen aus; gibt die neue Version zurück.
+    backup_path: Datenbankdatei; bestehende Datenbanken werden vorher nach
+    <backup_path>.v<alte Version>-backup gesichert (z. B. netdiag.db.v0-backup für v1.x)."""
     vacuum = False
     with lock:
         version = current_version(conn)
         if version > LATEST_VERSION:
             log.warning("Datenbank-Version %d ist neuer als diese App (%d)", version, LATEST_VERSION)
             return version
+        if version < LATEST_VERSION and backup_path and _has_tables(conn):
+            _backup(conn, f"{backup_path}.v{version}-backup")
         had_snapshots = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'unifi_snapshots'").fetchone()
         for idx in range(version, LATEST_VERSION):

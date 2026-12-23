@@ -24,7 +24,7 @@ def init(db_path: str) -> None:
         _conn.execute("PRAGMA synchronous=NORMAL")
         _conn.execute("PRAGMA foreign_keys=ON")
     from nc.db import schema
-    schema.migrate(_conn)
+    schema.migrate(_conn, backup_path=db_path if db_path != ":memory:" else None)
 
 
 def close() -> None:
