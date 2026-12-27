@@ -99,6 +99,8 @@ class CoreRunner:
         self._quit = threading.Event()
         self.started = threading.Event()   # gesetzt, sobald uvicorn das erste Mal lauscht
         self.failed: Optional[BaseException] = None
+        self.finished = threading.Event()  # gesetzt, solange serve() nicht läuft (inkl. Lifespan-Ende)
+        self.finished.set()
 
     # --- Vorbereitung ---------------------------------------------------------
 
@@ -147,6 +149,7 @@ class CoreRunner:
 
         from nc.core import capabilities, logfilter
 
+        self.finished.clear()
         threading.Thread(target=self._rebind_watch, daemon=True, name="nc-rebind").start()
         try:
             while not self._quit.is_set():
@@ -177,6 +180,11 @@ class CoreRunner:
             raise
         finally:
             self._server = None
+            self.finished.set()
+
+    def wait_finished(self, timeout: float = 20.0) -> bool:
+        """Wartet, bis serve() samt Lifespan-Aufräumen (Mess-Schleifen) beendet ist."""
+        return self.finished.wait(timeout)
 
     def _mark_started(self, server) -> None:
         while not self._quit.is_set() and self._server is server:

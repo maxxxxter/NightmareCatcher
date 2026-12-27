@@ -43,6 +43,7 @@ def test_service_core_serves_and_stops(core_env, monkeypatch):
     t = threading.Thread(target=runner.serve, daemon=True)
     t.start()
     assert runner.started.wait(15)
+    assert not runner.finished.is_set()
 
     # Wie Tray/Fenster: Start-Adresse holen, Sitzung öffnen, API nutzen.
     url = uikey.launch_url_from(data_dir)
@@ -55,6 +56,7 @@ def test_service_core_serves_and_stops(core_env, monkeypatch):
         assert r.json()["data_dir"] == str(data_dir)
 
     runner.stop()
+    assert runner.wait_finished(15)                  # auch ohne join (serve im Haupt-Thread)
     t.join(15)
     assert not t.is_alive()
     runner.close()

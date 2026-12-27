@@ -230,6 +230,11 @@ class DesktopApp:
                 runner.stop()
                 if thread is not None:
                     thread.join(timeout=20)
+                # Ohne Tray läuft serve() im Haupt-Thread (self.thread ist None): auch dann
+                # erst das Ende samt Aufräumen abwarten, bevor die DB geschlossen und umgezogen wird.
+                if not runner.wait_finished(timeout=30):
+                    self._notify("Server beendet sich nicht – Einrichtung abgebrochen.")
+                    return False
                 runner.close()
             args = ["service", "install", "--from-dir", str(self.data_dir)]
             if runner is not None and runner.cfg is not None:

@@ -196,6 +196,9 @@ def test_desktop_without_tray_survives_failed_handover(tmp_path, monkeypatch):
 
         def __init__(self, mode, data_dir):
             self.stopped = threading.Event()
+            self.finished = threading.Event()
+            self.finished.set()
+            self.closed_before_finished = False
             self.cfg = types.SimpleNamespace(database=types.SimpleNamespace(path=str(data_dir / "anders.db")))
             self.config_path = str(data_dir / "eigene.yaml")
             FakeRunner.instances.append(self)
@@ -204,13 +207,20 @@ def test_desktop_without_tray_survives_failed_handover(tmp_path, monkeypatch):
             pass
 
         def serve(self):
+            self.finished.clear()
             self.stopped.wait()
+            _time.sleep(0.3)                 # Lifespan-Aufräumen (Mess-Schleifen) dauert
+            self.finished.set()
+
+        def wait_finished(self, timeout=20.0):
+            return self.finished.wait(timeout)
 
         def stop(self):
             self.stopped.set()
 
         def close(self):
-            pass
+            if not self.finished.is_set():
+                self.closed_before_finished = True
 
     monkeypatch.setattr(desktop, "CoreRunner", FakeRunner)
     monkeypatch.setattr(desktop.elevate, "is_windows", lambda: False)
@@ -223,6 +233,7 @@ def test_desktop_without_tray_survives_failed_handover(tmp_path, monkeypatch):
     t.start()
     _time.sleep(0.2)
     assert app.handover_to_service() is False
+    assert not FakeRunner.instances[0].closed_before_finished   # DB erst nach serve()-Ende zu
     # Einrichtung bekommt die tatsächlich genutzte DB und config (NETDIAG_CONFIG)
     assert seen and seen[0][seen[0].index("--from-db") + 1] == str((tmp_path / "anders.db").resolve())
     assert seen[0][seen[0].index("--from-config") + 1] == str((tmp_path / "eigene.yaml").resolve())
@@ -231,6 +242,12 @@ def test_desktop_without_tray_survives_failed_handover(tmp_path, monkeypatch):
     FakeRunner.instances[-1].stop()
     t.join(3)
     assert not t.is_alive()
+
+
+def test_core_runner_finished_event_tracks_serve(tmp_path):
+    from nc.launch import core
+    r = core.CoreRunner(paths.MODE_DESKTOP, tmp_path, str(tmp_path / "x.yaml"))
+    assert r.wait_finished(0)                         # nie gestartet: sofort fertig
 
 
 def test_migrate_uses_explicit_db_and_config(tmp_path):
