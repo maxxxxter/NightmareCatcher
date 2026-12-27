@@ -24,7 +24,27 @@ mehr. Ohne Speed-Monitor fragt NightmareCatcher WAN-Status und WAN-Latenz
 weiter selbst am Gateway ab, und der eigene Internet-Ping bleibt als Referenz
 („WLAN oder Leitung?“).
 
-## Was NightmareCatcher 2.0 kann
+## Ein Programm, drei Ausbaustufen (ab 2.1)
+
+| Stufe | Für wen | Was läuft |
+|---|---|---|
+| **1 Nur dieser PC** (ab Werk) | ein PC | Oberfläche im eigenen Fenster, eigene Messung (Ping, WLAN, Traceroute), UniFi direkt, Benachrichtigungen solange das Programm läuft. Nur über 127.0.0.1 erreichbar, keine Firewall-Freigabe, kein Passwort nötig. |
+| **2 Heimnetz-Server** (Schalter) | ein PC, der immer läuft | derselbe Kern, im Heimnetz erreichbar (Handy, andere Browser), nimmt Agenten an, Berichte und Alarme rund um die Uhr, optional als Windows-Dienst. Fragt als einziger UniFi ab. |
+| **3 Agenten** | weitere PCs | schlanker Messdienst mit Tray-Symbol, per 6-stelligem Code mit dem Server gekoppelt. |
+
+Beim ersten Start fragt ein **Einrichtungsassistent** nach der Stufe. Umschalten
+geht jederzeit unter Einstellungen → Server-Modul, ohne Neustart und ohne
+Datenverlust. Wird später ein anderer PC Heimnetz-Server, übergibt der bisherige
+PC dort per Kopplungscode seine Historie und misst als Agent weiter
+([docs/rollenwechsel.md](docs/rollenwechsel.md)).
+
+Ohne Server-Modul gesperrt ist nur, was technisch einen Server braucht: weitere
+Agenten, Zugriff von anderen Geräten, Berichte rund um die Uhr. Diagnose,
+Geräte-Wächter, Tachos und Muster laufen auch lokal, mit dem Hinweis „Volle
+Funktion mit Server-Modul“ (z. B. fehlt der Etagenvergleich, und wenn der PC aus
+ist, entstehen Lücken).
+
+## Was NightmareCatcher kann
 
 - **Diagnose in einem Satz** mit Konfidenz und Belegen. Ereignisse, die
   zusammengehören, werden zu **Störungsfällen** gruppiert (mit Schweregrad,
@@ -50,6 +70,9 @@ weiter selbst am Gateway ab, und der eigene Internet-Ping bleibt als Referenz
 
 ## Architektur
 
+Stufe 1 (ein PC): Kern, Messung und Oberfläche laufen in einem Programm auf
+127.0.0.1. Stufe 2 (Heimnetz-Server):
+
 ```
 PC/Notebook (Agent) ──┐
 PC/Notebook (Agent) ──┼──► Server (FastAPI + SQLite) ──► Oberfläche im Browser
@@ -59,8 +82,8 @@ PC/Notebook (Agent) ──┘          │   │   │
                                  └──────────► UniFi-Controller (Nur-Lese-Konto, API-Key als Rückfall)
 ```
 
-Der Server bleibt zentral, weil auf mehreren PCs gemessen wird. Der Agent ist
-nur ein Sensor ohne eigene Auswertung.
+Der Server misst auch selbst (wie in Stufe 1). Agenten sind Sensoren ohne eigene
+Auswertung: Takt, Ziele und Schwellen bekommen sie beim Koppeln vom Server.
 
 Technische Details: [docs/architektur.md](docs/architektur.md),
 API: [docs/api-v2.md](docs/api-v2.md), Agent: [agent/README.md](agent/README.md).
@@ -69,16 +92,21 @@ API: [docs/api-v2.md](docs/api-v2.md), Agent: [agent/README.md](agent/README.md)
 
 Fertige Programme liegen am GitHub-Release, Python ist dafür nicht nötig.
 
-- **Server:** `NightmareCatcher-Server.exe` doppelklicken. Der Server startet auf
-  Port 8000, öffnet die Oberfläche im Browser und legt ein Tray-Symbol ab.
-  Beenden per Rechtsklick auf das Symbol. Start ohne Browser: `--no-browser`,
-  ohne Tray: `--no-tray`. Log: `nightmarecatcher-server.log` neben der EXE.
-- **Agent:** `NightmareCatcher-Agent.exe` auf jedem PC doppelklicken, im Fenster
-  Server-URL (`http://<server-ip>:8000`), Gerätename und Etage eintragen. Das
-  Fenster startet die Messung selbst. Schließen (X) legt den Agent ins Tray, er
+- **NightmareCatcher:** `NightmareCatcher-Server.exe` doppelklicken. Das Programm
+  startet auf Port 8000, öffnet die Oberfläche im eigenen Fenster (fehlt die
+  WebView2-Laufzeit, im Browser) und legt ein Tray-Symbol ab. Beim ersten Start
+  führt der Assistent durch Stufe, UniFi-Zugang und, für den Heimnetz-Server, das
+  Admin-Passwort. Beenden per Rechtsklick auf das Symbol. Start ohne Oberfläche:
+  `--no-browser`, ohne Tray: `--no-tray`. Log: `nightmarecatcher-server.log`
+  neben der EXE.
+- **Agent** (nur mit Heimnetz-Server): am Server unter Einstellungen →
+  Server-Modul → Agenten koppeln einen Code erzeugen. Dann
+  `NightmareCatcher-Agent.exe` auf dem anderen PC starten, den gefundenen Server
+  wählen (oder seine Adresse eingeben) und den Code eintippen. Gerätename und
+  Etage bleiben am Agenten einstellbar. Schließen (X) legt den Agent ins Tray, er
   misst weiter.
 
-Beide EXEs legen ihre Daten im Startordner ab (`netdiag.db` bzw. `agent.db`).
+Beide EXEs legen ihre Daten im Ordner der EXE ab (`netdiag.db` bzw. `agent.db`).
 
 **Dauerbetrieb ohne Anmeldung:** Im Tray-Menü des Servers „Als Dauerdienst
 einrichten …“ wählen (oder als Administrator `NightmareCatcher-Server.exe service
@@ -98,7 +126,8 @@ pip install -r requirements.txt
 python run.py
 ```
 
-Oberfläche: `http://<server-ip>:8000`, Einstellungen: `http://<server-ip>:8000/#/settings`.
+Oberfläche: Das Programm öffnet sie selbst (über ein einmaliges Start-Token).
+Mit Server-Modul auch von anderen Geräten unter `http://<server-ip>:8000`.
 `config.yaml` (Vorlage `config.example.yaml`) ist nur für Host, Port, Datenbankpfad
 und die einmalige Erstbefüllung. Alles andere stellst du in der Oberfläche ein.
 
@@ -153,16 +182,24 @@ Home Assistant (Discovery optional).
 
 ## Zugangsschutz
 
-- **Admin-Passwort:** Einstellungen sind von anderen Geräten nur mit Passwort
-  änderbar. Am Server-PC selbst geht es ohne, wenn die Oberfläche über
-  `http://localhost:8000` oder `http://127.0.0.1:8000` geöffnet wird (so öffnet
-  sie auch das Tray-Symbol). Ohne Passwort sind die Einstellungen nur dort
-  änderbar. Die Oberfläche selbst bleibt lesbar.
+- **Stufe 1:** Das Programm ist nur über 127.0.0.1 erreichbar, und auch dort nur
+  für die eigene Oberfläche: Sie öffnet sich über ein einmaliges Start-Token und
+  bekommt ein Sitzungs-Cookie. Andere Programme am PC und fremde Webseiten im
+  Browser erreichen die API ohne dieses Token nicht.
+- **Admin-Passwort (Stufe 2):** Einstellungen sind von anderen Geräten nur mit
+  Passwort änderbar. Am Server-PC selbst geht es ohne, wenn die Oberfläche über
+  das Fenster, das Tray-Symbol oder das Startmenü geöffnet wird (mit
+  Sitzungs-Token). Ohne Passwort sind die Einstellungen nur dort änderbar. Die
+  Oberfläche selbst bleibt lesbar.
 - Läuft auf dem Server-PC eine Weiterleitung (Reverse-Proxy, Portweiterleitung),
   unbedingt ein Admin-Passwort setzen und nur mit `X-Forwarded-For` weiterleiten,
   sonst gelten alle Zugriffe darüber als „am Server-PC“.
-- **Agent-Token (optional):** Ist es gesetzt, nimmt der Server Messungen nur von
-  Agenten mit diesem Token an. Über „Entfernen“ lässt es sich wieder abschalten.
+- **Agenten:** Jeder gekoppelte Agent hat ein eigenes Token und lässt sich am
+  Server einzeln entfernen. Ab dem ersten gekoppelten Agenten nimmt der Server
+  nur noch Agenten mit gültigem Token an. Das gemeinsame Agent-Token aus 2.0
+  gilt weiter (für ältere Agenten).
+- **Sicherung:** Der Export enthält ab Werk keine Passwörter und Tokens; mit
+  ausdrücklicher Bestätigung auch diese.
 
 ## Vorgehen bei der Fehlersuche
 
@@ -176,11 +213,15 @@ Home Assistant (Discovery optional).
    Verluste überall gleichzeitig auf Gateway oder Leitung (dann im
    Speed-Monitor nachsehen).
 
-## Update von 1.4
+## Update
 
-Siehe [docs/migration-1.4-nach-2.0.md](docs/migration-1.4-nach-2.0.md). Kurz:
-Server-EXE ersetzen und starten, die Datenbank wird automatisch übernommen. Alte
-Agenten melden weiter, die neuen bringen WLAN-Werte und Traceroute.
+- **Von 2.0 auf 2.1:** [docs/migration-2.0-nach-2.1.md](docs/migration-2.0-nach-2.1.md).
+  Kurz: EXE ersetzen und starten. Eine bestehende Installation bleibt
+  Heimnetz-Server (Server-Modul an), sieht keinen Assistenten, und gekoppelte wie
+  alte Agenten melden weiter.
+- **Von 1.4:** [docs/migration-1.4-nach-2.0.md](docs/migration-1.4-nach-2.0.md)
+  (gilt genauso für 2.1). Kurz: Server-EXE ersetzen und starten, die Datenbank
+  wird automatisch übernommen. Alte Agenten melden weiter.
 
 ## Grenzen
 
@@ -188,6 +229,8 @@ Agenten melden weiter, die neuen bringen WLAN-Werte und Traceroute.
 - WLAN-Werte im Agenten nur unter Windows (`netsh`); Windows 11 24H2 kann dafür
   die Ortungsfreigabe verlangen.
 - Server-Host und -Port nur in `config.yaml` (Neustart nötig).
-- Für den Dauerbetrieb gehört der Server auf ein Gerät, das immer läuft.
+- Für den Dauerbetrieb gehört der Heimnetz-Server auf ein Gerät, das immer läuft
+  (am besten als Windows-Dienst).
+- Stufe 1 misst und meldet nur, solange das Programm läuft.
 
 Änderungen je Version: [CHANGELOG.md](CHANGELOG.md).

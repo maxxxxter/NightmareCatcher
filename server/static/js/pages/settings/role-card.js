@@ -1,7 +1,7 @@
 // Karte „Rollenwechsel“ der Einstellungen-Seite (P14, Konzept 2.1 Regel 2).
 //
 // - Stufe 1 (lokal): Dieser PC übergibt an einen anderen Heimnetz-Server. Adresse und
-//   Agent-Token eingeben, prüfen, übergeben. Danach ruht die eigene Auswertung und die
+//   Kopplungscode des Servers (oder ein Agent-Token) eingeben, prüfen, übergeben. Danach ruht die eigene Auswertung und die
 //   Historie wird einmalig hochgeladen (GET/POST /api/v2/role…).
 // - Agent eines anderen Servers: Stand des Hochladens, „Erneut versuchen“, „Wieder selbst
 //   auswerten“.
@@ -48,9 +48,19 @@ export function createRoleCard({ admin }) {
   function standaloneForm() {
     const msg = h('p', { class: 'muted', role: 'status', 'aria-live': 'polite' });
     const url = h('input', { type: 'text', class: 'pg-settings-input', placeholder: 'http://192.168.1.10:8000', autocomplete: 'off', 'aria-label': 'Adresse des Heimnetz-Servers' });
-    const token = h('input', { type: 'password', class: 'pg-settings-input', placeholder: 'Agent-Token vom Server', autocomplete: 'off', 'aria-label': 'Agent-Token' });
+    const code = h('input', { type: 'text', class: 'pg-settings-input', placeholder: '123 456', inputmode: 'numeric', maxlength: '7', autocomplete: 'off', 'aria-label': 'Kopplungscode vom Server' });
+    const token = h('input', { type: 'password', class: 'pg-settings-input', placeholder: 'nur ohne Kopplungscode', autocomplete: 'off', 'aria-label': 'Agent-Token' });
     let armed = false;
-    const payload = () => ({ server_url: url.value.trim(), agent_token: token.value.trim() });
+    const payload = () => ({ server_url: url.value.trim(), pairing_code: code.value.trim(), agent_token: token.value.trim() });
+    const found = h('div', { class: 'row' });
+    const findBtn = h('button', { type: 'button', class: 'btn btn--flat', onclick: async () => {
+      msg.textContent = 'Suche im Heimnetz …';
+      let list = [];
+      try { list = await admin.get('/api/v2/role/discover'); } catch (e) { msg.textContent = e.message; return; }
+      found.replaceChildren(...list.map(e => h('button', { type: 'button', class: 'btn', onclick: () => { url.value = e.url; code.focus(); } },
+        `${e.name} (${e.url.replace(/^https?:\/\//, '')})`)));
+      msg.textContent = list.length ? 'Server auswählen, dann den Kopplungscode eingeben.' : 'Kein Server gefunden. Adresse bitte von Hand eingeben.';
+    } }, 'Server im Heimnetz suchen');
     const checkBtn = h('button', { type: 'button', class: 'btn', onclick: async () => {
       const r = await act('/api/v2/role/check', payload(), msg);
       if (r) msg.textContent = r.message + (r.version ? ` (Version ${r.version})` : '');
@@ -72,7 +82,10 @@ export function createRoleCard({ admin }) {
         + 'Die Messung an diesem PC läuft weiter und meldet an den Server. Die eigene UniFi-Abfrage und Auswertung ruhen, damit nichts doppelt läuft. Die Daten auf diesem PC bleiben erhalten.'),
       h('div', { class: 'pg-settings-grid' },
         h('label', { class: 'pg-settings-field' }, h('span', { class: 'pg-settings-field__label' }, 'Adresse des Servers'), url),
-        h('label', { class: 'pg-settings-field' }, h('span', { class: 'pg-settings-field__label' }, 'Agent-Token'), token)),
+        h('label', { class: 'pg-settings-field' }, h('span', { class: 'pg-settings-field__label' }, 'Kopplungscode'), code),
+        h('label', { class: 'pg-settings-field' }, h('span', { class: 'pg-settings-field__label' }, 'oder Agent-Token'), token)),
+      h('p', { class: 'muted' }, 'Den Kopplungscode zeigt der Server unter Einstellungen → Server-Modul → Agenten koppeln.'),
+      h('div', { class: 'row' }, findBtn), found,
       h('div', { class: 'row' }, checkBtn, goBtn), msg);
   }
 

@@ -1,6 +1,9 @@
 # Changelog
 
-## v2.1.0 (in Arbeit)
+## v2.1.0 (unveröffentlicht, Entwurf)
+
+Ein Programm, drei Ausbaustufen: nur dieser PC (ab Werk), Heimnetz-Server per
+Schalter, Agenten per Code. Update von 2.0: [docs/migration-2.0-nach-2.1.md](docs/migration-2.0-nach-2.1.md).
 
 ### Neu
 - **Server-Modul als Schalter** (Einstellungen → Server-Modul, ab Werk aus): Ohne
@@ -37,6 +40,9 @@
   einen 6-stelligen Code; der Agent findet den Server per mDNS (oder über die
   Adresse) und bekommt beim Koppeln sein eigenes Agent-Token. Gekoppelte Agenten
   lassen sich am Server einzeln entfernen.
+- **Rollenwechsel per Kopplungscode**: Der bisherige PC findet den neuen Server per
+  mDNS („Server im Heimnetz suchen“) und übergibt mit dessen 6-stelligem Code, ohne
+  ein Agent-Token abzutippen. Der Code wird erst beim Übergeben eingelöst.
 - **Schlanker Agent**: Gekoppelt übernimmt der Agent Messtakt, Ziele und Schwellen
   vom Server; in seinen Einstellungen bleiben Gerätename, Etage und Etagen-Switch.
 
@@ -53,7 +59,16 @@
 - **Sicherung ohne Zugangsdaten** als Standard; Passwörter und Tokens nur nach
   ausdrücklicher Bestätigung (Häkchen, `POST …/settings/export` mit `confirm`).
 
+### Behoben
+- Rollenwechsel: „Verbindung prüfen“ zeigt die Version des Servers wieder an (las ein
+  falsches Feld).
+- Kopplung gegen einen PC ohne Server-Modul: verständliche Meldung statt „HTTP 401“.
+- Übersicht in Stufe 1 ohne Messwerte fragt nicht mehr nach einem Agenten.
+
 ### Geändert
+- Version 2.1.0.
+- Die mDNS-Suche liegt jetzt im gemeinsamen Paket (`ncommon.discovery`) für Agent und
+  Rollenwechsel.
 - Das Desktop-Programm legt seine Daten im Ordner der EXE ab statt im aktuellen
   Verzeichnis (beim Autostart war das oft `C:\Windows\System32`).
 

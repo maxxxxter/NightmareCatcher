@@ -295,7 +295,7 @@ def test_check_server(local_pc):
             if request.url.path == "/api/v2/meta/capabilities":
                 return httpx.Response(200, json={"stage": stage})
             if request.url.path == "/api/version":
-                return httpx.Response(200, json={"version": "2.1.0"})
+                return httpx.Response(200, json={"current": "2.1.0", "latest": None})
             if request.url.path == "/api/v2/migration/history":
                 if not token_ok:
                     return httpx.Response(401, json={"detail": "x"})

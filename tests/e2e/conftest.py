@@ -180,10 +180,12 @@ class Api:
         self.http.close()
 
 
-def start_new_server(tmp: Path, db_path: Path, port: int, log_dir: Path, name: str = "server") -> Proc:
-    """Neuer Server (server/run.py) als echter Prozess auf 127.0.0.1:port mit eigener DB."""
+def start_new_server(tmp: Path, db_path: Path, port: int, log_dir: Path, name: str = "server",
+                     host: str = "127.0.0.1") -> Proc:
+    """Neuer Server (server/run.py) als echter Prozess auf 127.0.0.1:port mit eigener DB.
+    host = server.host aus config.yaml (LAN-Bindung mit Server-Modul; 0.0.0.0 wie ab Werk)."""
     cfg = tmp / f"{name}-config.yaml"
-    cfg.write_text(yaml.safe_dump({"server": {"host": "127.0.0.1", "port": port},
+    cfg.write_text(yaml.safe_dump({"server": {"host": host, "port": port},
                                    "database": {"path": str(db_path)}}), encoding="utf-8")
     env = safe_env(tmp, {"NETDIAG_CONFIG": str(cfg)})
     proc = Proc(name, [sys.executable, str(ROOT / "server" / "run.py"), "--no-browser", "--no-tray"],

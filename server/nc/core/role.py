@@ -151,6 +151,14 @@ def normalize_url(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def ensure_can_switch() -> None:
+    """Wirft RoleError, wenn dieser PC gerade nicht Agent werden darf (Server-Modul an).
+    Für die Kopplung per Code: vorher prüfen, damit kein Code umsonst eingelöst wird."""
+    if _server_module_on():
+        raise RoleError("Dieser PC ist selbst Heimnetz-Server. Bitte zuerst unter Einstellungen → "
+                        "Server-Modul den Schalter ausschalten.")
+
+
 def switch_to_agent(url: str, agent_token: str = "", server_name: Optional[str] = None) -> dict:
     """Dieser PC wird Agent des Servers unter ``url``. Die eigene Auswertung ruht ab
     sofort (Loop-Aufsicht), das Hochladen der Historie startet im Hintergrund.

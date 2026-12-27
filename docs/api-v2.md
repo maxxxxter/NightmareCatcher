@@ -291,6 +291,7 @@ Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert. Die v1-Aliase
 | GET | `/api/v2/role` | offen | P14 | `RoleOut` (`nc/api/role.py`), siehe 5.12 |
 | POST | `/api/v2/role/check` | Admin | P14 | `RoleCheckOut` |
 | POST | `/api/v2/role/agent` | Admin | P14 | `RoleOut`, 409 `role_change_refused` |
+| GET | `/api/v2/role/discover` | Admin | P17 | `[{name, url, version}]` (mDNS, ca. 3 s; mit Server-Modul leer) |
 | POST | `/api/v2/role/standalone` | Admin | P14 | `RoleOut` |
 | POST | `/api/v2/role/upload/retry` | Admin | P14 | `RoleOut` |
 | GET | `/api/v2/migration/history?source=` | Agent | P14 | `HistoryStatusOut` (`nc/api/migration.py`) |
@@ -1194,6 +1195,13 @@ Zugangsdaten in der Adresse werden abgelehnt (409 `role_change_refused`), ebenso
 Wechsel, solange hier das Server-Modul an ist. `POST /api/v2/role/check` mit
 demselben Körper prüft nur (Server erreichbar, Stufe 2, Token passt) und antwortet
 `{"ok", "reachable", "server_module", "token_ok", "version", "message"}`.
+
+Kopplungscode statt Token (2.1, P17): `{"server_url": "…", "pairing_code": "123456"}`
+(ohne `agent_token`). `check` fragt dann nur `GET /api/v2/pairing/info` am Ziel
+(Server-Modul an, Kopplung offen) und löst den Code **nicht** ein. `agent` prüft
+genauso, löst den Code dann wie ein Agent ein (`POST /api/v2/pairing/claim` mit fester
+Geräte-ID und Gerätename) und wechselt mit dem erhaltenen eigenen Token. Ist hier das
+Server-Modul an, wird abgelehnt, bevor der Code verbraucht wird.
 
 Server-Seite (`require_agent`, nur Stufe 2), Quelle = feste Geräte-ID (`nc1-…`):
 

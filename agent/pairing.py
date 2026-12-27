@@ -15,13 +15,12 @@ Liste und die Adresse muss eingegeben werden.
 """
 from __future__ import annotations
 
-import ipaddress
-import threading
-import time
 from typing import Optional
 from urllib.parse import urlsplit
 
 import httpx
+
+import _paths  # noqa: F401  - macht ncommon importierbar
 
 SERVICE_TYPE = "_nmcatcher._tcp.local."
 DEFAULT_PORT = 8000
@@ -62,66 +61,8 @@ def normalize_url(text: str) -> str:
 
 # --- Server finden (mDNS) -----------------------------------------------------------
 
-def _service_entry(info) -> Optional[dict]:
-    props = {}
-    for k, v in (info.properties or {}).items():
-        try:
-            props[k.decode() if isinstance(k, bytes) else str(k)] = v.decode() if isinstance(v, bytes) else (v or "")
-        except Exception:  # noqa: BLE001
-            continue
-    if props.get("app") and props.get("app") != APP_ID:
-        return None
-    addrs = []
-    for raw in info.addresses or []:
-        try:
-            addrs.append(str(ipaddress.ip_address(raw)))
-        except ValueError:
-            continue
-    v4 = [a for a in addrs if ":" not in a]
-    if not v4 or not info.port:
-        return None
-    name = props.get("name") or info.name.split(".")[0]
-    return {"name": name, "url": f"http://{v4[0]}:{info.port}", "addresses": v4,
-            "version": props.get("version") or "", "port": info.port}
-
-
-def discover(timeout: float = 3.0) -> list[dict]:
-    """Sucht NightmareCatcher-Server im Heimnetz. Liste von
-    {name, url, addresses, version, port}; leer ohne zeroconf oder ohne Fund."""
-    try:
-        from zeroconf import ServiceBrowser, ServiceListener, Zeroconf
-    except Exception:  # noqa: BLE001
-        return []
-
-    found: dict[str, dict] = {}
-    lock = threading.Lock()
-
-    class Listener(ServiceListener):
-        def _add(self, zc, type_, name):
-            info = zc.get_service_info(type_, name, timeout=1500)
-            entry = _service_entry(info) if info else None
-            if entry:
-                with lock:
-                    found[name] = entry
-
-        add_service = _add
-        update_service = _add
-
-        def remove_service(self, zc, type_, name):
-            with lock:
-                found.pop(name, None)
-
-    try:
-        zc = Zeroconf()
-    except Exception:  # noqa: BLE001 - z. B. kein Netz
-        return []
-    try:
-        ServiceBrowser(zc, SERVICE_TYPE, Listener())
-        time.sleep(max(0.5, timeout))
-    finally:
-        zc.close()
-    with lock:
-        return sorted(found.values(), key=lambda e: e["name"].lower())
+# Gemeinsam mit der lokalen App (Rollenwechsel per Code): ncommon.discovery.
+from ncommon.discovery import discover, service_entry as _service_entry  # noqa: E402,F401
 
 
 # --- Gespräch mit dem Server -----------------------------------------------------------
@@ -143,7 +84,8 @@ def server_info(client: httpx.Client, url: str) -> dict:
     except httpx.HTTPError as e:
         raise PairError(f"Server unter {url} nicht erreichbar ({type(e).__name__}). "
                         "Adresse prüfen und ob der Server läuft.") from None
-    if resp.status_code in (403, 409):
+    # 401: In Stufe 1 sperrt der Ziel-PC seine ganze API für alles außer der eigenen Oberfläche.
+    if resp.status_code in (401, 403, 409):
         raise PairError("Der PC antwortet, aber das Server-Modul ist dort aus. Am Server unter "
                         "Einstellungen → Server-Modul „Dieses Gerät ist der Heimnetz-Server“ einschalten.")
     if resp.status_code in (404, 405, 501):

@@ -12,9 +12,13 @@ Konzept 2.1, Regel 1 und 2. Ein NightmareCatcher hat eine von zwei Rollen
 
 1. **Server-Modul am selben PC einschalten** (Stufe 1 → 2): nichts zu tun. Die lokale
    Datenbank *ist* die Server-Datenbank, alle Daten bleiben, wo sie sind.
-2. **Ein anderer PC wird Server**: Am bisherigen PC unter Einstellungen →
-   Server-Modul → „Rollenwechsel“ Adresse und Agent-Token des neuen Servers eintragen,
-   „Verbindung prüfen“, „An Server übergeben“. Dann:
+2. **Ein anderer PC wird Server**: Am neuen Server unter Einstellungen → Server-Modul →
+   „Agenten koppeln“ einen Code erzeugen. Am bisherigen PC unter Einstellungen →
+   Server-Modul → „Rollenwechsel“ den Server suchen lassen (mDNS) oder seine Adresse
+   eintragen, den 6-stelligen Kopplungscode eingeben, „Verbindung prüfen“, „An Server
+   übergeben“. Der PC koppelt sich dabei wie ein Agent und bekommt ein eigenes Token
+   (der Code wird erst beim Übergeben eingelöst, die Prüfung lässt ihn stehen). Statt
+   des Codes geht weiter das gemeinsame Agent-Token aus 2.0. Dann:
    - Rolle `agent`, die eigene Auswertung ruht sofort (siehe unten).
    - Die Historie wird einmalig hochgeladen, im Hintergrund, wiederaufnehmbar.
    - Die Daten bleiben zusätzlich auf diesem PC (kein Löschen).
