@@ -270,7 +270,9 @@ def _compact_imported_throughput(source_id: str) -> int:
     from nc.db import repo_settings
     mark = repo_settings.get(lt._MARK_KEY)
     if mark is None:
-        return 0   # Server hat noch nie verdichtet: compact() beginnt beim ältesten Rohwert
+        # Server hat noch nie verdichtet: compact() beginnt beim ältesten Rohwert und
+        # überspringt dabei schon vorhandene (mitgelieferte) Buckets.
+        return 0
     rng = query_one("SELECT gap_min_ts, gap_max_ts FROM history_import_progress WHERE source_id = ? AND tbl = ?",
                     (source_id, "lan_throughput"))
     if not rng or rng["gap_min_ts"] is None:

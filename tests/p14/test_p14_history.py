@@ -538,3 +538,23 @@ def test_imported_raw_throughput_is_compacted_below_server_mark(nc_db, server_db
     rows = server_rows(server_db, "SELECT ts, rx_avg_bps FROM lan_throughput_5m WHERE device_mac = "
                                   "'f0:00:00:00:00:02' ORDER BY ts")
     assert [(r["ts"], r["rx_avg_bps"]) for r in rows] == [(base, 777.0), (base + 300, 300.0)]
+
+
+def test_compaction_skips_uploaded_aggregates(nc_db, server_db):
+    """Server hat noch nie verdichtet: die normale Verdichtung legt mitgelieferte Buckets
+    nicht noch einmal an."""
+    from nc.db import repo_lan_throughput as lt
+    from nc.migration import importer
+    base = (int(NOW - 7200) // 300) * 300
+    with use(server_db):
+        importer.import_batch(SRC, "Buero", "lan_throughput_5m",
+                              [{"_rowid": 1, "ts": base, "device_mac": "f0:00:00:00:00:02", "rx_avg_bps": 777.0}])
+        importer.import_batch(SRC, "Buero", "lan_throughput",
+                              [{"_rowid": 1, "ts": base + 10, "device_mac": "f0:00:00:00:00:02", "rx_bps": 100.0},
+                               {"_rowid": 2, "ts": base + 310, "device_mac": "f0:00:00:00:00:02", "rx_bps": 200.0}])
+        importer.finish(SRC, "Buero")
+        lt.compact(NOW)
+        lt.compact(NOW)
+    rows = server_rows(server_db, "SELECT ts, rx_avg_bps FROM lan_throughput_5m WHERE device_mac = "
+                                  "'f0:00:00:00:00:02' ORDER BY ts")
+    assert [(r["ts"], r["rx_avg_bps"]) for r in rows] == [(base, 777.0), (base + 300, 200.0)]

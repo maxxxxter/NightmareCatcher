@@ -125,10 +125,16 @@ def compact(now: Optional[float] = None) -> int:
         cur = c.execute(
             f"""INSERT INTO lan_throughput_5m
                 (ts, device_mac, port_idx, rx_avg_bps, tx_avg_bps, rx_max_bps, tx_max_bps, link_mbps)
-                SELECT CAST(ts / {BUCKET} AS INTEGER) * {BUCKET} AS b, device_mac, port_idx,
-                       AVG(rx_bps), AVG(tx_bps), MAX(rx_bps), MAX(tx_bps), MAX(link_mbps)
-                FROM lan_throughput WHERE ts >= ? AND ts < ?
-                GROUP BY b, device_mac, port_idx""", (start, until))
+                SELECT b, device_mac, port_idx, rx_avg, tx_avg, rx_max, tx_max, link FROM (
+                    SELECT CAST(ts / {BUCKET} AS INTEGER) * {BUCKET} AS b, device_mac, port_idx,
+                           AVG(rx_bps) AS rx_avg, AVG(tx_bps) AS tx_avg, MAX(rx_bps) AS rx_max,
+                           MAX(tx_bps) AS tx_max, MAX(link_mbps) AS link
+                    FROM lan_throughput WHERE ts >= ? AND ts < ?
+                    GROUP BY b, device_mac, port_idx) agg
+                -- schon vorhandene Buckets (z. B. beim Rollenwechsel mit der Historie eines
+                -- anderen PCs übernommen) nicht doppelt anlegen
+                WHERE NOT EXISTS (SELECT 1 FROM lan_throughput_5m f WHERE f.device_mac = agg.device_mac
+                                  AND f.port_idx IS agg.port_idx AND f.ts = agg.b)""", (start, until))
         added = cur.rowcount
     repo_settings.set(_MARK_KEY, until)
     return added
