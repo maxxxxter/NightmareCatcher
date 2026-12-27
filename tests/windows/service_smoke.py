@@ -94,8 +94,11 @@ def wait(fn, seconds, what):
 
 
 def api_up():
-    with httpx.Client(trust_env=False, timeout=3) as c:
-        return c.get(f"{BASE}/api/version").status_code == 200
+    try:
+        with httpx.Client(trust_env=False, timeout=3) as c:
+            return c.get(f"{BASE}/api/version").status_code == 200
+    except httpx.HTTPError:
+        return False
 
 
 def service_pid():
