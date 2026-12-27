@@ -9,6 +9,12 @@
   das Umschalten bindet ohne Neustart neu. Bestehende Installationen bleiben Server.
 - `GET /api/v2/meta/capabilities`: Stufe und Funktionsumfang für die Oberfläche
   („Volle Funktion mit Server-Modul“ statt gesperrter Knöpfe).
+- **Dauerdienst** (P16): Dieselbe EXE läuft als Windows-Dienst und misst nach einem
+  Neustart auch ohne Anmeldung. Einrichten über das Tray-Menü („Als Dauerdienst
+  einrichten …“) oder `NightmareCatcher-Server.exe service install`. Daten ziehen nach
+  `%ProgramData%\NightmareCatcher` um, eigenes Dienstkonto, automatischer Wiederanlauf.
+  Danach ist das Desktop-Programm nur noch Tray-Symbol für den Dienst. Siehe
+  [docs/dienst.md](docs/dienst.md).
 - **Einrichtungsassistent** beim ersten Start: Betriebsart wählen (Nur dieser PC oder
   Heimnetz-Server), UniFi-Zugang (optional, mit Verbindungstest), Admin-Passwort für den
   Server, Fenster oder Browser. Jederzeit erneut über das Menü oder Einstellungen →
@@ -34,10 +40,16 @@
   Webseiten im Browser erreichen die API ohne dieses Token nicht mehr (Stufe 1)
   bzw. bekommen keine Admin-Rechte mehr (Stufe 2).
 - Schreibende Anfragen mit Sitzungs-Cookie brauchen eine passende Herkunftsangabe.
+- Tray und eigenes Fenster holen sich ihre Sitzung beim Dienst über einen Schlüssel im
+  geschützten Datenordner (`POST /session/launch`), nie über die Kommandozeile.
 - Ab dem ersten gekoppelten Agenten nimmt der Server nur noch Agenten mit gültigem
   Token an (vorher offen, solange kein gemeinsames Token gesetzt war).
 - **Sicherung ohne Zugangsdaten** als Standard; Passwörter und Tokens nur nach
   ausdrücklicher Bestätigung (Häkchen, `POST …/settings/export` mit `confirm`).
+
+### Geändert
+- Das Desktop-Programm legt seine Daten im Ordner der EXE ab statt im aktuellen
+  Verzeichnis (beim Autostart war das oft `C:\Windows\System32`).
 
 ## v2.0.0 (unveröffentlicht, Entwurf)
 

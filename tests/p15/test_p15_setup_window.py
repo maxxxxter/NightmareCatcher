@@ -260,5 +260,8 @@ def test_window_main_without_pywebview(monkeypatch):
 def test_run_py_dispatches_window_flag():
     src = (Path(__file__).resolve().parents[2] / "server" / "run.py").read_text(encoding="utf-8")
     head = src[src.index("def main()"):]
-    assert head.index('"--window" in sys.argv') < head.index("load_config")   # vor Config/DB
-    assert "webbrowser.open(" not in src                                      # nur noch über den Launcher
+    # vor allen Startadaptern (P16: Dienst-Verwaltung, Dienst, Desktop mit Config/DB)
+    assert head.index('"--window" in sys.argv') < head.index('["service"]') < head.index("desktop.main")
+    desktop_src = (Path(__file__).resolve().parents[2] / "server" / "nc" / "launch" / "desktop.py").read_text(
+        encoding="utf-8")
+    assert "webbrowser.open(" not in src and "webbrowser.open(" not in desktop_src   # nur noch über den Launcher

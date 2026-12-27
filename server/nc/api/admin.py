@@ -137,13 +137,23 @@ def update_floor_map(payload: dict = Body(...)) -> dict:
     return {"status": "ok"}
 
 
+SERVICE_AUTOSTART = {"supported": False, "enabled": True, "service": True,
+                     "detail": "Läuft als Windows-Dienst und startet mit Windows, auch ohne Anmeldung."}
+
+
 @route("GET", "autostart")
 def get_autostart() -> dict:
+    from nc.core import runtime
+    if runtime.is_service():   # Run-Key des Dienstkontos wäre wirkungslos (P16)
+        return dict(SERVICE_AUTOSTART)
     return {"supported": autostart.is_supported(), "enabled": autostart.is_enabled(AUTOSTART_NAME)}
 
 
 @route("PUT", "autostart")
 def set_autostart(payload: dict = Body(...)) -> dict:
+    from nc.core import runtime
+    if runtime.is_service():
+        return dict(SERVICE_AUTOSTART)
     enabled = autostart.set_enabled(AUTOSTART_NAME, bool(payload.get("enabled")))
     return {"supported": autostart.is_supported(), "enabled": enabled}
 
