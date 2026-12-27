@@ -610,3 +610,27 @@ def test_imported_device_inventory_carries_no_live_state(nc_db, server_db):
     assert (d["device_name"], d["model"]) == ("Switch OG", "US8")
     # state None: rules.rule_device_offline wertet das Gerät nicht als offline
     assert (d["state"], d["uptime"], d["satisfaction"], d["num_sta"]) == (None, None, None, None)
+
+
+def test_imported_recent_rows_are_not_live_state(nc_db, server_db):
+    """Nur Minuten alte übernommene Messwerte, Durchsatz und Internet-Kontext: Verlauf ja,
+    aber kein aktueller Zustand für die Diagnose (erst ein echter Report zählt)."""
+    import time as _t
+
+    from nc.diagnosis import snapshot
+    from nc.migration import importer
+    now = _t.time()
+    with use(server_db):
+        importer.import_batch(SRC, "Buero", "measurements", [
+            {"_rowid": 1, "ts": now - 30, "device_name": "Buero", "floor": "EG", "target_label": "Gateway",
+             "target_ip": "192.168.1.1", "sent_count": 8, "received_count": 4, "loss_percent": 50.0,
+             "rssi_dbm": -90, "connection_type": "wlan"}])
+        importer.import_batch(SRC, "Buero", "lan_throughput", [
+            {"_rowid": 1, "ts": now - 30, "device_mac": "f0:00:00:00:00:01", "rx_bps": 9.9e8, "tx_bps": 1.0,
+             "link_mbps": 1000}])
+        importer.import_batch(SRC, "Buero", "wan_context", [
+            {"_rowid": 1, "ts": now - 30, "source": "unifi_gateway", "up": 0}])
+        assert server_rows(server_db, "SELECT imported FROM measurements")[0]["imported"] == 1
+        snap = snapshot.build(now)
+    assert "Buero" not in snap.agents
+    assert snap.uplinks == [] and snap.wan is None

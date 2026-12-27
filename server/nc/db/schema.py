@@ -297,8 +297,11 @@ CREATE TABLE IF NOT EXISTS history_gapfill_bounds (
 def _m3_v21_role_change(conn: sqlite3.Connection) -> None:
     conn.executescript(V21_ROLE_SCHEMA)
     # Von einem anderen PC übernommene Ereignisse (P14): zählen nicht für Diagnose und Mail-Bericht.
-    if "imported" not in _columns(conn, "events"):
-        conn.execute("ALTER TABLE events ADD COLUMN imported INTEGER NOT NULL DEFAULT 0")
+    # Ebenso übernommene Messwerte, Durchsatz und Internet-Kontext: Verlauf ja, aber kein
+    # aktueller Zustand für die Diagnose.
+    for tbl in ("events", "measurements", "lan_throughput", "wan_context"):
+        if "imported" not in _columns(conn, tbl):
+            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN imported INTEGER NOT NULL DEFAULT 0")
 
 
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [

@@ -20,7 +20,10 @@ from typing import Any, Optional
 from nc.db.conn import query, query_one, tx
 from nc.migration.tables import BY_NAME, REQUIRED, TableSpec
 
-MAX_FUTURE_SKEW = 300   # Zeitstempel weiter in der Zukunft gelten als ungültig
+MAX_FUTURE_SKEW = 300
+# Tabellen mit Spalte ``imported``: übernommene Zeilen zählen nicht als aktueller Zustand
+# (Diagnose, Mail-Bericht), auch wenn sie nur Minuten alt sind.
+LIVE_EXCLUDED = frozenset({"events", "measurements", "lan_throughput", "wan_context"})   # Zeitstempel weiter in der Zukunft gelten als ungültig
 
 
 class ImportError_(ValueError):  # noqa: N801 - eingebautes ImportError nicht überdecken
@@ -268,8 +271,9 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
                     if spec.name == "incidents":
                         _resolve_pending_incident(c, existing["id"], row["opened_ts"], row["title"])
                 else:
+                    if spec.name in LIVE_EXCLUDED:
+                        row["imported"] = 1   # Verlauf, aber kein aktueller Zustand für die Diagnose
                     if spec.name == "events":
-                        row["imported"] = 1   # zählt nicht für Diagnose und Mail-Bericht
                         _remap_event_refs(c, row, raw)
                     if spec.name == "incidents" and row.get("status") != "closed":
                         row["status"] = "closed"
@@ -290,6 +294,8 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
                     where, params = _where_key(spec, row)
                     ok = c.execute(f"SELECT 1 FROM {spec.name} WHERE {where} LIMIT 1", params).fetchone() is None
                 if ok:
+                    if spec.name in LIVE_EXCLUDED:
+                        row["imported"] = 1
                     _insert(c, spec, row)
                     if scoped:
                         gap_min = ts if gap_min is None else min(gap_min, ts)
