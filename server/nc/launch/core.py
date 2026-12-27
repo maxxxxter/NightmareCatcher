@@ -54,7 +54,7 @@ def loopback_socket(host: str, port: int):
         return None
 
 
-def redirect_output_to_log(data_dir: Path) -> None:
+def redirect_output_to_log(data_dir: Path, fallback: bool = False) -> None:
     """Ohne Konsole (EXE mit --windowed, Windows-Dienst) gibt es kein stdout/stderr.
     Ausgaben landen dann in der Logdatei im Datenordner. Ist sie größer als 5 MB,
     wird sie beim Start zu .1 (eine Generation)."""
@@ -62,6 +62,7 @@ def redirect_output_to_log(data_dir: Path) -> None:
         return
     path = Path(data_dir) / paths.LOG_NAME
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists() and path.stat().st_size > LOG_ROTATE_BYTES:
             old = path.with_name(path.name + ".1")
             if old.exists():
@@ -69,7 +70,18 @@ def redirect_output_to_log(data_dir: Path) -> None:
             path.replace(old)
     except OSError:
         pass
-    log_file = open(path, "a", encoding="utf-8", buffering=1)
+    try:
+        log_file = open(path, "a", encoding="utf-8", buffering=1)
+    except OSError:
+        if not fallback:
+            raise
+        # Ordner nicht beschreibbar: Log im Nutzerprofil, notfalls verwerfen; nie am Log scheitern.
+        alt = paths.user_log_dir() / paths.LOG_NAME
+        try:
+            alt.parent.mkdir(parents=True, exist_ok=True)
+            log_file = open(alt, "a", encoding="utf-8", buffering=1)
+        except OSError:
+            log_file = open(os.devnull, "w", encoding="utf-8")
     sys.stdout = sys.stderr = log_file
 
 

@@ -125,13 +125,44 @@ def create_commands(bin_path: str, account: str, exists: bool) -> list[list[str]
     ]
 
 
-def acl_command(data_dir: Path, account: str, ui_user: Optional[str]) -> list[str]:
-    grants = [f"{SID_SYSTEM}:(OI)(CI)F", f"{SID_ADMINS}:(OI)(CI)F"]
+def _ps_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+ACL_SCRIPT = """$ErrorActionPreference = 'Stop'
+$d = Get-Item -LiteralPath {path}
+$acl = $d.GetAccessControl('Access')
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($r in @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]))) {{
+  [void]$acl.RemoveAccessRuleSpecific($r)
+}}
+$inh = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+$prop = [System.Security.AccessControl.PropagationFlags]::None
+function Grant($id, $rights) {{
+  if ($id -like 'S-1-*') {{ $sid = New-Object System.Security.Principal.SecurityIdentifier $id }}
+  else {{ $sid = (New-Object System.Security.Principal.NTAccount $id).Translate([System.Security.Principal.SecurityIdentifier]) }}
+  $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule $sid, $rights, $inh, $prop, 'Allow'))
+}}
+{grants}
+$d.SetAccessControl($acl)
+"""
+
+
+def acl_commands(data_dir: Path, account: str, ui_user: Optional[str]) -> list[list[str]]:
+    """Rechte am Datenordner VOLLSTÄNDIG ersetzen (nicht ergänzen): Erst die DACL des
+    Ordners in einem Schritt auf genau die erlaubten Konten setzen (alte explizite
+    Freigaben, z. B. ein früherer --ui-user, fallen weg), dann alle Dateien darunter
+    auf reine Vererbung zurücksetzen. Der Ordner ist dabei nie offener als vorher."""
+    grants = ["Grant 'S-1-5-18' 'FullControl'", "Grant 'S-1-5-32-544' 'FullControl'"]
     if account == VIRTUAL_ACCOUNT:
-        grants.append(f"{VIRTUAL_ACCOUNT}:(OI)(CI)M")
+        grants.append(f"Grant {_ps_quote(VIRTUAL_ACCOUNT)} 'Modify'")
     if ui_user:
-        grants.append(f"{ui_user}:(OI)(CI)RX")
-    return ["icacls", str(data_dir), "/inheritance:r", "/grant:r", *grants, "/T", "/C", "/Q"]
+        grants.append(f"Grant {_ps_quote(ui_user)} 'ReadAndExecute'")
+    script = ACL_SCRIPT.format(path=_ps_quote(str(data_dir)), grants="\n".join(grants))
+    return [
+        ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+        ["icacls", str(Path(data_dir) / "*"), "/reset", "/T", "/C", "/Q"],
+    ]
 
 
 def firewall_commands(exe: Path, port: int) -> list[list[str]]:
@@ -279,8 +310,14 @@ def _register(ctx: Ctx, bin_path: str, account: str, exists: bool, exe: Path, fr
     ctx.say(f"Dienst {'aktualisiert' if exists else 'angelegt'}: Start automatisch, Konto {account}, "
             "Wiederanlauf nach 5/15/60 s.")
 
-    # 4. Rechte am Datenordner (das virtuelle Konto gibt es erst nach sc create)
-    ctx.run(acl_command(ctx.data_dir, account, ui_user))
+    # 4. Rechte am Datenordner (das virtuelle Konto gibt es erst nach sc create). Der
+    # Schlüssel der Oberfläche wird neu erzeugt: wer ihn vorher lesen durfte, hat ihn danach nicht.
+    try:
+        (ctx.data_dir / "ui-key").unlink()
+    except OSError:
+        pass
+    for cmd in acl_commands(ctx.data_dir, account, ui_user):
+        ctx.run(cmd)
     ctx.say(f"Rechte am Datenordner {ctx.data_dir} gesetzt"
             f"{f' (lesen auch für {ui_user})' if ui_user else ''}.")
 

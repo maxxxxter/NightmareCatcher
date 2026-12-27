@@ -47,15 +47,18 @@ def service_installed() -> bool:
 
 
 def main(argv: list[str]) -> None:
+    # Erst entscheiden, dann Logdatei öffnen: Der Tray-Client läuft oft aus dem
+    # geschützten %ProgramFiles%-Ordner, dort darf der Nutzer nicht schreiben.
+    if "--no-service-client" not in argv and service_installed():
+        redirect_output_to_log(paths.user_log_dir(), fallback=True)
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+        TrayClient(argv).run()
+        return
     data_dir = paths.data_dir(paths.MODE_DESKTOP)
     if getattr(sys, "frozen", False):
         os.chdir(data_dir)
-    redirect_output_to_log(data_dir)
+    redirect_output_to_log(data_dir, fallback=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-
-    if "--no-service-client" not in argv and service_installed():
-        TrayClient(argv).run()
-        return
     DesktopApp(argv, data_dir).run()
 
 

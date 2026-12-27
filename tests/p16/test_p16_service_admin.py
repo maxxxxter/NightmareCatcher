@@ -84,13 +84,43 @@ def test_create_commands_virtual_account_auto_start_and_recovery():
     assert sa.account_for("virtual") == sa.VIRTUAL_ACCOUNT
 
 
-def test_acl_restricts_to_system_admins_service_and_user(tmp_path):
-    cmd = sa.acl_command(tmp_path, sa.VIRTUAL_ACCOUNT, r"PC\marc")
-    assert "/inheritance:r" in cmd
-    assert "*S-1-5-18:(OI)(CI)F" in cmd and "*S-1-5-32-544:(OI)(CI)F" in cmd
-    assert r"NT SERVICE\NightmareCatcher:(OI)(CI)M" in cmd
-    assert r"PC\marc:(OI)(CI)RX" in cmd
-    assert not any("Users" in c or "S-1-5-32-545" in c for c in cmd)   # nicht alle Nutzer
+def test_acl_replaces_whole_dacl(tmp_path):
+    ps, reset = sa.acl_commands(tmp_path, sa.VIRTUAL_ACCOUNT, r"PC\o'brien")
+    script = ps[-1]
+    assert ps[0] == "powershell" and "SetAccessRuleProtection($true, $false)" in script
+    # alle vorhandenen expliziten Regeln werden entfernt (z. B. ein früherer --ui-user)
+    assert "RemoveAccessRuleSpecific" in script
+    assert "Grant 'S-1-5-18' 'FullControl'" in script and "Grant 'S-1-5-32-544' 'FullControl'" in script
+    assert r"Grant 'NT SERVICE\NightmareCatcher' 'Modify'" in script
+    assert r"Grant 'PC\o''brien' 'ReadAndExecute'" in script          # PowerShell-Quoting
+    assert "S-1-5-32-545" not in script and "Users" not in script        # nicht alle Nutzer
+    assert reset == ["icacls", str(tmp_path / "*"), "/reset", "/T", "/C", "/Q"]
+    no_user = sa.acl_commands(tmp_path, "LocalSystem", None)[0][-1]
+    assert "ReadAndExecute" not in no_user and "NT SERVICE" not in no_user
+
+
+def test_install_rotates_ui_key(tmp_path, monkeypatch):
+    monkeypatch.setattr(sa, "port_answers", lambda port, timeout=1.0: False)
+    src, exe = _desktop(tmp_path)
+    ctx = _ctx(tmp_path, FakeRunner())
+    ctx.data_dir.mkdir(parents=True)
+    (ctx.data_dir / "ui-key").write_text("alter-schluessel-den-ein-frueherer-nutzer-kennt")
+    sa.install(ctx, src, None, source_exe=exe, frozen=True, do_start=False)
+    assert not (ctx.data_dir / "ui-key").exists()      # der Dienst legt beim Start einen neuen an
+
+
+def test_migration_rolls_back_its_own_failure(tmp_path, monkeypatch):
+    src, _ = _desktop(tmp_path)
+    target = tmp_path / "data"
+
+    def boom(db, target_dir):
+        db.replace(db.with_name(db.name + migrate.MOVED_SUFFIX))   # wie _retire, dann Fehler
+        raise OSError("Datenträger voll")
+    monkeypatch.setattr(migrate, "_retire", boom)
+    with pytest.raises(OSError):
+        migrate.migrate_into(src, target)
+    assert (src / "netdiag.db").exists() and not (src / "netdiag.db.im-dienst").exists()
+    assert not (target / "netdiag.db").exists()
 
 
 def test_firewall_only_private_and_domain(tmp_path):
@@ -117,7 +147,8 @@ def test_install_full_flow(tmp_path, monkeypatch):
     assert installed.read_bytes() == b"MZ fake"                       # geschützter Ort
     create = next(c for c in runner.calls if c[:2] == ["sc", "create"])
     assert create[create.index("binPath=") + 1] == subprocess.list2cmdline([str(installed), "--service"])
-    assert any(c[0] == "icacls" for c in runner.calls)
+    assert any(c[0] == "powershell" for c in runner.calls)
+    assert any(c[0] == "icacls" and "/reset" in c for c in runner.calls)
     assert any(c[:4] == ["netsh", "advfirewall", "firewall", "add"] for c in runner.calls)
     assert runner.calls[-1][:2] == ["sc", "start"]
     # Daten umgezogen, alte DB stillgelegt

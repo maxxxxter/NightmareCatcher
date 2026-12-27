@@ -41,6 +41,13 @@ def program_files_dir(env: Optional[Mapping[str, str]] = None) -> Path:
     return Path(base) / APP_DIR_NAME
 
 
+def user_log_dir(env: Optional[Mapping[str, str]] = None) -> Path:
+    """Vom Nutzer beschreibbarer Ordner für das Log des Tray-Clients."""
+    env = os.environ if env is None else env
+    base = env.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return Path(base) / APP_DIR_NAME
+
+
 def exe_dir() -> Optional[Path]:
     """Ordner der laufenden EXE (nur im PyInstaller-Build), sonst None."""
     if getattr(sys, "frozen", False):

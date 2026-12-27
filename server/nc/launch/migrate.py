@@ -102,8 +102,11 @@ def undo_retire(db: Path) -> None:
     if moved.exists() and not db.exists():
         moved.replace(db)
     note = db.parent / NOTE_NAME
-    if note.exists():
-        note.unlink()
+    try:
+        if note.exists():
+            note.unlink()
+    except OSError:
+        pass
 
 
 def migrate_into(source_dir: Optional[Path], target_dir: Path, retire_source: bool = True) -> MigrationResult:
@@ -133,9 +136,17 @@ def migrate_into(source_dir: Optional[Path], target_dir: Path, retire_source: bo
         res.notes.append(f"Im Dienst-Datenordner liegt schon eine Datenbank; {src_db} bleibt unverändert.")
         return res
     sqlite_copy(src_db, res.target_db)
+    try:
+        if retire_source:
+            _retire(src_db, target_dir)
+    except BaseException:
+        # Eigene Rücknahme (z. B. Datenträger voll beim Hinweis): alte DB wieder an ihren
+        # Platz, Zielkopie weg, sonst nähme ein neuer Versuch die veraltete Kopie.
+        undo_retire(src_db)
+        if res.target_db.exists():
+            res.target_db.unlink()
+        raise
     res.copied_db = True
-    if retire_source:
-        _retire(src_db, target_dir)
     return res
 
 

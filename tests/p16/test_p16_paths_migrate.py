@@ -122,3 +122,39 @@ def test_restore_and_undo(tmp_path):
     migrate.migrate_into(src3, tmp_path / "t3")
     migrate.undo_retire(src3 / "netdiag.db")
     assert _marker(src3 / "netdiag.db") == "x" and not (src3 / migrate.NOTE_NAME).exists()
+
+
+def test_tray_client_does_not_open_log_in_protected_exe_dir(tmp_path, monkeypatch):
+    """Tray-Client aus %ProgramFiles%: kein Schreibversuch im EXE-Ordner, Log im Nutzerprofil."""
+    from nc.launch import core, desktop
+    exe_dir = tmp_path / "Program Files" / "NightmareCatcher"
+    exe_dir.mkdir(parents=True)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe_dir / "NightmareCatcher-Server.exe"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.delenv("NC_DATA_DIR", raising=False)
+    monkeypatch.setattr(desktop, "service_installed", lambda: True)
+    started = []
+    monkeypatch.setattr(desktop.TrayClient, "run", lambda self: started.append(True))
+    opened = []
+    monkeypatch.setattr(core, "redirect_output_to_log", lambda d, fallback=False: opened.append(Path(d)))
+    monkeypatch.setattr(desktop, "redirect_output_to_log", lambda d, fallback=False: opened.append(Path(d)))
+    desktop.main(["--no-browser"])
+    assert started == [True]
+    assert opened == [tmp_path / "local" / "NightmareCatcher"]
+
+
+def test_log_fallback_when_dir_not_writable(tmp_path, monkeypatch):
+    from nc.launch import core
+    ro = tmp_path / "keinordner"          # eine Datei statt eines Ordners: Öffnen scheitert auch als root
+    ro.write_text("x")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setattr(sys, "stdout", None)
+    try:
+        core.redirect_output_to_log(ro, fallback=True)
+        print("hallo")
+        sys.stdout.flush()
+    finally:
+        out = sys.stdout
+    assert (tmp_path / "local" / "NightmareCatcher" / paths.LOG_NAME).read_text(encoding="utf-8").strip() == "hallo"
+    out.close()
