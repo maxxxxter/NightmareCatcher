@@ -1,0 +1,90 @@
+"""Welche Tabellen beim Rollenwechsel hochgeladen werden und wie der Server sie
+übernimmt (P14, Konzept 2.1 Regel 2).
+
+Arten der Übernahme (``mode``):
+
+- ``merge``    Bestand (Geräte, Clients, Etagen, Netzplan): fehlende Einträge kommen
+               dazu, vorhandene behält der Server (Clients: frühestes ``first_seen``,
+               spätestes ``last_seen``, „bekannt“ bleibt bekannt).
+- ``dedupe``   Messreihen eines Geräts (Messungen, Traceroutes, Ereignisse,
+               Störungsfälle): übernommen, außer der Server hat genau diesen Eintrag
+               schon (gleicher Schlüssel, z. B. Zeitpunkt + Gerät + Ziel).
+- ``gapfill``  Zeitreihen, die jeder NightmareCatcher selbst aus UniFi oder dem
+               Dauerping erzeugt: nur die Zeit **vor** dem ersten eigenen Wert des
+               Servers. So entsteht keine doppelte Kurve für denselben Zeitraum.
+
+Nicht hochgeladen werden Einstellungen (enthalten Zugangsdaten und gehören zum
+jeweiligen PC), Agent-Aufträge, das Benachrichtigungs-Protokoll und die alte
+Speedtest-Tabelle.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class TableSpec:
+    name: str
+    mode: str                         # merge | dedupe | gapfill
+    columns: tuple[str, ...]          # übertragene Spalten (ohne rowid/id)
+    key: tuple[str, ...] = ()         # merge: Primärschlüssel; dedupe: Vergleichsschlüssel
+    ts_column: str = "ts"             # gapfill: Zeitspalte
+
+
+# Reihenfolge = Upload-Reihenfolge: Bestand zuerst, Ereignisse vor Störungsfällen
+# (die auf Ereignisse verweisen), große Zeitreihen zuletzt.
+TABLES: tuple[TableSpec, ...] = (
+    TableSpec("unifi_devices", "merge",
+              ("device_mac", "ts", "device_name", "device_type", "state", "model", "uptime", "satisfaction",
+               "num_sta", "ip"), key=("device_mac",)),
+    TableSpec("device_floor_map", "merge", ("device_mac", "floor", "source"), key=("device_mac",)),
+    TableSpec("clients", "merge",
+              ("mac", "name", "ip", "is_wired", "ap_mac", "switch_mac", "switch_port", "first_seen", "last_seen",
+               "is_known"), key=("mac",)),
+    TableSpec("topology_links", "merge", ("child_mac", "parent_mac", "port", "ts"), key=("child_mac",)),
+    TableSpec("events", "dedupe",
+              ("ts", "source", "severity", "category", "device_name", "floor", "message", "detail_json"),
+              key=("ts", "source", "category", "message", "device_name")),
+    TableSpec("incidents", "dedupe",
+              ("opened_ts", "closed_ts", "status", "title", "cause_rule", "confidence", "scope_json"),
+              key=("opened_ts", "title")),
+    TableSpec("measurements", "dedupe",
+              ("ts", "device_name", "floor", "target_label", "target_ip", "sent_count", "received_count",
+               "loss_percent", "avg_latency_ms", "jitter_ms", "connection_type", "wlan_signal_percent",
+               "wlan_channel", "rssi_dbm", "band", "bssid", "tx_rate_mbps"),
+              key=("ts", "device_name", "target_label")),
+    TableSpec("traceroutes", "dedupe", ("ts", "device_name", "target", "trigger", "hops_json"),
+              key=("ts", "device_name", "target")),
+    TableSpec("client_samples", "gapfill",
+              ("ts", "mac", "rssi", "channel", "band", "bssid", "tx_rate_mbps", "source")),
+    TableSpec("wan_context", "gapfill",
+              ("ts", "source", "up", "latency_ms", "down_bps", "up_bps", "loss_percent", "jitter_ms")),
+    TableSpec("ping_history", "gapfill", ("ts", "target", "rtt_ms")),
+    TableSpec("lan_throughput_5m", "gapfill",
+              ("ts", "device_mac", "port_idx", "rx_avg_bps", "tx_avg_bps", "rx_max_bps", "tx_max_bps", "link_mbps")),
+    TableSpec("lan_throughput", "gapfill", ("ts", "device_mac", "port_idx", "rx_bps", "tx_bps", "link_mbps")),
+)
+BY_NAME: dict[str, TableSpec] = {t.name: t for t in TABLES}
+
+# Pflichtspalten (NOT NULL ohne Default im Schema): fehlen sie, wird die Zeile übersprungen.
+REQUIRED: dict[str, tuple[str, ...]] = {
+    "unifi_devices": ("device_mac", "ts"),
+    "device_floor_map": ("device_mac", "floor"),
+    "clients": ("mac", "first_seen", "last_seen"),
+    "topology_links": ("child_mac", "ts"),
+    "events": ("ts", "source", "severity", "category", "message"),
+    "incidents": ("opened_ts", "title"),
+    "measurements": ("ts", "device_name", "floor", "target_label", "target_ip", "sent_count", "received_count",
+                     "loss_percent"),
+    "traceroutes": ("ts", "device_name", "target", "trigger", "hops_json"),
+    "client_samples": ("ts", "mac", "source"),
+    "wan_context": ("ts", "source"),
+    "ping_history": ("ts", "target"),
+    "lan_throughput_5m": ("ts", "device_mac"),
+    "lan_throughput": ("ts", "device_mac"),
+}
+
+# Je Stapel höchstens so viele Zeilen (Server lehnt mehr ab) ...
+MAX_BATCH_ROWS = 500
+# ... und ungefähr so viele Bytes JSON (Grenze des Servers: 512 KB je Anfrage).
+TARGET_BATCH_BYTES = 300 * 1024

@@ -549,6 +549,7 @@ class LoopStatus(_Model):
     name: str
     module: str
     running: bool
+    paused: bool = False            # ruht wegen der Rolle dieser Instanz (P14)
     restarts: int
     last_error: Optional[str] = None
     last_error_ts: Optional[float] = None

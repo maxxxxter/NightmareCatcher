@@ -9,6 +9,12 @@
   das Umschalten bindet ohne Neustart neu. Bestehende Installationen bleiben Server.
 - `GET /api/v2/meta/capabilities`: Stufe und Funktionsumfang für die Oberfläche
   („Volle Funktion mit Server-Modul“ statt gesperrter Knöpfe).
+- **Rollenwechsel ohne Datenverlust** (Einstellungen → Server-Modul → Rollenwechsel):
+  Wird ein anderer PC Heimnetz-Server, lädt der bisherige PC seine Historie einmalig
+  dorthin hoch (wiederaufnehmbar, ohne Doppelte) und meldet danach als Agent. Seine
+  eigene UniFi-Abfrage, Messung, Diagnose und Benachrichtigungen ruhen dann, damit
+  nur der Server UniFi abfragt. Die Daten bleiben zusätzlich auf dem alten PC.
+  Details: [docs/rollenwechsel.md](docs/rollenwechsel.md).
 
 ### Sicherheit
 - **Lokales Sitzungs-Token**: Die Oberfläche öffnet sich über ein einmaliges

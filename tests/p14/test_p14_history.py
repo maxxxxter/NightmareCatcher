@@ -1,0 +1,350 @@
+"""P14: Historie beim Rollenwechsel hochladen und auf dem Server übernehmen."""
+import sqlite3
+import time
+from contextlib import contextmanager
+
+import pytest
+
+NOW = time.time()
+SRC = "nc1-" + "a" * 24
+
+
+# ------------------------------------------------------------------ Hilfen
+
+@pytest.fixture()
+def server_db(tmp_path, nc_db):
+    """Zweite Datenbank (der neue Server) neben nc_db (der bisher lokale PC)."""
+    from nc.db import schema
+    c = sqlite3.connect(str(tmp_path / "server.db"), check_same_thread=False)
+    c.row_factory = sqlite3.Row
+    schema.migrate(c)
+    yield c
+    c.close()
+
+
+@contextmanager
+def use(conn_obj):
+    """Lenkt nc.db.conn für die Dauer des Blocks auf eine andere Verbindung."""
+    from nc.db import conn
+    old = conn._conn
+    conn._conn = conn_obj
+    try:
+        yield
+    finally:
+        conn._conn = old
+
+
+class BridgeTransport:
+    """Upload-Transport, der direkt den Importer auf der Server-DB aufruft."""
+
+    def __init__(self, server_conn, fail_after=None):
+        self.server_conn = server_conn
+        self.fail_after = fail_after
+        self.calls = 0
+        self.batches = []
+
+    def status(self, source_id):
+        from nc.migration import importer
+        with use(self.server_conn):
+            return importer.status(source_id)
+
+    def batch(self, payload):
+        from nc.migration import importer
+        from nc.migration.uploader import UploadError
+        self.calls += 1
+        if self.fail_after is not None and self.calls > self.fail_after:
+            raise UploadError("Server nicht erreichbar: ConnectError")
+        self.batches.append((payload["table"], len(payload["rows"])))
+        with use(self.server_conn):
+            return importer.import_batch(payload["source"], payload["source_name"], payload["table"], payload["rows"])
+
+    def close(self):
+        pass
+
+    def finish(self, payload):
+        from nc.migration import importer
+        with use(self.server_conn):
+            return importer.finish(payload["source"], payload["source_name"])
+
+
+def seed_local(n_meas=5):
+    """Historie des bisher lokalen PCs ('Buero')."""
+    from nc.db.conn import tx
+    with tx() as c:
+        for i in range(n_meas):
+            c.execute("""INSERT INTO measurements (ts, device_name, floor, target_label, target_ip, sent_count,
+                         received_count, loss_percent, avg_latency_ms) VALUES (?, 'Buero', 'EG', 'Gateway',
+                         '192.168.1.1', 8, 8, 0, 2.5)""", (NOW - 3600 + i * 10,))
+        c.execute("""INSERT INTO traceroutes (ts, device_name, target, trigger, hops_json)
+                     VALUES (?, 'Buero', '1.1.1.1', 'anomaly', '[{"hop":1}]')""", (NOW - 1800,))
+        ev = c.execute("""INSERT INTO events (ts, source, severity, category, device_name, floor, message)
+                          VALUES (?, 'agent', 'warning', 'packet_loss', 'Buero', 'EG', 'Verlust 5 %')""",
+                       (NOW - 1700,)).lastrowid
+        inc = c.execute("""INSERT INTO incidents (opened_ts, status, title, cause_rule, confidence)
+                           VALUES (?, 'open', 'WLAN im EG', 'wifi_weak', 0.7)""", (NOW - 1700,)).lastrowid
+        c.execute("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", (inc, ev))
+        c.execute("""INSERT INTO clients (mac, name, ip, is_wired, first_seen, last_seen, is_known)
+                     VALUES ('aa:aa:aa:aa:aa:01', 'Drucker', '192.168.1.20', 1, ?, ?, 1)""", (NOW - 86400, NOW - 60))
+        c.execute("""INSERT INTO clients (mac, name, first_seen, last_seen, is_known)
+                     VALUES ('aa:aa:aa:aa:aa:02', 'Handy', ?, ?, 0)""", (NOW - 7200, NOW - 30))
+        c.execute("INSERT INTO device_floor_map (device_mac, floor, source) VALUES ('f0:00:00:00:00:01', 'OG', 'manual')")
+        c.execute("INSERT INTO unifi_devices (device_mac, ts, device_name, device_type) "
+                  "VALUES ('f0:00:00:00:00:01', ?, 'AP Flur', 'uap')", (NOW - 60,))
+        for i in range(4):   # Durchsatz von vor 4 h bis vor 1 h
+            c.execute("INSERT INTO lan_throughput (ts, device_mac, port_idx, rx_bps, tx_bps, link_mbps) "
+                      "VALUES (?, 'f0:00:00:00:00:01', NULL, 1e6, 2e6, 1000)", (NOW - 4 * 3600 + i * 3600,))
+        c.execute("INSERT INTO wan_context (ts, source, up, latency_ms) VALUES (?, 'unifi_gateway', 1, 12)",
+                  (NOW - 600,))
+        c.execute("INSERT INTO ping_history (ts, target, rtt_ms) VALUES (?, '1.1.1.1', 11.0)", (NOW - 500,))
+        c.execute("INSERT INTO client_samples (ts, mac, rssi, source) VALUES (?, 'aa:aa:aa:aa:aa:02', -60, 'unifi')",
+                  (NOW - 400,))
+        c.execute("INSERT INTO settings (key, value) VALUES ('nur_lokal', '\"geheim\"')")
+
+
+def server_rows(server_conn, sql, params=()):
+    return [dict(r) for r in server_conn.execute(sql, params).fetchall()]
+
+
+def switch_to_agent(token="t0k"):
+    from nc.core import role
+    from nc.settings import store
+    store.update({"server_module_enabled": False})
+    return role.switch_to_agent("192.168.1.10:8000", token)
+
+
+@pytest.fixture()
+def fixed_identity(monkeypatch):
+    from nc.migration import uploader
+    monkeypatch.setattr(uploader, "source_identity", lambda: (SRC, "Buero"))
+
+
+# ------------------------------------------------------------------ Upload + Import
+
+def test_upload_moves_whole_history(nc_db, server_db, fixed_identity):
+    from nc.migration import uploader
+    seed_local()
+    switch_to_agent()
+    tr = BridgeTransport(server_db)
+    progress = uploader.run_once(transport=tr)
+
+    assert progress["measurements"]["imported"] == 5
+    assert server_rows(server_db, "SELECT COUNT(*) AS n FROM measurements")[0]["n"] == 5
+    assert server_rows(server_db, "SELECT device_name FROM traceroutes")[0]["device_name"] == "Buero"
+    inc = server_rows(server_db, "SELECT * FROM incidents")
+    assert len(inc) == 1 and inc[0]["status"] == "closed" and inc[0]["closed_ts"]   # offene kommen geschlossen an
+    links = server_rows(server_db, "SELECT e.message FROM incident_events ie JOIN events e ON e.id = ie.event_id")
+    assert links == [{"message": "Verlust 5 %"}]
+    assert server_rows(server_db, "SELECT name, is_known FROM clients WHERE mac = 'aa:aa:aa:aa:aa:01'") == \
+        [{"name": "Drucker", "is_known": 1}]
+    assert server_rows(server_db, "SELECT floor FROM device_floor_map")[0]["floor"] == "OG"
+    assert server_rows(server_db, "SELECT COUNT(*) AS n FROM lan_throughput")[0]["n"] == 4
+    # Einstellungen (mit Zugangsdaten) bleiben auf dem alten PC
+    assert server_rows(server_db, "SELECT * FROM settings WHERE key = 'nur_lokal'") == []
+    # Abschluss vermerkt, einmal im Ereignisprotokoll
+    src = server_rows(server_db, "SELECT * FROM history_import_sources")[0]
+    assert src["source_id"] == SRC and src["source_name"] == "Buero" and src["finished_ts"]
+    msgs = [r["message"] for r in server_rows(server_db, "SELECT message FROM events WHERE category = 'system'")]
+    assert any("Historie von 'Buero' übernommen" in m for m in msgs)
+    # lokal bleibt alles liegen
+    from nc.db.conn import query
+    assert query("SELECT COUNT(*) AS n FROM measurements")[0]["n"] == 5
+
+
+def test_second_upload_adds_nothing(nc_db, server_db, fixed_identity):
+    from nc.migration import uploader
+    seed_local()
+    switch_to_agent()
+    uploader.run_once(transport=BridgeTransport(server_db))
+    tr = BridgeTransport(server_db)
+    uploader.run_once(transport=tr)
+    assert tr.batches == []    # Server meldet alles als vorhanden
+    assert server_rows(server_db, "SELECT COUNT(*) AS n FROM measurements")[0]["n"] == 5
+    assert server_rows(server_db, "SELECT COUNT(*) AS n FROM events WHERE category = 'system'")[0]["n"] == 1
+
+
+def test_interrupted_upload_resumes_without_duplicates(nc_db, server_db, fixed_identity, monkeypatch):
+    from nc.migration import exporter, uploader
+    from nc.migration.uploader import UploadError
+    seed_local(n_meas=25)
+    switch_to_agent()
+    real = exporter.read_batch
+    monkeypatch.setattr(exporter, "read_batch", lambda spec, after, **kw: real(spec, after, limit=4, **{
+        k: v for k, v in kw.items() if k != "limit"}))
+    with pytest.raises(UploadError):
+        uploader.run_once(transport=BridgeTransport(server_db, fail_after=6))
+    n_mid = server_rows(server_db, "SELECT COUNT(*) AS n FROM measurements")[0]["n"]
+    assert 0 < n_mid < 25 or n_mid == 0
+    uploader.run_once(transport=BridgeTransport(server_db))
+    assert server_rows(server_db, "SELECT COUNT(*) AS n FROM measurements")[0]["n"] == 25
+
+
+def test_repeated_batch_is_ignored(nc_db, server_db):
+    from nc.migration import exporter, importer
+    from nc.migration.tables import BY_NAME
+    seed_local()
+    rows = exporter.read_batch(BY_NAME["measurements"], 0)
+    with use(server_db):
+        first = importer.import_batch(SRC, "Buero", "measurements", rows)
+        again = importer.import_batch(SRC, "Buero", "measurements", rows)
+    assert first["imported"] == 5 and again == {"imported": 0, "skipped": 5, "last_rowid": first["last_rowid"]}
+
+
+def test_dedupe_against_existing_server_rows(nc_db, server_db):
+    """Hat der PC früher schon als Agent an diesen Server gemeldet, kommen dieselben
+    Messungen nicht doppelt."""
+    from nc.migration import exporter, importer
+    from nc.migration.tables import BY_NAME
+    seed_local()
+    t0 = NOW - 3600
+    server_db.execute("""INSERT INTO measurements (ts, device_name, floor, target_label, target_ip, sent_count,
+                         received_count, loss_percent) VALUES (?, 'Buero', 'EG', 'Gateway', '192.168.1.1', 8, 8, 0)""",
+                      (t0,))
+    server_db.commit()
+    rows = exporter.read_batch(BY_NAME["measurements"], 0)
+    with use(server_db):
+        res = importer.import_batch(SRC, "Buero", "measurements", rows)
+    assert res["imported"] == 4 and res["skipped"] == 1
+
+
+def test_gapfill_only_before_server_start(nc_db, server_db):
+    """UniFi-Zeitreihen: nur die Zeit vor dem ersten eigenen Wert des Servers."""
+    from nc.migration import exporter, importer
+    from nc.migration.tables import BY_NAME
+    seed_local()
+    server_db.execute("INSERT INTO lan_throughput (ts, device_mac, rx_bps, tx_bps) VALUES (?, 'f0:00:00:00:00:01', 5, 5)",
+                      (NOW - 2.5 * 3600,))
+    server_db.commit()
+    rows = exporter.read_batch(BY_NAME["lan_throughput"], 0)
+    with use(server_db):
+        res = importer.import_batch(SRC, "Buero", "lan_throughput", rows)
+    # lokal: -4 h, -3 h, -2 h, -1 h; Server ab -2,5 h -> nur -4 h und -3 h kommen dazu
+    assert res == {"imported": 2, "skipped": 2, "last_rowid": res["last_rowid"]}
+    ts = sorted(r["ts"] for r in server_rows(server_db, "SELECT ts FROM lan_throughput"))
+    assert ts[-1] == NOW - 2.5 * 3600 and len(ts) == 3
+
+
+def test_gapfill_cutoff_stays_fixed(nc_db, server_db):
+    """Neue eigene Werte des Servers während des Hochladens verschieben die Grenze nicht."""
+    from nc.migration import importer
+    with use(server_db):
+        importer.import_batch(SRC, "Buero", "ping_history",
+                              [{"_rowid": 1, "ts": NOW - 900, "target": "1.1.1.1", "rtt_ms": 10.0}])
+    server_db.execute("INSERT INTO ping_history (ts, target, rtt_ms) VALUES (?, '1.1.1.1', 9)", (NOW - 100,))
+    server_db.commit()
+    with use(server_db):
+        res = importer.import_batch(SRC, "Buero", "ping_history",
+                                    [{"_rowid": 2, "ts": NOW - 50, "target": "1.1.1.1", "rtt_ms": 12.0}])
+    assert res["imported"] == 1   # Server hatte beim ersten Stapel nichts: Grenze bleibt "alles"
+
+
+def test_merge_keeps_server_values(nc_db, server_db):
+    from nc.migration import exporter, importer
+    from nc.migration.tables import BY_NAME
+    seed_local()
+    server_db.execute("""INSERT INTO clients (mac, name, first_seen, last_seen, is_known)
+                         VALUES ('aa:aa:aa:aa:aa:01', 'Drucker Flur', ?, ?, 0)""", (NOW - 3600, NOW))
+    server_db.execute("INSERT INTO device_floor_map (device_mac, floor, source) VALUES ('f0:00:00:00:00:01', 'EG', 'manual')")
+    server_db.commit()
+    cl, fl = exporter.read_batch(BY_NAME["clients"], 0), exporter.read_batch(BY_NAME["device_floor_map"], 0)
+    with use(server_db):
+        importer.import_batch(SRC, "Buero", "clients", cl)
+        importer.import_batch(SRC, "Buero", "device_floor_map", fl)
+    c = server_rows(server_db, "SELECT * FROM clients WHERE mac = 'aa:aa:aa:aa:aa:01'")[0]
+    assert c["name"] == "Drucker Flur"            # Server-Name bleibt
+    assert c["first_seen"] == NOW - 86400         # früheres erstes Sehen
+    assert c["last_seen"] == NOW and c["is_known"] == 1
+    assert server_rows(server_db, "SELECT floor FROM device_floor_map")[0]["floor"] == "EG"
+    assert server_rows(server_db, "SELECT COUNT(*) AS n FROM clients")[0]["n"] == 2
+
+
+def test_import_rejects_bad_rows(nc_db, server_db):
+    from nc.migration import importer
+    rows = [
+        {"_rowid": 1, "ts": NOW, "device_name": "X"},                                    # Pflichtspalten fehlen
+        {"_rowid": 2, "ts": NOW + 86400, "source": "agent", "severity": "info", "category": "system",
+         "message": "Zukunft"},                                                           # Zeit in der Zukunft
+        {"_rowid": 3, "ts": NOW, "source": "agent", "severity": "info", "category": "system",
+         "message": {"kein": "text"}},                                                    # falscher Typ
+        {"_rowid": "4", "ts": NOW, "source": "agent", "severity": "info", "category": "system", "message": "x"},
+        {"_rowid": 5, "ts": NOW, "source": "agent", "severity": "info", "category": "system", "message": "ok",
+         "id": 999, "unbekannt": 1},                                                      # Zusatzspalten ignoriert
+    ]
+    with use(server_db):
+        res = importer.import_batch(SRC, "Buero", "events", rows)
+    assert res["imported"] == 1 and res["skipped"] == 4
+    ev = server_rows(server_db, "SELECT id, message FROM events")
+    assert ev[0]["message"] == "ok" and ev[0]["id"] != 999
+
+
+def test_imported_events_do_not_notify(nc_db, server_db):
+    from nc.core import events
+    from nc.migration import exporter, importer
+    from nc.migration.tables import BY_NAME
+    seed_local()
+    seen = []
+    events.add_listener(seen.append)
+    try:
+        rows = exporter.read_batch(BY_NAME["events"], 0)
+        with use(server_db):
+            importer.import_batch(SRC, "Buero", "events", rows)
+    finally:
+        events._listeners.remove(seen.append) if seen.append in events._listeners else None
+    assert seen == []
+
+
+def test_batches_respect_size_limit(nc_db):
+    from nc.db.conn import tx
+    from nc.migration import exporter
+    from nc.migration.tables import BY_NAME
+    big = '[' + ','.join(['{"hop":1,"ip":"192.168.1.1","rtt_ms":[1,2,3]}'] * 300) + ']'
+    with tx() as c:
+        for i in range(60):
+            c.execute("INSERT INTO traceroutes (ts, device_name, target, trigger, hops_json) "
+                      "VALUES (?, 'Buero', '1.1.1.1', 'anomaly', ?)", (NOW - i, big))
+    batch = exporter.read_batch(BY_NAME["traceroutes"], 0)
+    import json
+    assert 0 < len(batch) < 60 and len(json.dumps(batch)) < 512 * 1024
+
+
+# ------------------------------------------------------------------ Server-API
+
+def _batch(rows, table="measurements"):
+    return {"source": SRC, "source_name": "Buero", "table": table, "rows": rows}
+
+
+def test_api_requires_server_module(stage_local, clients):
+    _, local = clients
+    r = local.get("/api/v2/migration/history", params={"source": SRC})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "server_module_required"
+
+
+def test_api_checks_agent_token(clients):
+    from nc.settings import store
+    remote, _ = clients
+    store.update({"agent_token": "geheim"})
+    assert remote.get("/api/v2/migration/history", params={"source": SRC}).status_code == 401
+    r = remote.get("/api/v2/migration/history", params={"source": SRC}, headers={"X-Agent-Token": "geheim"})
+    assert r.status_code == 200 and r.json()["tables"] == {}
+
+
+def test_api_batch_and_finish(clients):
+    remote, _ = clients
+    row = {"_rowid": 1, "ts": NOW - 10, "device_name": "Buero", "floor": "EG", "target_label": "Gateway",
+           "target_ip": "192.168.1.1", "sent_count": 4, "received_count": 4, "loss_percent": 0}
+    r = remote.post("/api/v2/migration/history/batch", json=_batch([row]))
+    assert r.status_code == 200 and r.json() == {"imported": 1, "skipped": 0, "last_rowid": 1}
+    st = remote.get("/api/v2/migration/history", params={"source": SRC}).json()
+    assert st["tables"]["measurements"]["last_rowid"] == 1
+    r = remote.post("/api/v2/migration/history/finish", json={"source": SRC, "source_name": "Buero"})
+    assert r.status_code == 200 and r.json()["finished_ts"]
+    imports = remote.get("/api/v2/migration/imports").json()
+    assert imports[0]["source_name"] == "Buero"
+
+
+def test_api_rejects_unknown_table_and_bad_source(clients):
+    remote, _ = clients
+    assert remote.post("/api/v2/migration/history/batch", json=_batch([], table="settings")).status_code == 422
+    bad = dict(_batch([]), source="../etc")
+    assert remote.post("/api/v2/migration/history/batch", json=bad).status_code == 422
+    many = _batch([{"_rowid": i} for i in range(1, 502)])
+    assert remote.post("/api/v2/migration/history/batch", json=many).status_code == 422

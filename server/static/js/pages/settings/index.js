@@ -18,6 +18,7 @@ import { admin, getPassword, setPassword } from './admin-api.js';
 import { createForm, pairLabel } from './form.js';
 import { createField, createWatchEditor } from './fields.js';
 import { SECTIONS, PLACEMENT, SUBGROUPS, CARD_TEXT } from './layout.js';
+import { createRoleCard } from './role-card.js';
 import { createFloorsCard, createPasswordCard, createProgramCard, createBackupCard, createLoopsCard, createThemePicker } from './cards.js';
 
 const CSS_ID = 'pg-settings-css';
@@ -168,6 +169,7 @@ function build(ctx, schema, values, status) {
     if (group === ':program') return createProgramCard({ admin });
     if (group === ':backup') return createBackupCard({ admin, form, onImported: () => start(ctx, { discardDraft: true }) });
     if (group === ':loops') return createLoopsCard({ admin });
+    if (group === ':role') { const c = createRoleCard({ admin }); teardown.push(() => c.dispose()); return c; }
     const specs = byGroup.get(group);
     if (!specs || !specs.length) return null;
     return settingsCard(group, specs);

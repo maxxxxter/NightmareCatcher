@@ -5,7 +5,7 @@
 
 export const SECTIONS = [
   { id: 'allgemein', title: 'Allgemein', cards: ['general'] },
-  { id: 'server', title: 'Server-Modul', cards: ['server'] },
+  { id: 'server', title: 'Server-Modul', cards: ['server', ':role'] },
   { id: 'unifi', title: 'UniFi', cards: ['unifi'] },
   { id: 'ueberwachung', title: 'Überwachung', cards: ['monitor'] },
   { id: 'messung', title: 'Messung und Schwellwerte', cards: ['local', 'agents', 'ping', 'watch', 'wifi', 'lan', 'gateway'] },

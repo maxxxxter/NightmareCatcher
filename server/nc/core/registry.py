@@ -45,6 +45,7 @@ class LoopInfo:
     last_error: Optional[str] = None
     last_error_ts: Optional[float] = None
     started_ts: Optional[float] = None
+    paused: bool = False
 
 
 @dataclass
@@ -90,14 +91,74 @@ def register_shutdown(fn: HookFn) -> HookFn:
     return fn
 
 
+# Torwächter für Loops (P14, Rollenwechsel): liefert False, solange ein Loop ruhen
+# soll (z. B. UniFi-Abfrage, wenn dieser PC Agent eines anderen Servers ist).
+LoopGate = Callable[[str], bool]
+_gate: Optional[LoopGate] = None
+GATE_CHECK_S = 2.0
+
+
+def set_loop_gate(fn: Optional[LoopGate]) -> None:
+    global _gate
+    _gate = fn
+
+
+def _allowed(name: str) -> bool:
+    gate = _gate
+    if gate is None:
+        return True
+    try:
+        return bool(gate(name))
+    except Exception:  # noqa: BLE001 - im Zweifel laufen lassen
+        log.exception("Torwächter für Loop '%s' fehlgeschlagen", name)
+        return True
+
+
+async def _run_gated(info: LoopInfo) -> None:
+    """Führt den Loop aus und bricht ihn ab, sobald der Torwächter ihn ruhen lässt.
+    Endet normal (ohne Fehler), wenn er wegen des Torwächters abgebrochen wurde."""
+    task = asyncio.ensure_future(info.fn())
+    try:
+        while not task.done():
+            done, _ = await asyncio.wait({task}, timeout=GATE_CHECK_S)
+            if done:
+                break
+            if not _allowed(info.name):
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                return
+        await task
+    finally:
+        if not task.done():
+            task.cancel()
+
+
 async def supervise(info: LoopInfo, min_backoff: float = 5.0, max_backoff: float = 300.0) -> None:
-    """Startet den Loop und startet ihn nach Absturz oder unerwartetem Ende neu."""
+    """Startet den Loop und startet ihn nach Absturz oder unerwartetem Ende neu.
+    Lässt der Torwächter (:func:`set_loop_gate`) den Loop ruhen, wird er beendet
+    und erst wieder gestartet, wenn er erneut laufen darf."""
     backoff = min_backoff
     while True:
+        if not _allowed(info.name):
+            if not info.paused:
+                log.info("Loop '%s' ruht (Rolle dieser Instanz)", info.name)
+            info.paused, info.running = True, False
+            await asyncio.sleep(GATE_CHECK_S)
+            continue
+        if info.paused:
+            log.info("Loop '%s' läuft wieder", info.name)
+            info.paused = False
+            backoff = min_backoff
         info.running = True
         info.started_ts = time.time()
         try:
-            await info.fn()
+            await _run_gated(info)
+            if not _allowed(info.name):
+                info.running = False
+                continue
             log.warning("Loop '%s' hat sich beendet - Neustart in %.0f s", info.name, backoff)
             info.last_error = "Loop unerwartet beendet"
         except asyncio.CancelledError:
@@ -119,7 +180,7 @@ async def supervise(info: LoopInfo, min_backoff: float = 5.0, max_backoff: float
 
 def loop_status() -> list[dict]:
     return [
-        {"name": i.name, "module": i.module, "running": i.running, "restarts": i.restarts,
+        {"name": i.name, "module": i.module, "running": i.running, "paused": i.paused, "restarts": i.restarts,
          "last_error": i.last_error, "last_error_ts": i.last_error_ts}
         for i in REGISTRY.loops.values()
     ]

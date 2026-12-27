@@ -1,0 +1,63 @@
+"""Lokale Seite des Rollenwechsels: Historie in Stapeln aus der eigenen Datenbank lesen.
+
+Gelesen wird je Tabelle in aufsteigender ``rowid``-Reihenfolge ab einer Startmarke.
+Der Server merkt sich die höchste übernommene ``rowid`` je Quell-PC und Tabelle;
+der Upload fragt sie vorher ab und macht dort weiter (wiederaufnehmbar, ein
+wiederholter Stapel wird nicht doppelt übernommen).
+"""
+from __future__ import annotations
+
+import json
+from typing import Optional
+
+from nc.db.conn import query
+from nc.migration.tables import MAX_BATCH_ROWS, TARGET_BATCH_BYTES, TableSpec
+
+
+def _event_keys(incident_id: int) -> list[list]:
+    rows = query(
+        """SELECT e.ts, e.source, e.category, e.message, e.device_name
+           FROM incident_events ie JOIN events e ON e.id = ie.event_id
+           WHERE ie.incident_id = ? ORDER BY e.ts""", (incident_id,))
+    return [[r["ts"], r["source"], r["category"], r["message"], r["device_name"]] for r in rows]
+
+
+def count_between(spec: TableSpec, after_rowid: int, upto_rowid: int) -> int:
+    """Zeilen mit after_rowid < rowid <= upto_rowid."""
+    if upto_rowid <= after_rowid:
+        return 0
+    r = query(f"SELECT COUNT(*) AS n FROM {spec.name} WHERE rowid > ? AND rowid <= ?",
+              (int(after_rowid), int(upto_rowid)))
+    return int(r[0]["n"]) if r else 0
+
+
+def max_rowid(spec: TableSpec) -> int:
+    r = query(f"SELECT COALESCE(MAX(rowid), 0) AS m FROM {spec.name}")
+    return int(r[0]["m"]) if r else 0
+
+
+def read_batch(spec: TableSpec, after_rowid: int, limit: int = MAX_BATCH_ROWS,
+               max_bytes: int = TARGET_BATCH_BYTES, upto_rowid: Optional[int] = None) -> list[dict]:
+    """Nächster Stapel nach ``after_rowid`` (höchstens ``limit`` Zeilen, ungefähr
+    ``max_bytes`` JSON). ``upto_rowid``: nur bis zu dieser rowid (Stand beim Start).
+    Jede Zeile trägt ``_rowid``; Störungsfälle zusätzlich ``_events`` (Schlüssel der
+    verknüpften Ereignisse)."""
+    cols = ", ".join(spec.columns)
+    sql = f"SELECT rowid AS _rowid, {cols} FROM {spec.name} WHERE rowid > ?"
+    params: list = [int(after_rowid)]
+    if upto_rowid is not None:
+        sql += " AND rowid <= ?"
+        params.append(int(upto_rowid))
+    sql += " ORDER BY rowid LIMIT ?"
+    params.append(int(limit))
+    out: list[dict] = []
+    size = 0
+    for r in query(sql, tuple(params)):
+        row = {k: r[k] for k in r.keys()}
+        if spec.name == "incidents":
+            row["_events"] = _event_keys(row["_rowid"])
+        size += len(json.dumps(row, ensure_ascii=False, default=str))
+        if out and size > max_bytes:
+            break
+        out.append(row)
+    return out
