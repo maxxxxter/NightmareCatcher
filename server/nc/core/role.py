@@ -182,9 +182,11 @@ def switch_to_agent(url: str, agent_token: str = "", server_name: Optional[str] 
                         "upload_progress": None, "upload_attempts": 0,
                         # Stand wird beim ersten Versuch festgehalten, wenn die Erzeuger ruhen.
                         "upload_upto": None})
-    if not (same_server and was_agent):
-        # Neue Upload-Sitzung: ein noch laufender Versuch zum alten Ziel bricht ab und
-        # schreibt seinen Zustand nicht mehr (nc.migration.uploader.attempt).
+    same_token = (prev.get("upstream_token") or "") == token
+    if not (same_server and same_token and was_agent):
+        # Neue Upload-Sitzung (anderes Ziel oder anderes Token): ein noch laufender Versuch
+        # mit den alten Zugangsdaten bricht ab und schreibt seinen Zustand nicht mehr
+        # (nc.migration.uploader.attempt), z. B. kein "failed" aus einer 401 des alten Tokens.
         changes["upload_session"] = uuid.uuid4().hex
     _save(changes)
     from nc.core.events import emit

@@ -503,3 +503,29 @@ def test_local_core_stops_writing_after_switch(local_pc):
     finally:
         lm.reset()
     assert role.producers_quiet() is True
+
+
+def test_token_change_starts_new_upload_session(local_pc, server_db, monkeypatch):  # noqa: F811
+    """Neues Token während eines laufenden Versuchs: Die 401 des alten Tokens darf den
+    neuen Zustand nicht auf "failed" setzen."""
+    from nc.core import role
+    from nc.migration import uploader
+    from nc.migration.uploader import UploadError
+    monkeypatch.setattr(uploader, "source_identity", lambda: (SRC, "Buero"))
+    seed_local()
+    role.switch_to_agent("192.168.1.10:8000", "alt")
+    session = role.get("upload_session")
+
+    class OldToken(BridgeTransport):
+        def status(self, source):
+            role.switch_to_agent("192.168.1.10:8000", "neu")   # Nutzer korrigiert das Token
+            raise UploadError("Agent-Token abgelehnt", permanent=True)
+    monkeypatch.setattr(uploader, "HttpTransport", lambda url, token: OldToken(server_db))
+    assert uploader.attempt() is False
+    assert role.get("upload_session") != session
+    st = role.state()
+    assert st["upload"]["state"] == "pending" and st["upload"]["error"] is None
+    # Gleiches Ziel, gleiches Token: Sitzung bleibt
+    s2 = role.get("upload_session")
+    role.switch_to_agent("192.168.1.10:8000", "neu")
+    assert role.get("upload_session") == s2
