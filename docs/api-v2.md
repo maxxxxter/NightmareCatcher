@@ -129,8 +129,10 @@ braucht eine schreibende Anfrage einen passenden `Origin`-Header oder
 
 - Seit 2.1 nur mit Server-Modul (Funktion `agents`), sonst **409**
   `{"detail": {"code": "server_module_required", "feature": "agents", "message": …}}`.
-- Das Token ist nur wirksam, wenn die Einstellung `agent_token` gesetzt ist. Ohne Token bleiben die
-  Agent-Endpunkte offen (abwärtskompatibel zu v1.x-Agenten). Abschalten: Token mit
+- Angenommen werden das gemeinsame Token aus der Einstellung `agent_token` **und** die
+  eigenen Tokens gekoppelter Agenten (2.1, P13, siehe 5.10). Offen (abwärtskompatibel zu
+  v1.x-Agenten) bleiben die Agent-Endpunkte nur, solange es **weder** ein gemeinsames
+  Token **noch** einen gekoppelten Agenten gibt. Gemeinsames Token abschalten: Token mit
   `PUT /api/v2/admin/settings` und `{"_clear": ["agent_token"]}` leeren (ein leerer
   String behält das Token, siehe 5.3).
 - Der Agent schickt das Token als `X-Agent-Token: <token>` **oder**
@@ -140,7 +142,8 @@ braucht eine schreibende Anfrage einen passenden `Origin`-Header oder
   Ein fehlendes Token (alter Agent) zählt nicht als Fehlversuch. Der Agent behält
   Meldungen bei 401/403/429 im Zwischenspeicher.
 - Geschützt: `POST /api/report`, `GET /api/v2/agent/commands`,
-  `POST /api/v2/agent/commands/{command_id}/result`, `POST /api/v2/traceroute`.
+  `POST /api/v2/agent/commands/{command_id}/result`, `POST /api/v2/traceroute`,
+  `GET /api/v2/agent/config` (P13).
 
 ### Offen
 
@@ -283,6 +286,13 @@ Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert. Die v1-Aliase
 | POST | `/api/v2/notify/test` | Admin | P5 | `ResultOut` |
 | POST | `/api/v2/notify/mqtt/publish` | Admin | P5 | `ResultOut` |
 | GET | `/api/v2/local/status` | offen | P12 | `LocalStatusOut`, siehe 5.9 |
+| GET | `/api/v2/admin/pairing` | Admin | P13 | `PairingStateOut`, siehe 5.10 |
+| POST | `/api/v2/admin/pairing/code` | Admin + Server-Modul | P13 | `PairingStateOut` |
+| DELETE | `/api/v2/admin/pairing/code` | Admin | P13 | `PairingStateOut` |
+| DELETE | `/api/v2/admin/pairing/agents/{id}` | Admin | P13 | `{success, message}` |
+| GET | `/api/v2/pairing/info` | offen, Server-Modul | P13 | `PairingInfoOut` |
+| POST | `/api/v2/pairing/claim` | offen, Server-Modul, Ratenbremse | P13 | `ClaimOut` |
+| GET | `/api/v2/agent/config` | Agent | P13 | `AgentConfigOut` |
 
 Ein Paket füllt einen Endpunkt, indem es ihn in seiner eigenen Router-Datei mit
 **derselben Methode und demselben Pfad** anlegt und das Modell aus `models.py` als
@@ -1001,6 +1011,88 @@ ab. Ein- und ausschalten: `local_measure_enabled` (Standard an). Schwellen aus d
 Desktop-Apps) oder `no_adapter`. `log`: die letzten 50 Protokollzeilen.
 
 ---
+
+### 5.10 Kopplung von Agenten (P13, Konzept 2.1 Regel 3)
+
+Modelle in `server/nc/api/pairing.py`, Logik in `server/nc/core/pairing.py`,
+mDNS in `server/nc/collectors/mdns.py`, Agent-Seite in `agent/pairing.py`.
+Nur mit eingeschaltetem Server-Modul; sonst **409** `server_module_required`.
+
+**Ablauf**
+
+1. Am Server: `POST /api/v2/admin/pairing/code` erzeugt einen **6-stelligen Code**.
+   Er gilt **10 Minuten** für **genau eine** Kopplung und liegt nur im Speicher. Ein neuer
+   Code ersetzt den alten.
+2. Der Agent findet den Server per **mDNS** (`_nightmarecatcher._tcp.local.`, TXT
+   `app=NightmareCatcher`, `version`, `pairing_api=1`, `name`, `path=/`) oder über die
+   eingegebene Adresse (Standard-Port 8000) und prüft sie mit `GET /api/v2/pairing/info`.
+3. `POST /api/v2/pairing/claim` mit Code, Gerätename und Geräte-ID (P12) liefert das
+   **eigene Agent-Token** (einmalig im Klartext) und die Vorgaben.
+4. Der Agent schickt das Token wie bisher als `X-Agent-Token`. Der Server speichert nur
+   den SHA-256-Hash (Einstellungs-Tabelle, Schlüssel `paired_agents`, kein Teil von
+   Export/Import).
+5. Ein gekoppelter Agent **wertet nicht nach eigenen Regeln aus**: Takt, Pings, Gateway,
+   Internet-Ziele und Schwellen holt er alle 5 Minuten über `GET /api/v2/agent/config`.
+   Lokal bleiben Gerätename, Etage und Etagen-Switch.
+
+**Regeln**
+
+- Ab dem ersten gekoppelten Agenten ist der Empfang nicht mehr offen (siehe Agent-Token).
+- Koppelt ein PC mit derselben Geräte-ID erneut, ersetzt der neue Eintrag den alten
+  (altes Token ungültig). Entfernen am Server macht das Token sofort ungültig.
+- Raten: je Client-Adresse 5 Fehlversuche in 5 Minuten (danach **429**), insgesamt
+  5 falsche Codes je erzeugtem Code (danach ist der Code verbraucht, **410**
+  `pairing_exhausted`).
+
+#### `POST /api/v2/pairing/claim`
+
+```json
+{"code": "482913", "device_name": "NOTEBOOK-OG", "device_id": "nc1-0123456789abcdef01234567",
+ "floor": "1.OG", "agent_version": "2.1.0"}
+```
+
+Antwort **200**:
+
+```json
+{"agent_id": "a1b2c3d4e5f60708", "agent_token": "<43 Zeichen>", "server_name": "SERVER-PC",
+ "version": "2.1.0",
+ "config": {"report_interval_seconds": 10, "ping_count": 8, "gateway": "192.168.1.1",
+            "internet": ["1.1.1.1"], "loss_percent_trigger": 1.0, "jitter_ms_trigger": 10.0,
+            "traceroute_on_anomaly": true}}
+```
+
+Fehler: **401** `pairing_invalid` (Code falsch), **410** `pairing_expired` |
+`pairing_none` (kein Code offen) | `pairing_exhausted`, **429** Ratenbremse;
+`detail` = `{"code": …, "message": …}`.
+
+#### `GET /api/v2/pairing/info`
+
+`{"app": "NightmareCatcher", "version": "2.1.0", "server_name": "SERVER-PC", "pairing_api": 1, "pairing_open": true}`
+
+#### `GET /api/v2/agent/config` (Agent-Token)
+
+Wie `config` oben. Quellen: `agent_report_interval_seconds`, `agent_ping_count`,
+`ping_target_local`, `ping_target_internet` (+ `local_internet_extra`),
+`loss_percent_warn`, `jitter_ms_warn`, `traceroute_auto`.
+
+#### `GET /api/v2/admin/pairing`
+
+```json
+{"server_name": "SERVER-PC", "stage": "server",
+ "pairing": {"code": "482913", "expires_at": 1766800600.0, "ttl_seconds": 540},
+ "agents": [{"id": "a1b2c3d4e5f60708", "device_name": "NOTEBOOK-OG", "device_id": "nc1-…",
+             "floor": "1.OG", "paired_at": 1766800000.0, "last_seen": 1766800300.0,
+             "agent_version": "2.1.0"}],
+ "urls": ["http://192.168.1.78:8000"],
+ "mdns": {"enabled": true, "active": true, "available": true, "detail": "…"},
+ "shared_token_set": false, "open_without_token": false}
+```
+
+`pairing.code` ist `null`, wenn kein Code offen ist. `last_seen` wird höchstens
+einmal je Minute in die Datenbank geschrieben.
+
+Einstellungen (Gruppe „Agenten“): `agent_mdns_enabled` (Standard an),
+`agent_report_interval_seconds` (10), `agent_ping_count` (8).
 
 ### 5.9 Ausbaustufe (P11, `GET /api/v2/meta/capabilities`)
 
