@@ -46,6 +46,11 @@ def _loopback_socket(host: str, port: int):
     if host in ("0.0.0.0", "127.0.0.1", "localhost"):
         return None
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if os.name != "nt":
+        # Wie uvicorns eigener Socket: nach dem Neubinden blockieren Verbindungen in
+        # TIME_WAIT sonst den Port. (Windows bindet trotz TIME_WAIT; dort würde
+        # SO_REUSEADDR fremden Prozessen das Mitbinden erlauben.)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         sock.bind(("127.0.0.1", port))
         sock.listen(2048)

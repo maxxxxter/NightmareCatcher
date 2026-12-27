@@ -96,7 +96,17 @@ def test_specific_lan_host_keeps_loopback(tmp_path):
         assert _reachable("127.0.0.1", port), (tmp_path / "server.log").read_text()
         caps = httpx.get(f"http://127.0.0.1:{port}/api/v2/meta/capabilities", trust_env=False).json()
         assert caps["stage"] == "server" and caps["bind"]["host"] == LAN_IP and caps["restart_required"] is False
-        assert proc.poll() is None
+        # Zurückschalten über eine offene Keepalive-Verbindung (Codex-Review: TIME_WAIT
+        # auf dem zusätzlichen Loopback-Socket darf das Neubinden nicht verhindern)
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False, headers=headers) as keep:
+            assert keep.get("/api/v2/overview").status_code == 200
+            assert keep.put("/api/v2/admin/settings", json={"server_module_enabled": False}).status_code == 200
+            assert _wait(lambda: not _reachable(LAN_IP, port)), (tmp_path / "server.log").read_text()
+        time.sleep(1.0)
+        assert proc.poll() is None, (tmp_path / "server.log").read_text()
+        assert _wait(lambda: _reachable("127.0.0.1", port)), (tmp_path / "server.log").read_text()
+        caps = httpx.get(f"http://127.0.0.1:{port}/api/v2/meta/capabilities", trust_env=False).json()
+        assert caps["stage"] == "local" and caps["bind"]["host"] == "127.0.0.1"
     finally:
         proc.terminate()
         proc.wait(timeout=10)
