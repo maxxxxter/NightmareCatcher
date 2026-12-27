@@ -453,3 +453,20 @@ def test_oversized_single_row_advances_cursor(nc_db, server_db):
     with use(server_db):
         res = importer.import_batch(SRC, "Buero", "traceroutes", batch)
     assert res == {"imported": 1, "skipped": 1, "last_rowid": 2}
+
+
+def test_unlimited_cutoff_becomes_finite_after_finish(nc_db, server_db):
+    """Server hatte beim ersten Upload noch nichts: nach dem Abschluss ist er zuständig,
+    spätere Uploads überlappen seine eigene Kurve nicht."""
+    from nc.migration import importer
+    with use(server_db):
+        importer.import_batch(SRC, "Buero", "wan_context", [{"_rowid": 1, "ts": NOW - 900, "source": "unifi_gateway"}])
+        importer.finish(SRC, "Buero")
+    import time as _t
+    later = _t.time() + 1
+    server_db.execute("INSERT INTO wan_context (ts, source) VALUES (?, 'unifi_gateway')", (later,))
+    server_db.commit()
+    with use(server_db):
+        res = importer.import_batch(SRC, "Buero", "wan_context",
+                                    [{"_rowid": 2, "ts": later + 0.5, "source": "unifi_gateway"}])
+    assert res["imported"] == 0

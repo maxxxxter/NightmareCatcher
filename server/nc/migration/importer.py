@@ -242,8 +242,22 @@ def finish(source_id: str, source_name: str) -> dict:
             c.execute("INSERT OR IGNORE INTO history_import_sources (source_id, source_name, started_ts, cutoffs_json) "
                       "VALUES (?, ?, ?, '{}')", (source_id, source_name, time.time()))
     first = st["finished_ts"] is None
+    now = time.time()
     with tx() as c:
-        c.execute("UPDATE history_import_sources SET finished_ts = ? WHERE source_id = ?", (time.time(), source_id))
+        # Lückenfüller ohne Grenze (Server hatte beim ersten Stapel noch nichts): ab jetzt
+        # ist der Server für diese Zeitreihen zuständig. Spätere Uploads desselben PCs
+        # (z. B. nach einer Zeit mit eigener Auswertung) füllen nur noch die Zeit davor.
+        src = c.execute("SELECT cutoffs_json FROM history_import_sources WHERE source_id = ?",
+                        (source_id,)).fetchone()
+        try:
+            cutoffs = json.loads(src["cutoffs_json"] or "{}") if src else {}
+        except ValueError:
+            cutoffs = {}
+        for spec in BY_NAME.values():
+            if spec.mode == "gapfill" and cutoffs.get(spec.name) is None:
+                cutoffs[spec.name] = now
+        c.execute("UPDATE history_import_sources SET finished_ts = ?, cutoffs_json = ? WHERE source_id = ?",
+                  (now, json.dumps(cutoffs), source_id))
     if first:
         total = sum(t["imported"] for t in st["tables"].values())
         from nc.core.events import emit
