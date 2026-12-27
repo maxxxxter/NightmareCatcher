@@ -802,3 +802,20 @@ def test_imported_recent_event_does_not_change_live_states(nc_db, server_db):
         assert "Paketverlust 80 %" not in compute_health_summary()["reasons"]
         hh = home_health.compute(now)
         assert hh["level"] == before[1] and "Paketverlust 80 %" not in " ".join(hh["reasons"])
+
+
+def test_dedupe_lookups_use_an_index(nc_db, server_db):
+    """Jeder Schlüssel-Abgleich des Importers findet einen Index (kein Durchsuchen der Tabelle)."""
+    from nc.migration import importer
+    from nc.migration.tables import TABLES
+    for spec in TABLES:
+        if spec.mode == "merge":
+            continue
+        row = {k: 1 for k in spec.key}
+        where, params = importer._where_key(spec, row)
+        plan = " ".join(str(tuple(r)) for r in server_db.execute(
+            f"EXPLAIN QUERY PLAN SELECT 1 FROM {spec.name} WHERE {where} LIMIT 1", params))
+        assert "USING" in plan and "INDEX" in plan, (spec.name, plan)
+    plan = " ".join(str(tuple(r)) for r in server_db.execute(
+        "EXPLAIN QUERY PLAN SELECT 1 FROM measurements WHERE device_name = 'a' AND target_label = 'b' AND ts = 1"))
+    assert "idx_measurements_key" in plan

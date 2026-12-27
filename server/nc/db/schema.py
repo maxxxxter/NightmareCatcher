@@ -311,6 +311,10 @@ def _m3_v21_role_change(conn: sqlite3.Connection) -> None:
     for tbl in ("events", "measurements", "lan_throughput", "wan_context"):
         if "imported" not in _columns(conn, tbl):
             conn.execute(f"ALTER TABLE {tbl} ADD COLUMN imported INTEGER NOT NULL DEFAULT 0")
+    # Schlüssel-Abgleich beim Übernehmen (Messungen: Gerät + Ziel + Zeit; ohne ts im Index
+    # würde jede Zeile alle Messungen dieses Paars durchsuchen).
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_measurements_key ON measurements(device_name, target_label, ts)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_incidents_opened ON incidents(opened_ts)")
 
 
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
