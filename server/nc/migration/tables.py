@@ -99,5 +99,6 @@ REQUIRED: dict[str, tuple[str, ...]] = {
 
 # Je Stapel höchstens so viele Zeilen (Server lehnt mehr ab) ...
 MAX_BATCH_ROWS = 500
-# ... und ungefähr so viele Bytes JSON (Grenze des Servers: 512 KB je Anfrage).
+# ... und höchstens so viele Bytes JSON (UTF-8, ohne Hülle; Grenze des Servers: 512 KB je
+# Anfrage, die Hülle mit Quelle und Tabelle ist klein).
 TARGET_BATCH_BYTES = 300 * 1024

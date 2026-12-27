@@ -78,8 +78,16 @@ def read_batch(spec: TableSpec, after_rowid: int, limit: int = MAX_BATCH_ROWS,
         row = {k: r[k] for k in r.keys()}
         if spec.name == "incidents":
             row["_events"] = _event_keys(row["_rowid"])
-        size += len(json.dumps(row, ensure_ascii=False, default=str))
-        if out and size > max_bytes:
+        # UTF-8-Bytes zählen (so geht es übers Netz), nicht Zeichen.
+        n = len(json.dumps(row, ensure_ascii=False, default=str).encode("utf-8")) + 2
+        if n > max_bytes:
+            # Eine einzelne Zeile über dem Budget (Server-Grenze 512 KB je Anfrage): nur die
+            # rowid schicken. Der Server überspringt sie als unvollständig, die Marke rückt
+            # trotzdem weiter, statt bei jedem Versuch am selben Stapel zu scheitern.
+            row = {"_rowid": row["_rowid"]}
+            n = 20
+        if out and size + n > max_bytes:
             break
+        size += n
         out.append(row)
     return out

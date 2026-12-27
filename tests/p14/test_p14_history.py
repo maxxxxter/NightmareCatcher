@@ -419,3 +419,37 @@ def test_restart_does_not_duplicate_gapfill_rows(nc_db, server_db):
         res = importer.import_batch(SRC, "Buero", "ping_history", [row], restart=True)
     assert res["imported"] == 0
     assert server_rows(server_db, "SELECT COUNT(*) AS n FROM ping_history")[0]["n"] == 1
+
+
+def test_batch_budget_counts_utf8_bytes(nc_db):
+    """Nicht-ASCII-Text: das Budget zählt Bytes, sonst würde der Stapel über 512 KB groß."""
+    import json
+
+    from nc.db.conn import tx
+    from nc.migration import exporter
+    from nc.migration.tables import BY_NAME, TARGET_BATCH_BYTES
+    msg = "网络故障" * 450   # 1800 CJK-Zeichen, ca. 5,4 KB UTF-8
+    with tx() as c:
+        for i in range(200):
+            c.execute("INSERT INTO events (ts, source, severity, category, message) VALUES (?, 'agent', 'info', "
+                      "'system', ?)", (NOW - i, msg))
+    batch = exporter.read_batch(BY_NAME["events"], 0)
+    body = json.dumps({"source": SRC, "source_name": "Buero", "table": "events", "rows": batch},
+                      ensure_ascii=False).encode("utf-8")
+    assert 0 < len(batch) < 200 and len(body) <= TARGET_BATCH_BYTES + 1024
+
+
+def test_oversized_single_row_advances_cursor(nc_db, server_db):
+    from nc.db.conn import tx
+    from nc.migration import exporter, importer
+    from nc.migration.tables import BY_NAME
+    with tx() as c:
+        c.execute("INSERT INTO traceroutes (ts, device_name, target, trigger, hops_json) "
+                  "VALUES (?, 'Buero', '1.1.1.1', 'anomaly', ?)", (NOW - 9, "[" + "1," * 400_000 + "1]"))
+        c.execute("INSERT INTO traceroutes (ts, device_name, target, trigger, hops_json) "
+                  "VALUES (?, 'Buero', '1.1.1.1', 'anomaly', '[]')", (NOW - 8,))
+    batch = exporter.read_batch(BY_NAME["traceroutes"], 0)
+    assert batch[0] == {"_rowid": 1} and batch[1]["_rowid"] == 2
+    with use(server_db):
+        res = importer.import_batch(SRC, "Buero", "traceroutes", batch)
+    assert res == {"imported": 1, "skipped": 1, "last_rowid": 2}
