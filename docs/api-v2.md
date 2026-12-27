@@ -299,8 +299,12 @@ Verhalten:
 - `agent_version` wird angenommen, aber derzeit nicht gespeichert.
 - `device_id` (ab 2.1, optional, ≤ 40 Zeichen): feste Geräte-ID des PCs
   (`nc1-` + 24 Hex, `ncommon.measure.device_id`). Misst der Server denselben PC gerade
-  selbst (5.9), antwortet er `{"status": "duplicate", "commands": []}` und speichert
-  **nichts**; der Agent zeigt dann „Server misst diesen PC“ und holt keine Aufträge ab.
+  selbst (5.9) und deckt `ts` schon ab, antwortet er `{"status": "duplicate", "commands": []}`
+  und speichert **nichts**; der Agent zeigt dann „Server misst diesen PC“ und holt keine
+  Aufträge ab. Aufträge an den Namen dieses Agenten (z. B. ein Marker im Agent-Fenster)
+  arbeitet ab dann die Messung im Server-Prozess ab (bis 10 min nach dem letzten Report).
+  Reports mit `ts` vor dem ersten eigenen Durchlauf (nachgeliefert nach einem
+  Server-Ausfall) werden normal gespeichert.
   Ohne `device_id` (Agenten bis 2.0) gibt es diese Prüfung nicht.
 - Antwort enthält offene Aufträge (siehe Abschnitt 4).
 

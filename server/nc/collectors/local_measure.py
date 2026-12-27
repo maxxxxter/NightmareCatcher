@@ -84,39 +84,78 @@ def _commands(rows: list[dict]) -> list[dict]:
 
 
 class LocalMeasureCore(MeasureCore):
-    """Messkern mit der eigenen Datenbank als Übertragungsweg."""
+    """Messkern mit der eigenen Datenbank als Übertragungsweg.
+
+    Holt Aufträge unter dem eigenen Gerätenamen und unter den Namen separater
+    Agenten auf demselben PC ab (:func:`register_alias`), damit z. B. ein Marker im
+    Agent-Fenster weiter eine Traceroute auslöst, obwohl der Agent selbst keine
+    Aufträge mehr abholt."""
 
     delivered_word = "gespeichert"
 
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.covered_since: Optional[float] = None   # Messbeginn des ersten gespeicherten Durchlaufs
+        self._cmd_owner: dict[int, str] = {}         # Auftrags-ID -> Gerätename, unter dem er angelegt war
+
+    def _names(self) -> list[str]:
+        own = self.a["device_name"]
+        return [own] + [n for n in aliases() if n != own]
+
+    def _pick(self) -> list[dict]:
+        cmds: list[dict] = []
+        for name in self._names():
+            for row in repo_agent_commands.pick_pending(name):
+                self._cmd_owner[row["id"]] = name
+                cmds.append(row)
+        if len(self._cmd_owner) > 1000:
+            for cid in list(self._cmd_owner)[:500]:
+                self._cmd_owner.pop(cid, None)
+        return _commands(cmds)
+
     def submit_report(self, payload: dict) -> Optional[list[dict]]:
+        if self.stop_event.is_set():
+            return None  # nach dem Stopp nichts mehr speichern
         try:
-            return _commands(store_report(ReportIn.model_validate(payload)))
+            store_report(ReportIn.model_validate(payload), pick_commands=False)
         except Exception as e:  # noqa: BLE001 - DB gesperrt o. Ä.: Durchlauf gilt als nicht abgeliefert
             self.log(f"[{self._now()}] Messung konnte nicht gespeichert werden: {e}")
             return None
+        if self.covered_since is None:
+            self.covered_since = float(payload["ts"])
+        return self._pick()
 
     def submit_traceroute(self, payload: dict) -> tuple[bool, Optional[int]]:
+        cid = payload.get("command_id")
+        owner = self._cmd_owner.get(cid) if cid is not None else None
         try:
-            return True, store_traceroute(TracerouteIn.model_validate(payload))
+            tr_id = store_traceroute(TracerouteIn.model_validate(payload))
         except Exception as e:  # noqa: BLE001
             self.log(f"[{self._now()}] Traceroute konnte nicht gespeichert werden: {e}")
             return False, None
+        if owner and owner != self.a["device_name"]:
+            repo_agent_commands.complete(cid, owner, {"traceroute_id": tr_id})
+        return True, tr_id
 
     def post_result(self, command_id: int, result: dict) -> bool:
         try:
-            return repo_agent_commands.complete(command_id, self.a["device_name"], result)
+            return repo_agent_commands.complete(command_id, self._cmd_owner.get(command_id, self.a["device_name"]),
+                                                result)
         except Exception:  # noqa: BLE001
             return False
 
     def fetch_commands(self) -> list[dict]:
-        return _commands(repo_agent_commands.pick_pending(self.a["device_name"]))
+        return [] if self.stop_event.is_set() else self._pick()
 
 
 # ----------------------------------------------------------------- Zustand
 
+ALIAS_TTL_S = 600   # Name eines separaten Agenten gilt so lange nach seinem letzten Report
+
 _lock = threading.Lock()
 _core: Optional[LocalMeasureCore] = None
 _started_ts: Optional[float] = None
+_aliases: dict[str, float] = {}
 _log_lines: collections.deque = collections.deque(maxlen=LOG_LINES)
 
 
@@ -129,12 +168,30 @@ def current() -> Optional[LocalMeasureCore]:
     return _core
 
 
-def owns_device(device_id: Optional[str]) -> bool:
-    """Misst der Server den PC mit dieser Geräte-ID gerade selbst?
+def register_alias(name: str) -> None:
+    """Ein separater Agent auf diesem PC meldet sich unter ``name``: Aufträge an diesen
+    Namen arbeitet ab jetzt die eigene Messung ab."""
+    with _lock:
+        _aliases[name] = time.time()
+
+
+def aliases() -> list[str]:
+    now = time.time()
+    with _lock:
+        for n in [n for n, ts in _aliases.items() if now - ts > ALIAS_TTL_S]:
+            _aliases.pop(n, None)
+        return list(_aliases)
+
+
+def owns_device(device_id: Optional[str], ts: Optional[float] = None) -> bool:
+    """Misst der Server den PC mit dieser Geräte-ID gerade selbst (und, mit ``ts``,
+    auch schon zu diesem Zeitpunkt)?
 
     Nur, solange die eigene Messung eingeschaltet ist und tatsächlich läuft: hängt
     sie (kein Durchlauf seit drei Intervallen), werden Agenten-Meldungen wieder
-    angenommen, damit der PC nicht aus der Statistik fällt."""
+    angenommen, damit der PC nicht aus der Statistik fällt. Meldungen aus der Zeit
+    vor dem ersten eigenen Durchlauf (z. B. nachgelieferte Meldungen aus einem
+    Server-Ausfall) gelten nie als doppelt."""
     core = _core
     if core is None or not device_id or device_id != core.device_id:
         return False
@@ -145,7 +202,13 @@ def owns_device(device_id: Optional[str]) -> bool:
         return False
     last = core.status.get("last_cycle_ts") or _started_ts or 0
     stale_after = max(OWN_STALE_MIN_S, OWN_STALE_FACTOR * core.interval())
-    return time.time() - last <= stale_after
+    if time.time() - last > stale_after:
+        return False
+    if ts is not None:
+        covered = core.covered_since
+        if covered is None or ts < covered - core.interval():
+            return False
+    return True
 
 
 def status() -> dict:
@@ -190,11 +253,6 @@ def _stop_core_sync() -> None:
         core._set_status(running=False)
 
 
-async def _stop_core() -> None:
-    if _core is not None:
-        await asyncio.to_thread(_stop_core_sync)
-
-
 def _ensure_core(cfg: dict) -> LocalMeasureCore:
     global _core, _started_ts
     with _lock:
@@ -212,27 +270,58 @@ def _ensure_core(cfg: dict) -> LocalMeasureCore:
     return core
 
 
+def _run(stop: threading.Event) -> None:
+    """Mess-Schleife in einem eigenen Thread. Endet erst, wenn ``stop`` gesetzt ist,
+    und räumt den Messkern selbst ab: so kann nach dem Ende nichts mehr messen oder
+    speichern, auch wenn der Abbruch mitten in einem Durchlauf kam."""
+    try:
+        while not stop.is_set():
+            try:
+                s = settings.get_all(mask_secrets=False)
+                if not s["local_measure_enabled"]:
+                    if _core is not None:
+                        _stop_core_sync()
+                        _log(f"[{time.strftime('%H:%M:%S')}] Messung an diesem PC ausgeschaltet")
+                    stop.wait(DISABLED_RECHECK_S)
+                    continue
+                core = _ensure_core(build_cfg(s))
+                if stop.is_set():
+                    break
+                started = time.time()
+                core.cycle()
+                core.wait_next(started, core.interval())
+            except Exception as e:  # noqa: BLE001 - ein Fehler darf die Schleife nicht beenden
+                _log(f"[{time.strftime('%H:%M:%S')}] Messdurchlauf fehlgeschlagen: {type(e).__name__}: {e}")
+                stop.wait(DISABLED_RECHECK_S)
+    finally:
+        _stop_core_sync()
+
+
+JOIN_TIMEOUT_S = 30   # Ping-Durchlauf + Traceroute-Wartezeit beim Beenden
+
+
 @register_loop("local_measure")
 async def local_measure_loop() -> None:
+    stop = threading.Event()
+    worker = threading.Thread(target=_run, args=(stop,), name="nc-local-measure", daemon=True)
+    worker.start()
     try:
-        while True:
-            s = settings.get_all(mask_secrets=False)
-            if not s["local_measure_enabled"]:
-                if _core is not None:
-                    await _stop_core()
-                    _log(f"[{time.strftime('%H:%M:%S')}] Messung an diesem PC ausgeschaltet")
-                await asyncio.sleep(DISABLED_RECHECK_S)
-                continue
-            core = await asyncio.to_thread(_ensure_core, build_cfg(s))
-            started = time.time()
-            await asyncio.to_thread(core.cycle)
-            await asyncio.to_thread(core.wait_next, started, core.interval())
+        while worker.is_alive():
+            await asyncio.sleep(1)
+        raise RuntimeError("Mess-Thread unerwartet beendet")
     finally:
-        # Abbruch beim Beenden: wartende Traceroutes verfallen, laufende bekommen bis zu 5 s.
-        _stop_core_sync()
+        # Abbruch beim Beenden: Thread stoppen (weckt auch das Warten) und auf ihn warten,
+        # damit kein Messkern übrig bleibt, der nach dem Aufräumen weiter misst.
+        stop.set()
+        core = _core
+        if core is not None:
+            core.stop()
+        await asyncio.to_thread(worker.join, JOIN_TIMEOUT_S)
 
 
 def reset() -> None:
     """Nur für Tests."""
     _stop_core_sync()
     _log_lines.clear()
+    with _lock:
+        _aliases.clear()

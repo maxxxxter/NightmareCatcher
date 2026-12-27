@@ -41,9 +41,10 @@ def _commands_out(rows: list[dict]) -> list[AgentCommand]:
     return [AgentCommand(id=r["id"], kind=r["kind"], payload=r["payload"], created_ts=r["created_ts"]) for r in rows]
 
 
-def store_report(payload: ReportIn) -> list[dict]:
+def store_report(payload: ReportIn, pick_commands: bool = True) -> list[dict]:
     """Speichert einen Report (Agent per HTTP oder Messung im Server-Prozess) und
-    liefert die offenen Aufträge für dieses Gerät (werden dabei als abgeholt markiert)."""
+    liefert die offenen Aufträge für dieses Gerät (werden dabei als abgeholt markiert).
+    ``pick_commands=False``: Aufträge holt der Aufrufer selbst ab."""
     ts = _ts(payload.ts)
     for m in payload.measurements:
         received = min(m.received, m.sent)
@@ -64,22 +65,26 @@ def store_report(payload: ReportIn) -> list[dict]:
         for e in payload.events:
             emit("agent", e.severity, e.category, e.message, device_name=payload.device_name,
                  floor=payload.floor, detail=e.detail, ts=ts)
-    return repo_agent_commands.pick_pending(payload.device_name)
+    return repo_agent_commands.pick_pending(payload.device_name) if pick_commands else []
 
 
-def _is_own_pc(device_id: Optional[str]) -> bool:
-    """True, wenn der Server diesen PC gerade selbst misst (gleiche feste Geräte-ID)."""
+def _is_own_pc(device_id: Optional[str], ts: Optional[float]) -> bool:
+    """True, wenn der Server diesen PC selbst misst (gleiche feste Geräte-ID) und den
+    Zeitpunkt ``ts`` schon abdeckt (nachgelieferte Meldungen aus einem Ausfall zählen)."""
     if not device_id:
         return False
     from nc.collectors import local_measure  # spät: Collector-Modul hängt an diesem Modul
-    return local_measure.owns_device(device_id)
+    return local_measure.owns_device(device_id, _ts(ts))
 
 
 @router.post("/api/report", response_model=ReportOut, dependencies=[Depends(require_agent)])
 def report(payload: ReportIn) -> ReportOut:
-    if _is_own_pc(payload.device_id):
+    if _is_own_pc(payload.device_id, payload.ts):
         # Separater Agent auf dem Server-PC: die Messung im Server-Prozess gilt, sonst
-        # stünde derselbe PC doppelt in Statistik und Diagnose. Aufträge bekommt nur sie.
+        # stünde derselbe PC doppelt in Statistik und Diagnose. Aufträge an den Namen des
+        # Agenten (z. B. Marker im Agent-Fenster) arbeitet ab jetzt sie ab.
+        from nc.collectors import local_measure
+        local_measure.register_alias(payload.device_name)
         return ReportOut(status="duplicate", commands=[])
     return ReportOut(status="ok", commands=_commands_out(store_report(payload)))
 
@@ -128,7 +133,7 @@ def store_traceroute(payload: TracerouteIn) -> int:
 
 @router.post("/api/v2/traceroute", response_model=TracerouteCreatedOut, dependencies=[Depends(require_agent)])
 def traceroute(payload: TracerouteIn) -> TracerouteCreatedOut:
-    if payload.command_id is None and _is_own_pc(payload.device_id):
+    if payload.command_id is None and _is_own_pc(payload.device_id, payload.ts):
         # Auffälligkeits-Traceroute eines separaten Agenten auf dem Server-PC: die Messung
         # im Server-Prozess verfolgt dieselben Ziele schon selbst. Angenommen, nicht gespeichert.
         return TracerouteCreatedOut(id=0)

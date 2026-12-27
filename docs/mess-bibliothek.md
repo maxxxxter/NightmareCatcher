@@ -93,9 +93,13 @@ VMs, Tests).
 
 Zweck: Läuft auf dem Server-PC zusätzlich ein separater Agent, haben beide dieselbe ID.
 Solange die eigene Messung des Servers läuft, gilt sie; der Server antwortet dem Agenten
-mit `status: "duplicate"` und speichert dessen Werte nicht. Hängt die eigene Messung
-(kein Durchlauf seit drei Intervallen, mindestens 60 s) oder ist sie ausgeschaltet,
-zählt der Agent wieder normal.
+mit `status: "duplicate"` und speichert dessen Werte nicht. Aufträge an den Namen des
+Agenten übernimmt dann die eigene Messung. Hängt die eigene Messung (kein Durchlauf seit
+drei Intervallen, mindestens 60 s) oder ist sie ausgeschaltet, zählt der Agent wieder
+normal. Nachgelieferte Meldungen aus der Zeit vor dem ersten eigenen Durchlauf zählen immer.
+
+Die Messung im Server-Prozess läuft in einem eigenen Thread; beim Beenden wartet der
+Loop auf ihn, ein gestoppter Messkern speichert nichts mehr.
 
 ## Für die Folgepakete
 

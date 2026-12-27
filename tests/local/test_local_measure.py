@@ -34,6 +34,8 @@ def make_core(results=None, wlan=None):
 def install(core):
     from nc.collectors import local_measure as lm
     lm._core, lm._started_ts = core, time.time()
+    core.covered_since = time.time() - 60
+    core.status["last_cycle_ts"] = time.time()
     core._set_status(running=True)
     return core
 
@@ -148,6 +150,34 @@ def test_separate_agent_on_server_pc_is_not_counted_twice(clients):
     assert remote.post("/api/report", json=body).json()["status"] == "ok"
 
 
+def test_buffered_agent_reports_from_before_local_coverage_are_kept(clients):
+    from nc.db import repo_measurements
+    remote, _local = clients
+    install(make_core())
+    old = _report(OWN_ID, "Agent-Ausfall")
+    old["ts"] = time.time() - 3600  # aus dem Zwischenspeicher nachgeliefert
+    assert remote.post("/api/report", json=old).json()["status"] == "ok"
+    assert "Agent-Ausfall" in repo_measurements.devices()
+
+
+def test_commands_for_duplicate_agent_name_go_to_local_core(clients):
+    from nc.db import repo_agent_commands, repo_traceroutes
+    from nc.settings import store
+    remote, _local = clients
+    store.update({"local_device_name": "Server-PC"})
+    core = install(make_core())
+    assert remote.post("/api/report", json=_report(OWN_ID, "Agent-Name")).json()["status"] == "duplicate"
+    cid = repo_agent_commands.create("Agent-Name", "traceroute", {"target": "9.9.9.9", "trigger": "mark"})
+    mid = repo_agent_commands.create("Agent-Name", "measure_now", {})
+    core.cycle()
+    wait_for(lambda: (repo_agent_commands.get(cid) or {}).get("done_ts"))
+    tr_id = repo_agent_commands.get(cid)["result"]["traceroute_id"]
+    assert repo_traceroutes.get(tr_id)["device_name"] == "Server-PC"
+    core.cycle()
+    assert repo_agent_commands.get(mid)["result"]["ok"] is True
+    core.close()
+
+
 def test_agent_counts_again_when_local_measure_is_off_or_stale(clients):
     from nc.collectors import local_measure as lm
     from nc.db import repo_measurements
@@ -215,9 +245,16 @@ def test_loop_measures_restarts_on_settings_change_and_stops(nc_db, monkeypatch)
             if lm.current() is None:
                 break
         assert lm.current() is None
+        store.update({"local_measure_enabled": True})
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if lm.current() is not None:
+                break
+        assert lm.current() is not None
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+        assert lm.current() is None  # Abbruch räumt den Messkern ab, nichts misst weiter
 
     asyncio.run(scenario())
     assert any("ausgeschaltet" in line for line in lm._log_lines)
@@ -227,3 +264,33 @@ def test_loop_is_registered():
     import nc.collectors.local_measure  # noqa: F401
     from nc.core.registry import REGISTRY
     assert "local_measure" in REGISTRY.loops
+
+
+def test_cancel_during_core_creation_leaves_no_running_core(nc_db, monkeypatch):
+    """Codex-Fund: Abbruch, während der Messkern noch entsteht, darf keinen Kern übrig lassen."""
+    import threading
+    from nc.collectors import local_measure as lm
+    gate, entered, made = threading.Event(), threading.Event(), []
+
+    def slow_make(cfg):
+        entered.set()
+        gate.wait(5)
+        core = lm.LocalMeasureCore(cfg, probe.build_targets(cfg), log=lm._log, device_id=OWN_ID,
+                                   measure_fn=_fake_measure(), wlan_fn=lambda: None, mac_fn=None)
+        made.append(core)
+        return core
+    monkeypatch.setattr(lm, "_make_core", slow_make)
+
+    async def scenario():
+        task = asyncio.create_task(lm.local_measure_loop())
+        await asyncio.to_thread(entered.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        gate.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert lm.current() is None
+    assert made and made[0].stop_event.is_set()
+    assert made[0].submit_report({"ts": time.time()}) is None  # gestoppt: speichert nichts mehr
