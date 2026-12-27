@@ -21,7 +21,6 @@ import os
 import sys
 import threading
 import time
-import webbrowser
 from pathlib import Path
 from typing import Optional
 
@@ -38,6 +37,11 @@ def _tray_available() -> bool:
         return True
     except Exception:  # noqa: BLE001
         return False
+
+
+def window_background(theme: Optional[str]) -> str:
+    """Hintergrund des Fensters bis zum ersten Zeichnen (kein weißes Aufblitzen)."""
+    return {"hell": "#eef1f5", "radler": "#080f18"}.get(theme or "", "#0b0f17")
 
 
 def service_installed() -> bool:
@@ -71,6 +75,7 @@ class DesktopApp:
         self.icon = None
         self.client: Optional[TrayClient] = None     # nach Übergabe an den Dienst
         self._handover_lock = threading.Lock()
+        self.launcher = None                           # eigenes Fenster oder Browser (P15)
 
     # Kern ------------------------------------------------------------------------
 
@@ -81,16 +86,34 @@ class DesktopApp:
             from nc.core import runtime
             runtime.set_install_handler(self.handover_to_service)
 
-    def open_ui(self) -> None:
+    def _make_launcher(self):
         from nc.core import session
-        # Frisches Start-Token je Öffnen: nur die eigene Oberfläche bekommt die Sitzung.
+        from nc.desktop.launcher import MODE_BROWSER, UiLauncher
+        from nc.settings import store
+        force_browser = "--browser" in self.argv
+
+        def mode():
+            return MODE_BROWSER if force_browser else store.get("ui_open_mode")
+
+        def url() -> str:
+            # Frisches Start-Token je Öffnen: nur die eigene Oberfläche bekommt die Sitzung.
+            return session.launch_url(self.runner.ui_base_url)
+
+        try:
+            theme = store.get("theme")
+        except Exception:  # noqa: BLE001
+            theme = None
+        return UiLauncher(url, mode=mode, background=window_background(theme))
+
+    def open_ui(self) -> None:
         if self.client is not None:
             self.client.open_ui()
-        elif self.runner is not None:
-            webbrowser.open(session.launch_url(self.runner.ui_base_url))
+        elif self.runner is not None and self.launcher is not None:
+            self.launcher.open()
 
     def run(self) -> None:
         self._start_core()
+        self.launcher = self._make_launcher()
         if "--no-browser" not in self.argv:
             threading.Timer(1.5, self.open_ui).start()
         if "--no-tray" in self.argv or not _tray_available():
@@ -131,6 +154,9 @@ class DesktopApp:
         from ncommon.tray import make_icon_image
 
         def quit_(icon, item) -> None:
+            for launcher in (self.launcher, self.client.launcher if self.client else None):
+                if launcher is not None:
+                    launcher.close()
             if self.runner is not None:
                 self.runner.stop()
             icon.stop()
@@ -168,6 +194,8 @@ class DesktopApp:
                     continue
                 print("Server-Thread beendet - Tray-Symbol wird entfernt. "
                       "Falls unerwartet: Läuft bereits eine andere Instanz auf dem Port?", flush=True)
+                if self.launcher is not None:
+                    self.launcher.close()
                 try:
                     self.icon.stop()
                 except Exception:  # noqa: BLE001
@@ -196,6 +224,8 @@ class DesktopApp:
             from nc.core import runtime
             runner, thread = self.runner, self.thread
             self._notify("NightmareCatcher wird als Dauerdienst eingerichtet …")
+            if self.launcher is not None:
+                self.launcher.close()            # Fenster gehört zum Kern, der gleich endet
             if runner is not None:
                 runner.stop()
                 if thread is not None:
@@ -232,9 +262,15 @@ class TrayClient:
     """Tray-Symbol ohne eigenen Kern: spricht den Dienst an."""
 
     def __init__(self, argv: list[str], icon=None):
+        from nc.desktop.launcher import MODE_BROWSER, UiLauncher
         self.argv = argv
         self.icon = icon
         self.data_dir = paths.program_data_dir()
+        force_browser = "--browser" in argv
+        # Die Einstellung ui_open_mode liegt in der DB des Dienstes; ohne Zugriff gilt der
+        # Standard (eigenes Fenster), --browser erzwingt den Browser.
+        self.launcher = UiLauncher(lambda: uikey.launch_url_from(self.data_dir),
+                                   mode=lambda: MODE_BROWSER if force_browser else None)
 
     def state_label(self) -> str:
         state = winservice.query_state()
@@ -251,9 +287,13 @@ class TrayClient:
 
     def open_ui(self) -> None:
         try:
-            webbrowser.open(uikey.launch_url_from(self.data_dir))
+            self.launcher.open()
         except uikey.LaunchError as e:
             self._notify(f"Oberfläche nicht erreichbar: {e} ({self.state_label()})")
+
+    def _quit(self, icon) -> None:
+        self.launcher.close()
+        icon.stop()
 
     def restart(self) -> None:
         def work():
@@ -281,6 +321,6 @@ class TrayClient:
                 pystray.MenuItem("Dashboard öffnen", lambda i, it: self.open_ui(), default=True),
                 pystray.MenuItem(lambda it: self.state_label(), None, enabled=False),
                 pystray.MenuItem("Dienst neu starten", lambda i, it: self.restart()),
-                pystray.MenuItem("Tray-Symbol beenden (Dienst läuft weiter)", lambda i, it: i.stop()),
+                pystray.MenuItem("Tray-Symbol beenden (Dienst läuft weiter)", lambda i, it: self._quit(i)),
             ))
         self.icon.run()

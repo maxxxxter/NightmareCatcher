@@ -60,6 +60,7 @@ GROUPS = {
 }
 
 THEMES = ("unifi", "hell", "radler")
+UI_OPEN_MODES = ("window", "browser")   # P15: eigenes Fenster oder Browser
 SEVERITY_CHOICES = ("info", "warning", "critical")
 
 
@@ -70,6 +71,9 @@ def S(key, type_, default, group, label, **kw) -> Setting:  # noqa: N802 - kurze
 SETTINGS: list[Setting] = [
     # Allgemein
     S("theme", "str", "unifi", "general", "Farbschema", choices=THEMES),
+    S("ui_open_mode", "str", "window", "general", "Oberfläche öffnen in", choices=UI_OPEN_MODES,
+      help="Eigenes Fenster (WebView2) oder Standard-Browser. Fehlt die WebView2-Laufzeit, öffnet "
+           "sich der Browser. Gilt beim nächsten Öffnen über das Tray-Symbol."),
     S("correlation_window_seconds", "int", 30, "general", "Korrelationsfenster", threshold=True,
       advanced=True, min=5, max=600, unit="s"),
     S("event_cooldown_seconds", "int", 300, "general", "Wiederholungssperre für Ereignisse", threshold=True,
@@ -126,6 +130,14 @@ SETTINGS: list[Setting] = [
     S("wifi_rssi_crit_dbm", "int", -80, "agents", "WLAN-Signal kritisch", threshold=True, advanced=True,
       min=-100, max=0, unit="dBm"),
     S("traceroute_auto", "bool", True, "agents", "Traceroute bei Auffälligkeit"),
+    # Kopplung und Vorgaben für gekoppelte Agenten (P13): Agenten werten nicht selbst aus,
+    # Takt, Ziele und Schwellen kommen vom Server (GET /api/v2/agent/config).
+    S("agent_mdns_enabled", "bool", True, "agents", "Im Heimnetz auffindbar (mDNS)",
+      help="Mit Server-Modul meldet sich der Server per mDNS im Heimnetz, damit Agenten ihn beim Koppeln "
+           "von selbst finden. Aus: Agenten brauchen die Adresse."),
+    S("agent_report_interval_seconds", "int", 10, "agents", "Mess-Takt der Agenten", threshold=True,
+      advanced=True, min=5, max=300, unit="s"),
+    S("agent_ping_count", "int", 8, "agents", "Pings je Ziel (Agenten)", advanced=True, min=3, max=30),
 
     # Messung an diesem PC (P12): derselbe Messkern wie im Agenten, im Server-Prozess.
     # Läuft lokal (Stufe 1) und mit Server-Modul (Stufe 2). Ziele: Gateway und Internet

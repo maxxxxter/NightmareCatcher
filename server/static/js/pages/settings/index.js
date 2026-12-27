@@ -18,7 +18,10 @@ import { admin, getPassword, setPassword } from './admin-api.js';
 import { createForm, pairLabel } from './form.js';
 import { createField, createWatchEditor } from './fields.js';
 import { SECTIONS, PLACEMENT, SUBGROUPS, CARD_TEXT } from './layout.js';
+import { stageHint, stagePanel } from './stage.js';
+import { refreshCapabilities } from '../../core/capabilities.js';
 import { createFloorsCard, createPasswordCard, createProgramCard, createBackupCard, createLoopsCard, createThemePicker } from './cards.js';
+import { createPairingCard } from './pairing-card.js';
 
 const CSS_ID = 'pg-settings-css';
 let keptDraft = null;          // Entwurf über Seitenwechsel hinweg
@@ -168,6 +171,7 @@ function build(ctx, schema, values, status) {
     if (group === ':program') return createProgramCard({ admin });
     if (group === ':backup') return createBackupCard({ admin, form, onImported: () => start(ctx, { discardDraft: true }) });
     if (group === ':loops') return createLoopsCard({ admin });
+    if (group === ':pairing') { const c = createPairingCard({ admin }); teardown.push(() => c.destroy()); return c; }
     const specs = byGroup.get(group);
     if (!specs || !specs.length) return null;
     return settingsCard(group, specs);
@@ -179,6 +183,9 @@ function build(ctx, schema, values, status) {
     const adv = specs.filter(s => s.advanced);
     const body = [];
     if (CARD_TEXT[group]) body.push(h('p', { class: 'muted pg-settings-card__text' }, CARD_TEXT[group]));
+    // P15: Ausbaustufe – Hinweis statt Sperre, Überblick in der Karte „Server-Modul“
+    const stageEl = group === 'server' ? stagePanel({ onWizardDone: () => start(ctx, { discardDraft: true }) }) : stageHint(group);
+    if (stageEl) { body.push(stageEl.el); teardown.push(stageEl.destroy); }
     if (group === 'general' && form.specs.get('theme')) { const tp = createThemePicker({ form, spec: form.specs.get('theme') }); fields.push(tp); body.push(tp.el); }
 
     const subs = SUBGROUPS[group] || [];
@@ -428,6 +435,7 @@ function build(ctx, schema, values, status) {
       if (Object.keys(payload).length) {
         const res = await admin.put('/api/v2/admin/settings', payload);
         form.load(res && !res._demo ? res : { ...form.savedAll(), ...payload, ...maskSecrets(payload) });
+        if ('server_module_enabled' in payload) setTimeout(refreshCapabilities, 2500);   // P15: Stufe neu laden (nach dem Neubinden)
       }
       for (const x of extras) await x.save();
       keptDraft = null;

@@ -18,6 +18,9 @@ import { parseHash, navigate, setQuery, onRoute } from './core/router.js';
 import { THEMES, getChosenTheme, getServerTheme, setTheme, applyServerUi, applyTheme } from './core/theme.js';
 import { loadCategories, fmtTime } from './core/format.js';
 import { createRangeSelect } from './components/range.js';
+import { createServerHint } from './components/server-hint.js';
+import { getCapabilities, onCapabilities, startCapabilities } from './core/capabilities.js';
+import { openSetupWizard, shouldAutoOpen } from './setup/wizard.js';
 
 export const PAGES = [
   { id: 'overview', label: 'Übersicht' },
@@ -28,6 +31,16 @@ export const PAGES = [
   { id: 'settings', label: 'Einstellungen' },
 ];
 const DEFAULT_PAGE = 'overview';
+// P15: Welche Funktion (capabilities) eine Seite trägt. Ist sie in Stufe 1 eingeschränkt,
+// zeigt die Hülle oben „Volle Funktion mit Server-Modul“ statt etwas zu sperren.
+export const PAGE_FEATURES = {
+  overview: ['diagnosis'],
+  incidents: ['diagnosis'],
+  devices: ['device_watch'],
+  network: ['gauges'],
+  patterns: ['patterns'],
+};
+const HINTS_KEY = 'nc-hints-hidden';
 const RANGE_KEY = 'nc-range';
 
 const pageEl = document.getElementById('page');
@@ -81,6 +94,11 @@ function renderMenu() {
     h('div', { class: 'menu__label' }, 'Darstellung'),
     item(server ? `Wie Einstellungen (${server.label})` : 'Wie System (hell/dunkel)', !chosen, () => { setTheme(null); renderMenu(); }),
     THEMES.map(t => item(t.label, chosen === t.id, () => { setTheme(t.id); renderMenu(); })),
+    h('hr'),
+    h('div', { class: 'menu__label' }, 'Programm'),
+    canSetup() ? h('button', { type: 'button', class: 'menu__item', role: 'menuitem', tabindex: '-1', onclick: () => { toggleMenu(false); runWizard(); } }, 'Einrichtungsassistent …') : null,
+    inWindow() ? h('button', { type: 'button', class: 'menu__item', role: 'menuitem', tabindex: '-1', onclick: () => { toggleMenu(false); openInBrowser(); } }, 'Im Browser öffnen') : null,
+    h('a', { class: 'menu__item', role: 'menuitem', href: '#/settings/server', tabindex: '-1' }, 'Server-Modul …'),
     h('hr'),
     h('div', { class: 'menu__label' }, 'Entwicklung'),
     h('a', { class: 'menu__item', role: 'menuitem', href: '/static/dev/gallery.html', tabindex: '-1' }, 'Komponenten-Galerie'),
@@ -136,6 +154,47 @@ api.get('/api/version').then((v) => {
   if (v.update_available) { b.textContent = `Update ${v.latest}`; b.href = v.release_url || '#'; b.hidden = false; }
 }).catch(() => {});
 
+// ---------- Ausbaustufe (P15): Hinweise, Status, Assistent ----------
+const hintsEl = document.getElementById('stage-hints');
+const stageEl = document.getElementById('status-stage');
+function hiddenHints() { try { return new Set(JSON.parse(localStorage.getItem(HINTS_KEY) || '[]')); } catch { return new Set(); } }
+function hideHint(id) { const s = hiddenHints(); s.add(id); try { localStorage.setItem(HINTS_KEY, JSON.stringify([...s])); } catch { /* */ } renderHints(); }
+function canSetup() { const c = getCapabilities(); return !!(c && c.access && c.access.session); }
+function inWindow() { const c = getCapabilities(); return !!(window.pywebview && c && c.ui && c.ui.desktop); }
+function openInBrowser() { api.post('/api/v2/meta/ui/open-browser', {}).catch((e) => showBanner('warning', `Browser ließ sich nicht öffnen: ${e.message}`)); }
+
+/** Hinweise für die aktuelle Seite (nur eingeschränkte/gesperrte Funktionen, ausblendbar). */
+function renderHints(page = current ? current.id : parseHash().page) {
+  const caps = getCapabilities();
+  const hidden = hiddenHints();
+  const ids = (PAGE_FEATURES[page] || []).filter(id => caps && caps.features && caps.features[id]
+    && caps.features[id].status !== 'full' && !hidden.has(id));
+  hintsEl.replaceChildren(...ids.map(id => createServerHint({
+    feature: caps.features[id],
+    onMore: () => navigate('settings', ['server']),
+    onDismiss: () => hideHint(id),
+  }).el));
+  hintsEl.hidden = !ids.length;
+}
+
+function renderStage(caps) {
+  if (!caps) { stageEl.textContent = ''; return; }
+  const server = caps.stage === 'server';
+  stageEl.textContent = server ? 'Heimnetz-Server' : 'Nur dieser PC';
+  stageEl.className = `statusbar__stage statusbar__stage--${server ? 'server' : 'local'}`;
+  stageEl.title = server ? 'Server-Modul an: erreichbar im Heimnetz, nimmt Agenten an' : 'Server-Modul aus: nur an diesem PC erreichbar';
+}
+
+let wizardShown = false;
+function runWizard() {
+  openSetupWizard({ caps: getCapabilities(), onDone: () => { poller.refresh(); if (current && current.id === 'settings') show(parseHash()); } });
+}
+onCapabilities((caps) => {
+  renderHints();
+  renderStage(caps);
+  if (!wizardShown && !DEMO && shouldAutoOpen(caps)) { wizardShown = true; runWizard(); }
+});
+
 // ---------- Seitenwechsel ----------
 function makeCtx(route) {
   const range = route.query.range || storedRange();
@@ -154,6 +213,7 @@ async function show(route) {
   if (!PAGES.some(pg => pg.id === route.page)) { navigate(DEFAULT_PAGE, [], route.query, { replace: true }); return; }
   for (const a of links) { if (a.dataset.page === route.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   revealActiveLink();
+  renderHints(route.page);
   const ctx = makeCtx(route);
   rangeSel.update({ value: ctx.range });
 
@@ -200,5 +260,6 @@ loadCategories((u) => api.get(u)).finally(() => {
   onRoute(show);
   show(parseHash());
   poller.start();
+  startCapabilities();
 });
 if (DEMO) document.documentElement.dataset.demo = '1';

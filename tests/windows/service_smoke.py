@@ -51,15 +51,27 @@ def fail(msg):
     raise SystemExit(f"FEHLER: {msg}")
 
 
-def sh(*cmd, check=True):
+def sh(*cmd, check=True, timeout=300):
+    """Befehl mit Ausgabe in eine Datei statt einer Pipe: Eine Onefile-EXE hat einen
+    Kindprozess, der eine geerbte Pipe offen hält; bei Zeitüberschreitung hinge das
+    Auslesen sonst ewig. Bei Zeitüberschreitung wird der ganze Prozessbaum beendet."""
+    import tempfile
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    p = subprocess.run(list(cmd), capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=300, env=env)
-    out = (p.stdout or "") + (p.stderr or "")
-    print(f"$ {' '.join(map(str, cmd))} -> {p.returncode}\n{out.strip()}", flush=True)
-    if check and p.returncode != 0:
-        fail(f"{cmd} ergab {p.returncode}")
-    return p.returncode, out
+    with tempfile.TemporaryFile() as out_f:
+        p = subprocess.Popen(list(cmd), stdout=out_f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
+        try:
+            code = p.wait(timeout)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            code = None
+        out_f.seek(0)
+        out = out_f.read().decode("utf-8", errors="replace")
+    print(f"$ {' '.join(map(str, cmd))} -> {code}\n{out.strip()}", flush=True)
+    if code is None:
+        fail(f"{cmd} hängt (über {timeout} s)")
+    if check and code != 0:
+        fail(f"{cmd} ergab {code}")
+    return code, out
 
 
 def wait(fn, seconds, what):
@@ -113,7 +125,9 @@ def main():
     # Die Onefile-EXE besteht aus Bootloader + Python-Kindprozess; Stop-Process auf die
     # Bootloader-PID lässt das Kind (mit dem Port) weiterlaufen.
     sh("taskkill", "/F", "/T", "/IM", EXE.name, check=False)
+    sh("tasklist", "/FI", f"IMAGENAME eq {EXE.name}", check=False)
     wait(port_free, 30, f"Port {PORT} frei")
+    print("Dateien im alten Ordner:", sorted(p.name for p in SRC.iterdir()), flush=True)
 
     step("Markierung in die alte Desktop-DB schreiben")
     con = sqlite3.connect(str(SRC / "netdiag.db"))
@@ -124,7 +138,8 @@ def main():
 
     step("1. Dienst einrichten (mit Umzug)")
     user = f"{os.environ.get('USERDOMAIN', '')}\\{os.environ['USERNAME']}".lstrip("\\")
-    code, out = sh(str(EXE), "service", "install", "--from-dir", str(SRC), "--ui-user", user, check=False)
+    code, _ = sh(str(EXE), "service", "install", "--from-dir", str(SRC), "--ui-user", user, check=False,
+                 timeout=400)
     if code != 0:
         fail(f"service install ergab {code}")
     if not (SRC / "netdiag.db.im-dienst").exists() or (SRC / "netdiag.db").exists():

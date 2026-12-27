@@ -15,6 +15,24 @@
   `%ProgramData%\NightmareCatcher` um, eigenes Dienstkonto, automatischer Wiederanlauf.
   Danach ist das Desktop-Programm nur noch Tray-Symbol für den Dienst. Siehe
   [docs/dienst.md](docs/dienst.md).
+- **Einrichtungsassistent** beim ersten Start: Betriebsart wählen (Nur dieser PC oder
+  Heimnetz-Server), UniFi-Zugang (optional, mit Verbindungstest), Admin-Passwort für den
+  Server, Fenster oder Browser. Jederzeit erneut über das Menü oder Einstellungen →
+  Server-Modul. Bestehende Installationen sehen ihn nicht.
+- **Hinweise statt Sperren**: Seiten mit eingeschränkter Funktion (Diagnose, Geräte-Wächter,
+  Tachos, Muster) zeigen oben „Volle Funktion mit Server-Modul“ (ausblendbar), die
+  Einstellungen einen Überblick je Funktion und Hinweise an den betroffenen Karten. Die
+  Statusleiste zeigt die Betriebsart.
+- **Eigenes Fenster**: Die Oberfläche öffnet sich ab Werk in einem eigenen Fenster
+  (WebView2 über pywebview, zweiter Prozess derselben EXE). Fehlt die WebView2-Laufzeit,
+  öffnet sich der Browser. Umstellbar unter Einstellungen → Allgemein; im Fenster bietet
+  das Menü „Im Browser öffnen“.
+- **Agenten per Code koppeln**: Der Server zeigt unter Einstellungen → Server-Modul
+  einen 6-stelligen Code; der Agent findet den Server per mDNS (oder über die
+  Adresse) und bekommt beim Koppeln sein eigenes Agent-Token. Gekoppelte Agenten
+  lassen sich am Server einzeln entfernen.
+- **Schlanker Agent**: Gekoppelt übernimmt der Agent Messtakt, Ziele und Schwellen
+  vom Server; in seinen Einstellungen bleiben Gerätename, Etage und Etagen-Switch.
 
 ### Sicherheit
 - **Lokales Sitzungs-Token**: Die Oberfläche öffnet sich über ein einmaliges
@@ -24,6 +42,8 @@
 - Schreibende Anfragen mit Sitzungs-Cookie brauchen eine passende Herkunftsangabe.
 - Tray und eigenes Fenster holen sich ihre Sitzung beim Dienst über einen Schlüssel im
   geschützten Datenordner (`POST /session/launch`), nie über die Kommandozeile.
+- Ab dem ersten gekoppelten Agenten nimmt der Server nur noch Agenten mit gültigem
+  Token an (vorher offen, solange kein gemeinsames Token gesetzt war).
 - **Sicherung ohne Zugangsdaten** als Standard; Passwörter und Tokens nur nach
   ausdrücklicher Bestätigung (Häkchen, `POST …/settings/export` mit `confirm`).
 

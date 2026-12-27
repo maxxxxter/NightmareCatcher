@@ -26,6 +26,20 @@ ungültige Ziele werden mit `{"ok": false, "error": ...}` beantwortet.
 Ist der Server weg, landen Reports **und** Traceroutes im Zwischenspeicher (`agent-outbox.db`)
 und werden nachgeliefert, samt Ausfall-Ereignis.
 
+## Mit dem Server koppeln (2.1)
+
+Statt Server-Adresse und Token abzutippen: Am Heimnetz-Server unter Einstellungen →
+Server-Modul → „Agenten koppeln“ einen 6-stelligen Code erzeugen, im Agenten
+„Mit Server koppeln“ wählen (öffnet sich beim ersten Start von selbst), den gefundenen
+Server auswählen (Suche per mDNS) oder die Adresse eingeben und den Code eintragen.
+
+Danach hat der Agent ein eigenes Token und wertet nicht nach eigenen Regeln aus:
+Messtakt, Pings, Gateway, Internet-Ziele und Schwellen kommen vom Server und werden
+alle 5 Minuten neu geholt. In den Einstellungen bleiben Gerätename, Etage,
+Etagen-Switch und Farbschema. Wird der Agent am Server entfernt, zeigt das Fenster
+„abgelehnt, bitte neu koppeln“. Ältere Server ohne Kopplung: Adresse und Token wie
+bisher von Hand eintragen. Vertrag: `docs/api-v2.md`, Abschnitt 5.10.
+
 ## Einstellungen
 
 Im Fenster unter „Einstellungen“, gespeichert in `agent.db` neben dem Programm. Neu in 2.0:
@@ -46,6 +60,8 @@ geschätzt (dBm = Signal/2 − 100) und im Fenster mit „≈“ markiert.
 
 - Aus dem Quellcode: `python agent_gui.py` (Fenster) oder `python agent.py` (ohne Fenster).
   `_paths.py` hängt `../common` ein, damit `ncommon` gefunden wird.
+- mDNS-Suche braucht `zeroconf` (in `requirements.txt`); ohne die Bibliothek bleibt nur
+  die Eingabe der Adresse.
 - EXE: PyInstaller braucht zusätzlich `--paths ..\common --collect-submodules ncommon`
   (Build-Skript gehört zu Paket P9).
 
@@ -54,7 +70,8 @@ geschätzt (dBm = Signal/2 − 100) und im Fenster mit „≈“ markiert.
 | Datei | Aufgabe |
 |---|---|
 | `agent.py` | `AgentCore` = Messkern `ncommon.measure.core.MeasureCore` + HTTP-Übertragung, Zwischenspeicher, Server-Status, Marker |
-| `agent_gui.py` | Fenster (Tk) mit Statusanzeige, Einstellungen, Tray |
+| `agent_gui.py` | Fenster (Tk) mit Statusanzeige, Einstellungen, Kopplung, Tray |
+| `pairing.py` | Kopplung: Server per mDNS finden, Adresse prüfen, Code einlösen, Vorgaben holen |
 | `status_view.py` | Aufbereitung des Statusbilds für das Fenster (ohne Tk, testbar) |
 | `wlan_utils.py` | Verweis auf `ncommon.measure.wlan` (netsh-Auswertung) |
 | `tracer.py` | Verweis auf `ncommon.measure.tracer` (Traceroute, Hops, Zielprüfung) |

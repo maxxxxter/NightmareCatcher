@@ -60,6 +60,25 @@ jobs:
       - name: Agent-EXE bauen
         run: ./agent/build_exe.ps1 -Python python
 
+      - name: Eigenes Fenster probieren (P15, nur Info)
+        # Startet die Server-EXE als Fenster-Prozess (--window) mit Handshake über stdin und
+        # zeigt, ob pywebview/WebView2 im Build laufen ("ready") oder warum nicht ("fail ...").
+        # Gibt außerdem die EXE-Größe aus (pywebview + pythonnet). Bricht den Build nicht ab.
+        continue-on-error: true
+        run: |
+          $exe = Resolve-Path server/dist/NightmareCatcher-Server.exe
+          Write-Host ("EXE-Größe: {0:N1} MB" -f ((Get-Item $exe).Length / 1MB))
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = $exe; $psi.Arguments = "--window"
+          $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true
+          $p = [System.Diagnostics.Process]::Start($psi)
+          $p.StandardInput.WriteLine('{"url": "http://127.0.0.1:8799/", "title": "NC Probe"}')
+          $p.StandardInput.Flush()
+          $task = $p.StandardOutput.ReadLineAsync()
+          if ($task.Wait(90000)) { Write-Host "Fenster-Prozess meldet: $($task.Result)" } else { Write-Host "Fenster-Prozess: keine Antwort in 90 s" }
+          try { $p.StandardInput.WriteLine('{"cmd": "quit"}'); $p.StandardInput.Close() } catch {}
+          if (-not $p.WaitForExit(10000)) { $p.Kill() }
+
       - name: Server-EXE starten und abfragen
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "smoke-server"
@@ -95,6 +114,7 @@ jobs:
           Write-Host "Server-EXE startet und antwortet."
 
       - name: Server als Windows-Dienst (P16)
+        timeout-minutes: 15
         # Richtet die eben gestartete Server-EXE als echten Dienst ein (Umzug der Daten
         # aus smoke-server), prüft Konto, Wiederanlauf, Start-Adresse für Tray/Fenster,
         # Messung, Absturz-Neustart, Tray-Client und entfernt den Dienst wieder.

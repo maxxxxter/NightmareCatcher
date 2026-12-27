@@ -13,3 +13,4 @@ export { createEmpty } from './empty.js';
 export { createLights } from './lights.js';
 export { createRangeSelect } from './range.js';
 export { createGauge } from './gauge.js';
+export { createServerHint } from './server-hint.js';

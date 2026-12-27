@@ -244,6 +244,7 @@ def install(ctx: Ctx, from_dir: Optional[Path], ui_user: Optional[str], account_
     state = ctx.state()
     exists = state is not None
 
+    ctx.say(f"Einrichten: Dienstzustand {state or 'nicht eingerichtet'}, Konto {account}.")
     # Läuft noch ein Desktop-Kern auf dem Port, gäbe es zwei Instanzen auf einer DB.
     port_cfg_dir = from_dir if from_dir and (Path(from_dir) / paths.CONFIG_NAME).is_file() else ctx.data_dir
     port = configured_port(port_cfg_dir)
@@ -268,6 +269,7 @@ def install(ctx: Ctx, from_dir: Optional[Path], ui_user: Optional[str], account_
         ctx.say("Hinweis: Start aus dem Quellcode – der Dienst nutzt diese Python-Umgebung direkt.")
 
     # 2. Daten umziehen
+    ctx.say(f"Übernehme Daten aus {from_dir or '-'} nach {ctx.data_dir} …")
     res = migrate.migrate_into(Path(from_dir) if from_dir else None, ctx.data_dir)
     if res.copied_db:
         ctx.say(f"Datenbank übernommen: {res.source_db} → {res.target_db}")
@@ -305,6 +307,7 @@ def _rollback(ctx: Ctx, res: migrate.MigrationResult, created: bool) -> None:
 def _register(ctx: Ctx, bin_path: str, account: str, exists: bool, exe: Path, from_dir: Optional[Path],
               ui_user: Optional[str], firewall: bool, do_start: bool) -> dict:
     # 3. Dienst anlegen bzw. anpassen
+    ctx.say("Lege Dienst an …")
     for cmd in create_commands(bin_path, account, exists):
         ctx.run(cmd)
     ctx.say(f"Dienst {'aktualisiert' if exists else 'angelegt'}: Start automatisch, Konto {account}, "
@@ -336,6 +339,7 @@ def _register(ctx: Ctx, bin_path: str, account: str, exists: bool, exe: Path, fr
 
     # 6. Starten
     if do_start:
+        ctx.say("Starte Dienst …")
         start(ctx)
     return record
 

@@ -54,20 +54,40 @@ def source_db_path(source_dir: Path) -> Path:
     return resolve_db_path(str(configured), Path(source_dir))
 
 
-def sqlite_copy(src: Path, dst: Path) -> None:
-    """Stimmige Kopie über die Sicherungs-API; Ziel erst am Ende an seinen Platz."""
+COPY_TIMEOUT_SECONDS = 120
+
+
+def sqlite_copy(src: Path, dst: Path, timeout: float = COPY_TIMEOUT_SECONDS) -> None:
+    """Stimmige Kopie über die Sicherungs-API; Ziel erst am Ende an seinen Platz.
+
+    Die Quelle wird normal (lesend und schreibend) geöffnet: Nach einem Absturz muss
+    SQLite das WAL wiederherstellen können, rein lesend ginge das nicht. Hält ein
+    anderer Prozess die DB dauerhaft gesperrt, bricht die Kopie nach ``timeout``
+    Sekunden ab, statt ewig zu warten (die Sicherungs-API wiederholt sonst endlos)."""
+    import time
+
     tmp = dst.with_name(dst.name + ".neu")
     if tmp.exists():
         tmp.unlink()
-    s = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=30)
+    deadline = time.monotonic() + timeout
+
+    def progress(status, remaining, total):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"{src} ist von einem anderen Programm gesperrt (läuft NightmareCatcher noch?)")
+
+    s = sqlite3.connect(str(src), timeout=min(30.0, timeout))
     try:
         d = sqlite3.connect(str(tmp))
         try:
-            s.backup(d)
+            s.backup(d, pages=256, progress=progress, sleep=0.1)
             d.commit()
             ok = d.execute("PRAGMA integrity_check").fetchone()[0]
         finally:
             d.close()
+    except BaseException:
+        if tmp.exists():
+            tmp.unlink()
+        raise
     finally:
         s.close()
     if ok != "ok":

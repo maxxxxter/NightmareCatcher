@@ -52,6 +52,11 @@ DEFAULTS: dict = {
     "theme": "unifi",
 }
 SECRET_KEYS = ("agent_token",)
+PAIRING_KEY = "pairing"
+SERVER_CONFIG_KEY = "server_config"
+# Schlüssel, die ein gekoppelter Agent vom Server übernimmt (Name im Server-Vertrag -> hier)
+SERVER_MANAGED = ("report_interval_seconds", "ping_count", "gateway", "internet",
+                  "loss_percent_trigger", "jitter_ms_trigger", "traceroute_on_anomaly")
 _MODIFIED_KEY = settings_store.MODIFIED_KEY  # Kompatibilität
 
 _conn: Optional[sqlite3.Connection] = None
@@ -130,7 +135,46 @@ def load() -> dict:
     s = {key: kv.get(key, default) for key, default in DEFAULTS.items()}
     if s.get("theme") not in THEMES:
         s["theme"] = DEFAULTS["theme"]
+    pairing = kv.get(PAIRING_KEY)
+    s["pairing"] = pairing if isinstance(pairing, dict) and s.get("agent_token") else None
+    cfg = kv.get(SERVER_CONFIG_KEY)
+    s["server_config"] = cfg if s["pairing"] and isinstance(cfg, dict) else None
     return s
+
+
+def is_paired(s: Optional[dict] = None) -> bool:
+    return bool((s or load()).get("pairing"))
+
+
+def save_pairing(server_url: str, token: str, server_name: str, agent_id: str,
+                 config: Optional[dict], paired_at: Optional[float] = None) -> None:
+    """Übernimmt das Ergebnis einer Kopplung (agent/pairing.py: claim)."""
+    import time
+    kv = _store()
+    settings_store.apply_update(kv, DEFAULTS, {"server_url": server_url.rstrip("/"), "agent_token": token},
+                                secret_keys=SECRET_KEYS)
+    kv.set(PAIRING_KEY, {"server_name": server_name, "agent_id": agent_id, "server_url": server_url.rstrip("/"),
+                         "paired_at": paired_at or time.time()})
+    kv.set(SERVER_CONFIG_KEY, config or {})
+
+
+def update_server_config(config: Optional[dict]) -> bool:
+    """Neue Vorgaben vom Server speichern; True, wenn sich etwas geändert hat."""
+    if not config:
+        return False
+    kv = _store()
+    if kv.get(SERVER_CONFIG_KEY) == config:
+        return False
+    kv.set(SERVER_CONFIG_KEY, config)
+    return True
+
+
+def unpair() -> None:
+    """Kopplung lösen: Token, Kopplungsdaten und Vorgaben vergessen."""
+    clear_token()
+    kv = _store()
+    kv.set(PAIRING_KEY, None)
+    kv.set(SERVER_CONFIG_KEY, None)
 
 
 def save(partial: dict) -> list[str]:
@@ -150,7 +194,14 @@ def clear_token() -> None:
 
 
 def to_agent_cfg(s: dict) -> dict:
-    """Baut die vom Messkern (agent.AgentCore) erwartete Struktur."""
+    """Baut die vom Messkern (agent.AgentCore) erwartete Struktur. Bei einem
+    gekoppelten Agenten gelten die Vorgaben des Servers (``server_config``)."""
+    sc = s.get("server_config") if s.get("pairing") else None
+    if sc:
+        s = dict(s)
+        for key in SERVER_MANAGED:
+            if key in sc and sc[key] not in (None, ""):
+                s[key] = ", ".join(sc[key]) if key == "internet" and isinstance(sc[key], list) else sc[key]
     internet = [ip.strip() for ip in str(s["internet"]).split(",") if ip.strip()]
     return {
         "agent": {
@@ -160,6 +211,7 @@ def to_agent_cfg(s: dict) -> dict:
             "report_interval_seconds": int(s["report_interval_seconds"]),
             "ping_count": int(s["ping_count"]),
             "agent_token": str(s.get("agent_token") or ""),
+            "paired": bool(sc is not None and s.get("pairing")),
         },
         "targets": {
             "gateway": s["gateway"],

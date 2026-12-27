@@ -1743,5 +1743,45 @@
    "last_error": null,
    "last_error_ts": null
   }
- ]
+ ],
+ "/api/v2/admin/pairing": {
+  "server_name": "SERVER-PC",
+  "stage": "server",
+  "pairing": {
+   "code": "482913",
+   "expires_at": null,
+   "ttl_seconds": 540
+  },
+  "agents": [
+   {
+    "id": "a1b2c3d4e5f60708",
+    "device_name": "Notebook-OG",
+    "device_id": "nc1-0123456789abcdef01234567",
+    "floor": "1.OG",
+    "paired_at": 1766800000,
+    "last_seen": 1766820000,
+    "agent_version": "2.1.0"
+   },
+   {
+    "id": "0f1e2d3c4b5a6978",
+    "device_name": "PC-Keller",
+    "device_id": "nc1-89abcdef0123456789abcdef",
+    "floor": "KG",
+    "paired_at": 1766790000,
+    "last_seen": 1766819000,
+    "agent_version": "2.1.0"
+   }
+  ],
+  "urls": [
+   "http://192.168.1.78:8000"
+  ],
+  "mdns": {
+   "enabled": true,
+   "active": true,
+   "available": true,
+   "detail": null
+  },
+  "shared_token_set": false,
+  "open_without_token": false
+ }
 }
