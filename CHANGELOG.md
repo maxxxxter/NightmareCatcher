@@ -9,6 +9,18 @@
   das Umschalten bindet ohne Neustart neu. Bestehende Installationen bleiben Server.
 - `GET /api/v2/meta/capabilities`: Stufe und Funktionsumfang für die Oberfläche
   („Volle Funktion mit Server-Modul“ statt gesperrter Knöpfe).
+- **Einrichtungsassistent** beim ersten Start: Betriebsart wählen (Nur dieser PC oder
+  Heimnetz-Server), UniFi-Zugang (optional, mit Verbindungstest), Admin-Passwort für den
+  Server, Fenster oder Browser. Jederzeit erneut über das Menü oder Einstellungen →
+  Server-Modul. Bestehende Installationen sehen ihn nicht.
+- **Hinweise statt Sperren**: Seiten mit eingeschränkter Funktion (Diagnose, Geräte-Wächter,
+  Tachos, Muster) zeigen oben „Volle Funktion mit Server-Modul“ (ausblendbar), die
+  Einstellungen einen Überblick je Funktion und Hinweise an den betroffenen Karten. Die
+  Statusleiste zeigt die Betriebsart.
+- **Eigenes Fenster**: Die Oberfläche öffnet sich ab Werk in einem eigenen Fenster
+  (WebView2 über pywebview, zweiter Prozess derselben EXE). Fehlt die WebView2-Laufzeit,
+  öffnet sich der Browser. Umstellbar unter Einstellungen → Allgemein; im Fenster bietet
+  das Menü „Im Browser öffnen“.
 - **Agenten per Code koppeln**: Der Server zeigt unter Einstellungen → Server-Modul
   einen 6-stelligen Code; der Agent findet den Server per mDNS (oder über die
   Adresse) und bekommt beim Koppeln sein eigenes Agent-Token. Gekoppelte Agenten
