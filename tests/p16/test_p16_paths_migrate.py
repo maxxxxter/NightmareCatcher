@@ -293,3 +293,24 @@ def test_tray_client_uses_prefetched_url_once(monkeypatch):
     client.open_ui()
     assert seen == ["http://127.0.0.1:1/a"]
     assert client._launch_url() == "http://127.0.0.1:1/b"   # danach frisch geholt
+
+
+def test_relative_override_is_absolute(tmp_path):
+    """NC_DATA_DIR=data: absolut zum Startordner, damit chdir nicht data/data ergibt (Codex-Fund)."""
+    d = paths.data_dir(paths.MODE_DESKTOP, env={"NC_DATA_DIR": "data"}, cwd=tmp_path)
+    assert d.is_absolute() and d == (tmp_path / "data").resolve()
+
+
+def test_frozen_desktop_creates_new_override_dir(tmp_path, monkeypatch):
+    from nc.launch import desktop
+    target = tmp_path / "neu" / "daten"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("NC_DATA_DIR", "neu/daten")
+    monkeypatch.setattr(desktop, "service_installed", lambda: False)
+    monkeypatch.setattr(desktop, "redirect_output_to_log", lambda d, fallback=False: None)
+    seen = []
+    monkeypatch.setattr(desktop.DesktopApp, "__init__", lambda self, argv, d: seen.append(d))
+    monkeypatch.setattr(desktop.DesktopApp, "run", lambda self: None)
+    desktop.main([])
+    assert seen == [target.resolve()] and target.is_dir()

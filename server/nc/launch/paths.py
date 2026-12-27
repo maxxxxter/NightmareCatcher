@@ -59,7 +59,9 @@ def data_dir(mode: str, env: Optional[Mapping[str, str]] = None, cwd: Optional[P
     env = os.environ if env is None else env
     override = (env.get("NC_DATA_DIR") or "").strip()
     if override:
-        return Path(override)
+        # relativ zum Startordner auflösen: Die EXE wechselt danach in den Datenordner (chdir)
+        p = Path(override).expanduser()
+        return p if p.is_absolute() else (Path(cwd or os.getcwd()) / p).resolve()
     if mode == MODE_SERVICE:
         return program_data_dir(env)
     return exe_dir() or Path(cwd or os.getcwd())

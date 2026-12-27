@@ -60,6 +60,7 @@ def main(argv: list[str]) -> None:
         return
     data_dir = paths.data_dir(paths.MODE_DESKTOP)
     if getattr(sys, "frozen", False):
+        data_dir.mkdir(parents=True, exist_ok=True)   # NC_DATA_DIR kann auf einen neuen Ordner zeigen
         os.chdir(data_dir)
     redirect_output_to_log(data_dir, fallback=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
