@@ -72,3 +72,43 @@ def test_launch_error_when_not_running(tmp_path):
     (tmp_path / "runtime.json").write_text('{"port": %d}' % _free_port())
     with pytest.raises(uikey.LaunchError):
         uikey.launch_url_from(tmp_path, timeout=1)
+
+
+def test_service_stop_during_prepare_is_kept(tmp_path, monkeypatch):
+    """Stopp, während der Kern noch vorbereitet: serve() endet sofort, kein Hängen (Codex-Fund)."""
+    import threading as _th
+    import types as _types
+
+    from nc.launch import core, winservice
+
+    svc = _types.SimpleNamespace(runner=None, stop_requested=False)
+
+    class FakeRunner:
+        def __init__(self, mode, data_dir):
+            self._quit = _th.Event()
+            self.failed = None
+            self.served = False
+
+        def prepare(self):
+            svc.stop_requested = True           # wie SvcStop mitten in prepare()
+            if svc.runner is not None:
+                svc.runner.stop()
+
+        def stop(self):
+            self._quit.set()
+
+        def serve(self):
+            self.served = not self._quit.is_set()
+
+        def close(self):
+            pass
+
+    monkeypatch.setenv("NC_DATA_DIR", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(core, "CoreRunner", FakeRunner)
+    monkeypatch.setattr(core, "redirect_output_to_log", lambda d, fallback=False: None)
+    t = _th.Thread(target=winservice.run_service_core, args=(svc,), daemon=True)
+    t.start()
+    t.join(5)
+    assert not t.is_alive()
+    assert svc.runner._quit.is_set() and svc.runner.served is False

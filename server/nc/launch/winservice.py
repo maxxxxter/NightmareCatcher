@@ -80,9 +80,11 @@ def _service_class():
             super().__init__(args)
             self._stop_event = win32event.CreateEvent(None, 0, 0, None)
             self.runner = None
+            self.stop_requested = False
 
         def SvcStop(self):
             self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING, waitHint=30000)
+            self.stop_requested = True     # auch für einen Stopp, während der Kern noch vorbereitet
             if self.runner is not None:
                 self.runner.stop()
             win32event.SetEvent(self._stop_event)
@@ -124,8 +126,14 @@ def run_service_core(svc) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
                         stream=sys.stderr, force=True)
     runner = CoreRunner(mode=paths.MODE_SERVICE, data_dir=data_dir)
-    runner.prepare()
+    # Erst veröffentlichen, dann vorbereiten: Ein Stopp während prepare() (DB-Start kann dauern)
+    # setzt so den Stopp-Merker des Kerns, und serve() kehrt sofort zurück.
     svc.runner = runner
+    if getattr(svc, "stop_requested", False):
+        runner.stop()
+    runner.prepare()
+    if getattr(svc, "stop_requested", False):
+        runner.stop()
     t = threading.Thread(target=runner.serve, name="nc-core", daemon=True)
     t.start()
     t.join()
