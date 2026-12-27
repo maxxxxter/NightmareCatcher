@@ -59,6 +59,7 @@ class _Code:
 
 _code: Optional[_Code] = None
 _seen_cache: dict[str, float] = {}     # agent_id -> zuletzt gesehen (im Speicher, genau)
+_written: dict[str, float] = {}        # agent_id -> zuletzt in die DB geschriebenes last_seen
 _hash_index: Optional[dict[str, str]] = None   # token_hash -> agent_id
 
 
@@ -78,6 +79,7 @@ def reset() -> None:
         _code = None
         _hash_index = None
         _seen_cache.clear()
+        _written.clear()
 
 
 def server_name() -> str:
@@ -204,7 +206,8 @@ def claim(code: str, device_name: str, device_id: Optional[str] = None, floor: O
         if dev_id:
             agents = [a for a in agents if a.get("device_id") != dev_id]
         if len(agents) >= MAX_AGENTS:
-            agents = sorted(agents, key=lambda a: float(a.get("last_seen") or a.get("paired_at") or 0))[1:]
+            agents = sorted(agents, key=lambda a: max(float(a.get("last_seen") or a.get("paired_at") or 0),
+                                                      _seen_cache.get(a["id"], 0.0)))[1:]
         entry = {"id": secrets.token_hex(8), "device_name": name, "device_id": dev_id,
                  "floor": (floor or "").strip()[:20] or None, "paired_at": now, "last_seen": now,
                  "agent_version": (agent_version or "").strip()[:40] or None,
@@ -222,6 +225,7 @@ def remove(agent_id: str) -> bool:
             return False
         _save(rest)
         _seen_cache.pop(agent_id, None)
+        _written.pop(agent_id, None)
         return True
 
 
@@ -239,16 +243,20 @@ def verify_token(token: str, now: Optional[float] = None) -> Optional[str]:
                 agent_id = aid
         if agent_id is None:
             return None
-        last = _seen_cache.get(agent_id, 0.0)
         _seen_cache[agent_id] = now
-        if now - last >= LAST_SEEN_WRITE_SECONDS:
+        # Drossel am zuletzt geschriebenen Wert messen, nicht an der letzten Prüfung:
+        # sonst würde bei Meldungen alle 10 s nie geschrieben (Codex-Review).
+        if agent_id not in _written:
+            stored = next((a for a in _load() if a["id"] == agent_id), None)
+            _written[agent_id] = float((stored or {}).get("last_seen") or 0)
+        if now - _written[agent_id] >= LAST_SEEN_WRITE_SECONDS:
             agents = _load()
             for a in agents:
                 if a["id"] == agent_id:
-                    if now - float(a.get("last_seen") or 0) >= LAST_SEEN_WRITE_SECONDS:
-                        a["last_seen"] = now
-                        repo_settings.set(STORE_KEY, agents)
+                    a["last_seen"] = now
+                    repo_settings.set(STORE_KEY, agents)
                     break
+            _written[agent_id] = now
         return agent_id
 
 

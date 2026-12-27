@@ -233,3 +233,16 @@ def test_mdns_announcer_registers_and_withdraws(nc_db):
         assert mdns.status()["active"] is False
 
     asyncio.run(run())
+
+
+def test_last_seen_persisted_with_frequent_reports(clients):
+    """Meldungen alle 10 s: last_seen wird trotzdem etwa minütlich gespeichert (Codex-Review)."""
+    from nc.core import pairing
+    from nc.db import repo_settings
+    remote, local = clients
+    body = _claim(remote, _code(local)).json()
+    t0 = repo_settings.get("paired_agents")[0]["last_seen"]
+    for i in range(1, 13):                       # 2 Minuten im 10-s-Takt
+        assert pairing.verify_token(body["agent_token"], now=t0 + 10 * i) == body["agent_id"]
+    stored = repo_settings.get("paired_agents")[0]["last_seen"]
+    assert stored >= t0 + 60
