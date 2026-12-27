@@ -420,6 +420,18 @@ def _stop_core_sync() -> None:
         core._set_status(running=False)
 
 
+def _store_pending_locally(payloads: list[dict]) -> None:
+    stored = 0
+    for payload in payloads:
+        try:
+            store_report(ReportIn.model_validate(payload), pick_commands=False)
+            stored += 1
+        except Exception as e:  # noqa: BLE001 - einzelne kaputte Meldung überspringen
+            log.warning("Zurückgehaltene Meldung nicht gespeichert: %s", e)
+    if stored:
+        _log(f"[{time.strftime('%H:%M:%S')}] {stored} zurückgehaltene Meldung(en) in der eigenen Datenbank gespeichert")
+
+
 def _ensure_core(cfg: dict) -> MeasureCore:
     global _core, _started_ts
     with _lock:
@@ -428,11 +440,15 @@ def _ensure_core(cfg: dict) -> MeasureCore:
         old = _core
     _stop_core_sync()
     core = _make_core(cfg)
-    if isinstance(old, UpstreamMeasureCore) and isinstance(core, UpstreamMeasureCore):
-        # Neue Zugangsdaten, neuer Server oder geänderte Einstellungen: zurückgehaltene
-        # Meldungen (z. B. während das alte Token abgelehnt wurde) stehen in keiner
-        # Datenbank und gehen deshalb mit dem neuen Kern nach.
-        core._pending.extend(old._pending)
+    if isinstance(old, UpstreamMeasureCore) and old._pending:
+        # Zurückgehaltene Meldungen (Server weg oder Token abgelehnt) stehen in keiner
+        # Datenbank: Sie gehen mit dem neuen Server-Kern nach (neues Token, anderer Server,
+        # geänderte Einstellungen) oder landen nach der Rückkehr zur eigenen Auswertung
+        # in der eigenen Datenbank.
+        if isinstance(core, UpstreamMeasureCore):
+            core._pending.extend(old._pending)
+        else:
+            _store_pending_locally(list(old._pending))
     core._set_status(running=True)
     with _lock:
         _core, _started_ts = core, time.time()

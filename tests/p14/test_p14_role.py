@@ -556,3 +556,34 @@ def test_new_token_keeps_buffered_reports(local_pc):
         assert isinstance(lm._ensure_core(lm.with_role(base)), lm.LocalMeasureCore)
     finally:
         lm._stop_core_sync()
+
+
+def test_return_to_standalone_stores_buffered_reports(local_pc):
+    """Server weg, Meldungen im Speicher, dann „Wieder selbst auswerten“: Die
+    zurückgehaltenen Meldungen landen in der eigenen Datenbank."""
+    import time as _t
+
+    import httpx
+
+    from nc.collectors import local_measure as lm
+    from nc.core import role
+    from nc.db.conn import query_one
+    from nc.settings import store
+    role.switch_to_agent("192.168.1.10:8000", "tok")
+
+    def handler(req):
+        raise httpx.ConnectError("weg")
+    up = _upstream_core(handler)
+    up.cycle()
+    up.cycle()
+    assert len(up._pending) == 2
+    lm._core, lm._started_ts = up, _t.time()
+    before = query_one("SELECT COUNT(*) AS n FROM measurements")["n"]
+    try:
+        role.switch_to_standalone()
+        core = lm._ensure_core(lm.with_role(lm.build_cfg(store.get_all(mask_secrets=False))))
+        assert isinstance(core, lm.LocalMeasureCore)
+        per_report = len(up.targets)
+        assert query_one("SELECT COUNT(*) AS n FROM measurements")["n"] == before + 2 * per_report
+    finally:
+        lm._stop_core_sync()
