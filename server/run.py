@@ -47,7 +47,14 @@ def main() -> None:
     if argv[:1] == ["service"]:
         from nc.launch import elevate, service_admin
         elevate.attach_parent_console()
-        sys.exit(service_admin.main(argv[1:]))
+        elevate.utf8_output()
+        try:
+            code = service_admin.main(argv[1:])
+        except BaseException as e:  # noqa: BLE001 - nie mit Fehlerdialog der EXE hängen bleiben
+            if isinstance(e, SystemExit):
+                raise
+            code = 1
+        sys.exit(code)
     if "--service" in argv:
         from nc.launch import winservice
         winservice.run_dispatcher()

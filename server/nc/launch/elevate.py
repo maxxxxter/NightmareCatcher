@@ -73,6 +73,15 @@ def run_elevated(args: Sequence[str], wait_seconds: float = 300) -> Optional[int
         kernel32.CloseHandle(info.hProcess)
 
 
+def utf8_output() -> None:
+    """stdout/stderr auf UTF-8 mit Ersatzzeichen stellen (Windows-Konsole/Pipe ist oft cp1252)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 - None oder kein TextIOWrapper
+            pass
+
+
 def attach_parent_console() -> None:
     """Die EXE ist ohne Konsole gebaut. Aus PowerShell/cmd aufgerufen sollen
     ``service install`` & Co. trotzdem Ausgaben zeigen: an die Konsole des

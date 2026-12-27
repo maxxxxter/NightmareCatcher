@@ -83,7 +83,16 @@ class Ctx:
             self._say(msg)
             return
         if sys.stdout is not None:
-            print(msg, flush=True)
+            try:
+                print(msg, flush=True)
+            except (UnicodeError, OSError, ValueError):
+                # Konsole in cp1252 o. Ä.: Ausgabe darf nie den Ablauf abbrechen (die
+                # Logdatei unten bekommt die Meldung trotzdem vollständig).
+                try:
+                    enc = getattr(sys.stdout, "encoding", None) or "ascii"
+                    print(msg.encode(enc, errors="replace").decode(enc), flush=True)
+                except Exception:  # noqa: BLE001
+                    pass
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
             with open(self.data_dir / ADMIN_LOG, "a", encoding="utf-8") as f:

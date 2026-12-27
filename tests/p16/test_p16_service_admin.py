@@ -245,3 +245,12 @@ def test_uninstall_restores_to_recorded_effective_db(tmp_path, monkeypatch):
     sa.uninstall(ctx)
     assert (other / "custom.db").exists() and not (other / "custom.db.im-dienst").exists()
     assert not (src / "netdiag.db").exists()
+
+
+def test_say_survives_non_utf8_console(tmp_path, monkeypatch):
+    import io
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sa.sys, "stdout", out)
+    ctx = sa.Ctx(runner=FakeRunner(), data_dir=tmp_path)
+    ctx.say("Datenbank übernommen: a → b")          # → gibt es in cp1252 nicht
+    assert "a → b" in (tmp_path / sa.ADMIN_LOG).read_text(encoding="utf-8")
