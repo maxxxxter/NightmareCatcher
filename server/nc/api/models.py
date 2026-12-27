@@ -129,6 +129,8 @@ class ReportIn(_Model):
     tx_rate_mbps: Optional[float] = Field(default=None, ge=0)
     mac: Optional[str] = Field(default=None, max_length=17, description="MAC des Agent-PCs (Zuordnung zu clients)")
     agent_version: Optional[str] = Field(default=None, max_length=20)
+    device_id: Optional[str] = Field(default=None, max_length=40,
+                                     description="Feste Geräte-ID des PCs (ab 2.1, ncommon.measure.device_id)")
     measurements: list[MeasurementIn] = Field(default=[], max_length=50)
     events: list[EventIn] = Field(default=[], max_length=50)
 
@@ -141,7 +143,7 @@ class AgentCommand(_Model):
 
 
 class ReportOut(_Model):
-    status: str = "ok"
+    status: str = Field(default="ok", description="ok | duplicate (Server misst diesen PC selbst, nichts gespeichert)")
     commands: list[AgentCommand] = []
 
 
@@ -213,6 +215,7 @@ class TracerouteIn(_Model):
     ts: Optional[float] = None
     hops: list[TracerouteHop] = Field(default=[], max_length=64)
     command_id: Optional[int] = None
+    device_id: Optional[str] = Field(default=None, max_length=40)
 
 
 class TracerouteOut(_Model):
@@ -562,3 +565,32 @@ class AdminStatusOut(_Model):
 class SettingsErrorOut(_Model):
     detail: str
     errors: dict[str, str]
+
+
+# --------------------------------------------------------------------------- P12 Messung an diesem PC
+
+class LocalTarget(_Model):
+    label: str
+    target: str
+
+
+class LocalStatusOut(_Model):
+    """GET /api/v2/local/status - Messung im Server-Prozess (Stufe 1 und 2)."""
+    enabled: bool = Field(description="Einstellung local_measure_enabled")
+    running: bool = Field(description="Messkern läuft gerade")
+    device_id: str = Field(description="Feste Geräte-ID dieses PCs (nc1-…)")
+    device_name: str
+    floor: str = ""
+    interval_seconds: int
+    targets: list[LocalTarget] = []
+    last_cycle_ts: Optional[float] = None
+    connection_type: Optional[str] = None
+    wlan: Optional[dict] = Field(default=None, description="WLAN-Werte des letzten Durchlaufs (wie im Agenten)")
+    wlan_problem: Optional[str] = Field(default=None, description="location_permission | no_adapter")
+    measurements: list[dict] = Field(default=[], description="je Ziel: label, ip, loss_percent, "
+                                                             "avg_latency_ms, jitter_ms, level")
+    events_last_cycle: int = 0
+    traces_running: int = 0
+    last_traceroute: Optional[dict] = None
+    last_command: Optional[dict] = None
+    log: list[str] = []

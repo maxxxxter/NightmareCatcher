@@ -5,7 +5,8 @@ Umbenennung, Etagen, offline), ``unifi_ports`` (Port-Fehler, Link getrennt,
 Link-Geschwindigkeit), ``unifi_wifi`` (Funk, Kanalauslastung, Roaming),
 ``ap_names`` (AP-Name zu MAC/BSSID), ``unifi_gateway`` (Gateway-Last, WAN-Grundabfrage),
 ``controller_log`` (Log und Alarme), ``unifi_clients`` (Clients, Netzplan, neue Geräte),
-``lan_throughput`` (interner Durchsatz). Dazu ``ping`` (Dauerping, Geräte-Wächter).
+``lan_throughput`` (interner Durchsatz). Dazu ``ping`` (Dauerping, Geräte-Wächter) und
+``local_measure`` (Messung an diesem PC mit dem Agent-Messkern, P12).
 """
 
 
@@ -16,3 +17,5 @@ def reset_all() -> None:
     for mod in (ap_names, controller_log, lan_throughput, unifi_clients, unifi_devices, unifi_poll,
                 unifi_ports, unifi_wifi):
         mod.reset()
+    from nc.collectors import local_measure
+    local_measure.reset()

@@ -48,6 +48,7 @@ GROUPS = {
     "ping": "Dauerping",
     "watch": "Geräte-Wächter",
     "agents": "Agenten",
+    "local": "Messung an diesem PC",
     "wifi": "WLAN",
     "lan": "LAN und Switches",
     "gateway": "Gateway",
@@ -125,6 +126,22 @@ SETTINGS: list[Setting] = [
     S("wifi_rssi_crit_dbm", "int", -80, "agents", "WLAN-Signal kritisch", threshold=True, advanced=True,
       min=-100, max=0, unit="dBm"),
     S("traceroute_auto", "bool", True, "agents", "Traceroute bei Auffälligkeit"),
+
+    # Messung an diesem PC (P12): derselbe Messkern wie im Agenten, im Server-Prozess.
+    # Läuft lokal (Stufe 1) und mit Server-Modul (Stufe 2). Ziele: Gateway und Internet
+    # aus "Dauerping", Schwellen und Traceroute-Schalter aus "Agenten".
+    S("local_measure_enabled", "bool", True, "local", "Diesen PC mitmessen",
+      help="Misst Ping, Jitter, Verlust, WLAN-Werte und bei Auffälligkeiten Traceroute direkt im "
+           "NightmareCatcher-Programm, ohne separaten Agenten"),
+    S("local_device_name", "str", "", "local", "Gerätename dieses PCs",
+      help="leer = Computername"),
+    S("local_floor", "str", "", "local", "Etage dieses PCs"),
+    S("local_floor_switch", "str", "", "local", "Etagen-Switch (IP, optional)", advanced=True),
+    S("local_internet_extra", "str", "", "local", "Weiteres Internet-Ziel", advanced=True,
+      help="z. B. 8.8.8.8, zusätzlich zum Internet-Ziel aus 'Dauerping'; leer = nur dieses"),
+    S("local_measure_interval_seconds", "int", 10, "local", "Mess-Takt", threshold=True, advanced=True,
+      min=5, max=600, unit="s"),
+    S("local_ping_count", "int", 8, "local", "Pings je Ziel und Durchlauf", advanced=True, min=2, max=50),
 
     # LAN
     S("unifi_port_error_delta_warn", "int", 5, "lan", "Port-Fehler je Abfrage", threshold=True, advanced=True,
@@ -251,7 +268,8 @@ _BOOL_STR = {"true": True, "1": True, "ja": True, "yes": True, "on": True,
 
 
 # Ziele, die als Argument an ping/traceroute gehen: nur IP-Adressen und Hostnamen.
-HOST_KEYS = frozenset({"ping_target_local", "ping_target_internet"})
+HOST_KEYS = frozenset({"ping_target_local", "ping_target_internet", "local_floor_switch",
+                       "local_internet_extra"})
 
 
 def _check_host(value: str) -> str:

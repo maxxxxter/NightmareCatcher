@@ -226,7 +226,9 @@ def agent_config(path: Path, *, name: str, floor: str, server_url: str, gateway:
 
 def start_agent(tmp: Path, log_dir: Path, cfg_path: Path, name: str, *, agent_dir: Path = ROOT / "agent",
                 mac: Optional[str] = None, wlan: Optional[dict] = None, wrapper: bool = True) -> Proc:
-    env = safe_env(tmp)
+    # Jeder Test-Agent bekommt eine eigene Geräte-ID: alle laufen auf demselben PC wie der
+    # Server, der diesen PC selbst misst (sonst antwortet er "duplicate").
+    env = safe_env(tmp, {"NC_DEVICE_ID": f"e2e-agent-{name}"})
     if wrapper:
         cmd = [sys.executable, str(FAKES / "run_agent.py"), "--agent-dir", str(agent_dir),
                "--outbox", str(tmp / f"{name}-outbox.db")]
