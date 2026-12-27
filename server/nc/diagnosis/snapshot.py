@@ -236,7 +236,7 @@ def _wan_ctx_up_ts(sources: tuple[str, ...]) -> float:
     """Zeitpunkt der letzten Meldung "Internet wieder da" (wan_context up=true) der Quellen, sonst 0."""
     best = 0.0
     for src in sources:
-        w = repo_wan_context.latest(src)
+        w = repo_wan_context.latest(src, live_only=True)   # übernommene Historie hebt nichts auf
         if w and w.get("up") is True:
             best = max(best, float(w["ts"] or 0))
     return best

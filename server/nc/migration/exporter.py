@@ -84,6 +84,10 @@ def max_rowid(spec: TableSpec) -> int:
     return int(r[0]["m"]) if r else 0
 
 
+def _size(row: dict) -> int:
+    return len(json.dumps(row, ensure_ascii=False, default=str).encode("utf-8")) + 2
+
+
 def read_batch(spec: TableSpec, after_rowid: int, limit: int = MAX_BATCH_ROWS,
                max_bytes: int = TARGET_BATCH_BYTES, upto_rowid: Optional[int] = None) -> list[dict]:
     """Nächster Stapel nach ``after_rowid`` (höchstens ``limit`` Zeilen, ungefähr
@@ -117,7 +121,12 @@ def read_batch(spec: TableSpec, after_rowid: int, limit: int = MAX_BATCH_ROWS,
             if inc:
                 row["_incidents"] = inc
         # UTF-8-Bytes zählen (so geht es übers Netz), nicht Zeichen.
-        n = len(json.dumps(row, ensure_ascii=False, default=str).encode("utf-8")) + 2
+        n = _size(row)
+        while n > max_bytes and row.get("_events"):
+            # Verknüpfungs-Nachtrag ist optional (vollständig über ``_incidents`` der
+            # Ereignisse): kürzen, statt den Störungsfall selbst fallen zu lassen.
+            row["_events"] = row["_events"][len(row["_events"]) // 2 + 1:] if len(row["_events"]) > 1 else []
+            n = _size(row)
         if n > max_bytes:
             # Eine einzelne Zeile über dem Budget (Server-Grenze 512 KB je Anfrage): nur die
             # rowid schicken. Der Server überspringt sie als unvollständig, die Marke rückt

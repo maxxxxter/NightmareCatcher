@@ -722,3 +722,34 @@ def test_snapshot_limit_counts_live_events_only(nc_db, server_db):
             importer.import_batch(SRC, "Buero", "events", rows[k:k + 500])
         snap = snapshot.build(now)
     assert any(e["message"] == "WAN1 offline" for e in snap.events)
+
+
+def test_oversized_incident_link_list_is_trimmed_not_dropped(nc_db):
+    from nc.db.conn import tx
+    from nc.migration import exporter
+    from nc.migration.tables import BY_NAME
+    with tx() as c:
+        inc = c.execute("INSERT INTO incidents (opened_ts, status, title) VALUES (?, 'closed', 'Gross')",
+                        (NOW - 9000,)).lastrowid
+        for i in range(160):
+            ev = c.execute("INSERT INTO events (ts, source, severity, category, message) VALUES (?, 'agent', "
+                           "'warning', 'packet_loss', ?)", (NOW - 8000 + i, f"{i} " + "x" * 2000)).lastrowid
+            c.execute("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", (inc, ev))
+    row = exporter.read_batch(BY_NAME["incidents"], 0)[0]
+    assert row["title"] == "Gross" and 0 < len(row["_events"]) < 160
+
+
+def test_imported_wan_up_does_not_clear_live_outage(nc_db, server_db):
+    import time as _t
+
+    from nc.diagnosis import snapshot
+    from nc.migration import importer
+    now = _t.time()
+    server_db.execute("INSERT INTO events (ts, source, severity, category, message) VALUES (?, 'server', 'critical', "
+                      "'wan_status', 'Internet weg')", (now - 120,))
+    server_db.commit()
+    with use(server_db):
+        importer.import_batch(SRC, "Buero", "wan_context", [
+            {"_rowid": 1, "ts": now - 30, "source": "unifi_gateway", "up": 1}])
+        snap = snapshot.build(now)
+    assert any(e["message"] == "Internet weg" for e in snap.events)
