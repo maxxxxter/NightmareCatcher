@@ -21,6 +21,12 @@
   (WebView2 über pywebview, zweiter Prozess derselben EXE). Fehlt die WebView2-Laufzeit,
   öffnet sich der Browser. Umstellbar unter Einstellungen → Allgemein; im Fenster bietet
   das Menü „Im Browser öffnen“.
+- **Agenten per Code koppeln**: Der Server zeigt unter Einstellungen → Server-Modul
+  einen 6-stelligen Code; der Agent findet den Server per mDNS (oder über die
+  Adresse) und bekommt beim Koppeln sein eigenes Agent-Token. Gekoppelte Agenten
+  lassen sich am Server einzeln entfernen.
+- **Schlanker Agent**: Gekoppelt übernimmt der Agent Messtakt, Ziele und Schwellen
+  vom Server; in seinen Einstellungen bleiben Gerätename, Etage und Etagen-Switch.
 
 ### Sicherheit
 - **Lokales Sitzungs-Token**: Die Oberfläche öffnet sich über ein einmaliges
@@ -28,6 +34,8 @@
   Webseiten im Browser erreichen die API ohne dieses Token nicht mehr (Stufe 1)
   bzw. bekommen keine Admin-Rechte mehr (Stufe 2).
 - Schreibende Anfragen mit Sitzungs-Cookie brauchen eine passende Herkunftsangabe.
+- Ab dem ersten gekoppelten Agenten nimmt der Server nur noch Agenten mit gültigem
+  Token an (vorher offen, solange kein gemeinsames Token gesetzt war).
 - **Sicherung ohne Zugangsdaten** als Standard; Passwörter und Tokens nur nach
   ausdrücklicher Bestätigung (Häkchen, `POST …/settings/export` mit `confirm`).
 

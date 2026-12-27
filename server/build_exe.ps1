@@ -37,6 +37,7 @@ if ($LASTEXITCODE -ne 0) { throw "pip install pyinstaller fehlgeschlagen" }
     --hidden-import webview `
     --hidden-import webview.platforms.winforms `
     --hidden-import clr `
+    --collect-submodules zeroconf `
     run.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller (Server) fehlgeschlagen" }
 Write-Host "Fertig: dist\NightmareCatcher-Server.exe"

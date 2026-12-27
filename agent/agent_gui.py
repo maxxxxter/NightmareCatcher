@@ -9,6 +9,12 @@ Alle Einstellungen werden über "Einstellungen" gepflegt und in agent.db neben
 dem Programm gespeichert (eine alte config.yaml wird beim ersten Start
 importiert).
 
+Kopplung (2.1, P13): "Mit Server koppeln" sucht den Heimnetz-Server per mDNS
+(oder nimmt die eingegebene Adresse) und löst den 6-stelligen Code vom Server
+ein. Ein gekoppelter Agent zeigt in den Einstellungen nur noch Gerätename,
+Etage, Etagen-Switch und Farbschema; Takt, Ziele und Schwellen gibt der Server
+vor. Beim ersten Start ohne Server öffnet sich die Kopplung von selbst.
+
 Nutzung:
     python agent_gui.py
 """
@@ -26,6 +32,7 @@ from typing import Optional
 import httpx
 
 import agent_settings
+import pairing
 import status_view
 import theme
 from agent import CLOSE_WAIT_S, OUTBOX_PATH, AgentCore, build_targets
@@ -195,7 +202,7 @@ class SettingsDialog(tk.Toplevel):
     Leere Felder überschreiben keine Voreinstellungen; ein leeres Token-Feld
     behält das gespeicherte Token."""
 
-    def __init__(self, parent: tk.Tk, p: Palette, on_saved) -> None:
+    def __init__(self, parent: tk.Tk, p: Palette, on_saved, on_pair=None, on_unpair=None) -> None:
         super().__init__(parent)
         self.p = p
         self.title("Einstellungen")
@@ -206,6 +213,7 @@ class SettingsDialog(tk.Toplevel):
         self.on_saved = on_saved
 
         s = agent_settings.load()
+        self.paired = agent_settings.is_paired(s)
         self.token_was_set = bool(s.get("agent_token"))
         self.vars = {
             "device_name": tk.StringVar(value=s["device_name"]),
@@ -223,30 +231,50 @@ class SettingsDialog(tk.Toplevel):
             "theme": tk.StringVar(value=theme.THEMES[s["theme"]]["label"]),
         }
         self.clear_token = tk.BooleanVar(value=False)
+        self.on_pair = on_pair
+        self.on_unpair = on_unpair
         gap = theme.SPACING_PX["card_gap"]
         win = theme.SPACING_PX["window"]
 
         device = self._card("Gerät und Server", (win, gap))
         self._field(device, "Gerätename", ttk.Entry(device, textvariable=self.vars["device_name"], width=34), "device_name")
         self._field(device, "Stockwerk", ttk.Combobox(device, textvariable=self.vars["floor"], values=agent_settings.FLOORS, state="readonly", width=32), "floor")
-        self._field(device, "Server-URL", ttk.Entry(device, textvariable=self.vars["server_url"], width=34), "server_url")
-        hint = "gesetzt - leer lassen zum Behalten" if self.token_was_set else "nur nötig, wenn der Server eines verlangt"
-        self._field(device, "Agent-Token", ttk.Entry(device, textvariable=self.vars["agent_token"], width=34, show="•"), None, hint)
-        if self.token_was_set:
-            ttk.Checkbutton(device, text="Gespeichertes Token entfernen", variable=self.clear_token).pack(anchor="w", pady=(2, 0))
-        self._field(device, "Meldeintervall (s)", ttk.Spinbox(device, from_=5, to=300, textvariable=self.vars["report_interval_seconds"], width=32), "report_interval_seconds")
-        self._field(device, "Pings je Messung", ttk.Spinbox(device, from_=3, to=30, textvariable=self.vars["ping_count"], width=32), "ping_count")
+        pair_row = tk.Frame(device, bg=p.c["card"])
+        pair_row.pack(fill="x", pady=(8, 0))
+        if self.paired:
+            info = s["pairing"] or {}
+            tk.Label(device, text=f"Gekoppelt mit {info.get('server_name') or 'Server'} ({s['server_url']}). "
+                                  "Messtakt, Ziele und Schwellen gibt der Server vor.",
+                     bg=p.c["card"], fg=p.c["muted"], font=p.font_small, wraplength=460, justify="left",
+                     anchor="w").pack(anchor="w", pady=(6, 0), before=pair_row)
+            flat_button(pair_row, p, "Neu koppeln …", self._pair, bg_key="card").pack(side="left")
+            flat_button(pair_row, p, "Kopplung lösen", self._unpair, bg_key="card").pack(side="left", padx=8)
+        else:
+            flat_button(pair_row, p, "Mit Server koppeln …", self._pair, primary=True, bg_key="card").pack(side="left")
+            tk.Label(pair_row, text="empfohlen: Code vom Server eingeben", bg=p.c["card"], fg=p.c["muted"],
+                     font=p.font_small).pack(side="left", padx=8)
+            tk.Label(device, text="Ohne Kopplung (ältere Server): Adresse und Token von Hand",
+                     bg=p.c["card"], fg=p.c["muted"], font=p.font_small, anchor="w").pack(anchor="w", pady=(10, 0))
+            self._field(device, "Server-URL", ttk.Entry(device, textvariable=self.vars["server_url"], width=34), "server_url")
+            hint = "gesetzt - leer lassen zum Behalten" if self.token_was_set else "nur nötig, wenn der Server eines verlangt"
+            self._field(device, "Agent-Token", ttk.Entry(device, textvariable=self.vars["agent_token"], width=34, show="•"), None, hint)
+            if self.token_was_set:
+                ttk.Checkbutton(device, text="Gespeichertes Token entfernen", variable=self.clear_token).pack(anchor="w", pady=(2, 0))
+            self._field(device, "Meldeintervall (s)", ttk.Spinbox(device, from_=5, to=300, textvariable=self.vars["report_interval_seconds"], width=32), "report_interval_seconds")
+            self._field(device, "Pings je Messung", ttk.Spinbox(device, from_=3, to=30, textvariable=self.vars["ping_count"], width=32), "ping_count")
 
         targets = self._card("Messziele", (0, gap))
-        self._field(targets, "Gateway-IP (Router)", ttk.Entry(targets, textvariable=self.vars["gateway"], width=34), "gateway")
+        if not self.paired:
+            self._field(targets, "Gateway-IP (Router)", ttk.Entry(targets, textvariable=self.vars["gateway"], width=34), "gateway")
         self._field(targets, "Etagen-Switch-IP (optional)", ttk.Entry(targets, textvariable=self.vars["floor_switch"], width=34), "floor_switch")
-        self._field(targets, "Internet-Ziele (Komma-getrennt)", ttk.Entry(targets, textvariable=self.vars["internet"], width=34), "internet")
+        if not self.paired:
+            self._field(targets, "Internet-Ziele (Komma-getrennt)", ttk.Entry(targets, textvariable=self.vars["internet"], width=34), "internet")
 
-        anomaly = self._card("Auffälligkeiten", (0, gap))
-        self._field(anomaly, "Paketverlust-Schwelle (%)", ttk.Spinbox(anomaly, from_=0.5, to=50, increment=0.5, textvariable=self.vars["loss_percent_trigger"], width=32), "loss_percent_trigger")
-        self._field(anomaly, "Jitter-Schwelle (ms)", ttk.Spinbox(anomaly, from_=1, to=200, textvariable=self.vars["jitter_ms_trigger"], width=32), "jitter_ms_trigger")
-        ttk.Checkbutton(anomaly, text="Bei Auffälligkeit zu Internet-Zielen automatisch Traceroute senden",
-                        variable=self.vars["traceroute_on_anomaly"]).pack(anchor="w", pady=(4, 0))
+            anomaly = self._card("Auffälligkeiten", (0, gap))
+            self._field(anomaly, "Paketverlust-Schwelle (%)", ttk.Spinbox(anomaly, from_=0.5, to=50, increment=0.5, textvariable=self.vars["loss_percent_trigger"], width=32), "loss_percent_trigger")
+            self._field(anomaly, "Jitter-Schwelle (ms)", ttk.Spinbox(anomaly, from_=1, to=200, textvariable=self.vars["jitter_ms_trigger"], width=32), "jitter_ms_trigger")
+            ttk.Checkbutton(anomaly, text="Bei Auffälligkeit zu Internet-Zielen automatisch Traceroute senden",
+                            variable=self.vars["traceroute_on_anomaly"]).pack(anchor="w", pady=(4, 0))
 
         look = self._card("Darstellung", (0, gap))
         labels = [theme.THEMES[t]["label"] for t in agent_settings.THEMES]
@@ -257,6 +285,19 @@ class SettingsDialog(tk.Toplevel):
         buttons.pack(fill="x", padx=win, pady=(4, win))
         flat_button(buttons, p, "Speichern", self._save, primary=True, bg_key="background").pack(side="left")
         flat_button(buttons, p, "Abbrechen", self.destroy, bg_key="background").pack(side="left", padx=8)
+
+    def _pair(self) -> None:
+        self.destroy()
+        if self.on_pair:
+            self.on_pair()
+
+    def _unpair(self) -> None:
+        if not messagebox.askyesno("Kopplung lösen", "Kopplung mit dem Server lösen? Der Agent meldet dann "
+                                   "nichts mehr, bis er neu gekoppelt ist.", parent=self):
+            return
+        self.destroy()
+        if self.on_unpair:
+            self.on_unpair()
 
     def _card(self, title: str, pady) -> tk.Frame:
         card = Card(self, self.p, title)
@@ -286,25 +327,178 @@ class SettingsDialog(tk.Toplevel):
 
     def _save(self) -> None:
         label_to_theme = {theme.THEMES[t]["label"]: t for t in agent_settings.THEMES}
-        agent_settings.save({
+        values = {
             "device_name": self.vars["device_name"].get().strip(),
             "floor": self.vars["floor"].get().strip(),
-            "server_url": self.vars["server_url"].get().strip(),
-            "agent_token": self.vars["agent_token"].get().strip(),
-            "report_interval_seconds": self._num(self.vars["report_interval_seconds"].get(), int),
-            "ping_count": self._num(self.vars["ping_count"].get(), int),
-            "gateway": self.vars["gateway"].get().strip(),
             "floor_switch": self.vars["floor_switch"].get().strip(),
-            "internet": self.vars["internet"].get().strip(),
-            "loss_percent_trigger": self._num(self.vars["loss_percent_trigger"].get(), float),
-            "jitter_ms_trigger": self._num(self.vars["jitter_ms_trigger"].get(), float),
-            "traceroute_on_anomaly": bool(self.vars["traceroute_on_anomaly"].get()),
             "theme": label_to_theme.get(self.vars["theme"].get(), agent_settings.DEFAULTS["theme"]),
-        })
+        }
+        if not self.paired:
+            values.update({
+                "server_url": self.vars["server_url"].get().strip(),
+                "agent_token": self.vars["agent_token"].get().strip(),
+                "report_interval_seconds": self._num(self.vars["report_interval_seconds"].get(), int),
+                "ping_count": self._num(self.vars["ping_count"].get(), int),
+                "gateway": self.vars["gateway"].get().strip(),
+                "internet": self.vars["internet"].get().strip(),
+                "loss_percent_trigger": self._num(self.vars["loss_percent_trigger"].get(), float),
+                "jitter_ms_trigger": self._num(self.vars["jitter_ms_trigger"].get(), float),
+                "traceroute_on_anomaly": bool(self.vars["traceroute_on_anomaly"].get()),
+            })
+        agent_settings.save(values)
         if self.clear_token.get():
             agent_settings.clear_token()
         self.on_saved()
         self.destroy()
+
+
+# --------------------------------------------------------------------------- Kopplung
+
+class PairDialog(tk.Toplevel):
+    """Mit dem Heimnetz-Server koppeln: Server per mDNS finden oder Adresse eingeben,
+    6-stelligen Code vom Server eintragen. Netzwerkarbeit läuft in einem Thread;
+    das Fenster fragt das Ergebnis alle 100 ms ab (Tk ist nicht threadsicher)."""
+
+    def __init__(self, parent: tk.Tk, p: Palette, on_paired) -> None:
+        super().__init__(parent)
+        self.p = p
+        self.on_paired = on_paired
+        self.title("Mit Server koppeln")
+        self.configure(bg=p.c["background"])
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+        self._found: list[dict] = []
+        self._result: "queue.Queue[tuple]" = queue.Queue()
+        self._busy = False
+        win = theme.SPACING_PX["window"]
+
+        card = Card(self, p, "Mit Server koppeln")
+        card.pack(fill="x", padx=win, pady=(win, 4))
+        b = card.body
+        tk.Label(b, text="Am Heimnetz-Server unter Einstellungen → Server-Modul → „Agenten koppeln“ einen Code "
+                         "erzeugen und hier eingeben.", bg=p.c["card"], fg=p.c["muted"], font=p.font_small,
+                 wraplength=440, justify="left", anchor="w").pack(anchor="w")
+
+        self.server_var = tk.StringVar()
+        self.url_var = tk.StringVar(value=self._initial_url())
+        self.code_var = tk.StringVar()
+        row = tk.Frame(b, bg=p.c["card"])
+        row.pack(fill="x", pady=(8, 0))
+        tk.Label(row, text="Gefundene Server", width=18, anchor="w", bg=p.c["card"], fg=p.c["text"],
+                 font=p.font).pack(side="left")
+        self.server_box = ttk.Combobox(row, textvariable=self.server_var, state="readonly", width=30)
+        self.server_box.pack(side="left", fill="x", expand=True)
+        self.server_box.bind("<<ComboboxSelected>>", self._pick)
+        self.search_btn = flat_button(row, p, "Suchen", self.search, bg_key="card")
+        self.search_btn.pack(side="left", padx=(6, 0))
+        self.search_label = tk.Label(b, text="", bg=p.c["card"], fg=p.c["muted"], font=p.font_small, anchor="w")
+        self.search_label.pack(anchor="w")
+
+        for label, var, width in (("Adresse", self.url_var, 34), ("Kopplungscode", self.code_var, 12)):
+            r = tk.Frame(b, bg=p.c["card"])
+            r.pack(fill="x", pady=(6, 0))
+            tk.Label(r, text=label, width=18, anchor="w", bg=p.c["card"], fg=p.c["text"], font=p.font).pack(side="left")
+            entry = ttk.Entry(r, textvariable=var, width=width)
+            entry.pack(side="left")
+            if var is self.code_var:
+                self.code_entry = entry
+                entry.bind("<Return>", lambda e: self.pair())
+
+        self.msg = tk.Label(self, text="", bg=p.c["background"], fg=p.c["muted"], font=p.font_small,
+                            wraplength=460, justify="left", anchor="w")
+        self.msg.pack(fill="x", padx=win)
+        buttons = tk.Frame(self, bg=p.c["background"])
+        buttons.pack(fill="x", padx=win, pady=(4, win))
+        self.pair_btn = flat_button(buttons, p, "Koppeln", self.pair, primary=True, bg_key="background")
+        self.pair_btn.pack(side="left")
+        flat_button(buttons, p, "Abbrechen", self.destroy, bg_key="background").pack(side="left", padx=8)
+        self.code_entry.focus_set()
+        self.after(100, self._poll)
+        self.search()
+
+    @staticmethod
+    def _initial_url() -> str:
+        s = agent_settings.load()
+        url = str(s.get("server_url") or "")
+        return "" if url == agent_settings.DEFAULTS["server_url"] else url
+
+    def _say(self, text: str, level: str = "muted") -> None:
+        self.msg.config(text=text, fg=self.p.c["muted"] if level == "muted" else self.p.level(level))
+
+    def _run(self, kind: str, fn) -> None:
+        def worker() -> None:
+            try:
+                self._result.put((kind, True, fn()))
+            except Exception as e:  # noqa: BLE001
+                self._result.put((kind, False, e))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def search(self) -> None:
+        self.search_label.config(text="Suche im Heimnetz …")
+        self._run("search", lambda: pairing.discover(timeout=3.0))
+
+    def _pick(self, _event=None) -> None:
+        i = self.server_box.current()
+        if 0 <= i < len(self._found):
+            self.url_var.set(self._found[i]["url"])
+            self.code_entry.focus_set()
+
+    def pair(self) -> None:
+        if self._busy:
+            return
+        try:
+            url = pairing.normalize_url(self.url_var.get())
+        except pairing.PairError as e:
+            self._say(str(e), "error")
+            return
+        code = self.code_var.get()
+        s = agent_settings.load()
+        self._busy = True
+        self._say(f"Kopple mit {url} …")
+
+        def job() -> tuple[str, dict]:
+            with httpx.Client() as client:
+                pairing.server_info(client, url)
+                data = pairing.claim(client, url, code, s["device_name"], device_id_mod.device_id(),
+                                     s["floor"], APP_VERSION)
+            return url, data
+        self._run("pair", job)
+
+    def _poll(self) -> None:
+        try:
+            while True:
+                kind, ok, value = self._result.get_nowait()
+                if kind == "search":
+                    self._found = value if ok else []
+                    self.server_box.config(values=[f"{e['name']} ({e['url']})" for e in self._found])
+                    if self._found:
+                        self.search_label.config(text=f"{len(self._found)} Server gefunden")
+                        if len(self._found) == 1 or not self.url_var.get():
+                            self.server_box.current(0)
+                            self._pick()
+                    else:
+                        self.search_label.config(text="Kein Server gefunden. Adresse unten eingeben, z. B. 192.168.1.78.")
+                elif kind == "pair":
+                    self._busy = False
+                    if not ok:
+                        self._say(str(value), "error")
+                        continue
+                    url, data = value
+                    agent_settings.save_pairing(url, data["agent_token"], data.get("server_name") or url,
+                                                data.get("agent_id") or "", data.get("config"))
+                    name = data.get("server_name") or url
+                    self.destroy()
+                    self.on_paired(name)
+                    return
+        except queue.Empty:
+            pass
+        except tk.TclError:
+            return
+        try:
+            self.after(100, self._poll)
+        except tk.TclError:
+            pass
 
 
 # --------------------------------------------------------------------------- Hauptfenster
@@ -360,6 +554,7 @@ class AgentGUI:
 
         self._menu = tk.Menu(self.root, tearoff=0, bg=c["card"], fg=c["text"], activebackground=c["accent"],
                              activeforeground=c["background"])
+        self._menu.add_command(label="Mit Server koppeln …", command=self.open_pairing)
         self._menu.add_command(label="Einstellungen …", command=self.open_settings)
         self._menu.add_command(label="Dashboard öffnen", command=self.open_dashboard)
         self._menu.add_command(label="Verbindung testen", command=self.test_connection)
@@ -464,7 +659,8 @@ class AgentGUI:
         self.summary_label.config(text=f"{s['device_name']} · {s['floor']}")
         if not self.status.get("running"):
             self.status.update({"server_url": str(s["server_url"]).rstrip("/"),
-                                "token_set": bool(s.get("agent_token"))})
+                                "token_set": bool(s.get("agent_token")),
+                                "paired": agent_settings.is_paired(s)})
 
     # --- Anzeige ------------------------------------------------------------
 
@@ -532,7 +728,34 @@ class AgentGUI:
     # --- Einstellungen ------------------------------------------------------
 
     def open_settings(self) -> None:
-        SettingsDialog(self.root, self.p, on_saved=self._settings_saved)
+        SettingsDialog(self.root, self.p, on_saved=self._settings_saved, on_pair=self.open_pairing,
+                       on_unpair=self._unpair)
+
+    def open_pairing(self) -> None:
+        PairDialog(self.root, self.p, on_paired=self._paired)
+
+    def _paired(self, server_name: str) -> None:
+        self._log(f"Mit {server_name} gekoppelt. Messtakt, Ziele und Schwellen kommen jetzt vom Server.")
+        self._restart_or_start()
+
+    def _unpair(self) -> None:
+        agent_settings.unpair()
+        self._log("Kopplung gelöst.")
+        if self.core:
+            self._pending_restart = False
+            self.core.stop()
+        self._refresh_summary()
+        self._render()
+
+    def _restart_or_start(self) -> None:
+        self._refresh_summary()
+        if self.worker_thread and self.worker_thread.is_alive():
+            self._pending_restart = True
+            if self.core:
+                self.core.stop()
+        else:
+            self.start_agent()
+        self._render()
 
     def _settings_saved(self) -> None:
         s = agent_settings.load()
@@ -701,7 +924,8 @@ class AgentGUI:
             with httpx.Client(timeout=10.0) as client:
                 core = AgentCore(cfg, targets, client, outbox=outbox, log=self.log_queue.put,
                                  device_id=device_id_mod.device_id(),
-                                 on_status=self.status_queue.put)
+                                 on_status=self.status_queue.put,
+                                 on_config=agent_settings.update_server_config)
                 self.core = core
                 ready.set()
                 try:
@@ -767,11 +991,20 @@ class AgentGUI:
         self.root.destroy()
 
 
+def needs_pairing(s: dict) -> bool:
+    """Erster Start: weder gekoppelt noch eine eigene Server-Adresse oder ein Token eingetragen."""
+    return (not agent_settings.is_paired(s) and not s.get("agent_token")
+            and str(s.get("server_url") or "") == agent_settings.DEFAULTS["server_url"])
+
+
 def main() -> None:
     agent_settings.init()
     root = tk.Tk()
     gui = AgentGUI(root)
-    root.after(300, gui.start_agent)  # wie bisher: beim Öffnen sofort messen
+    if needs_pairing(agent_settings.load()):
+        root.after(300, gui.open_pairing)  # erst koppeln, dann messen
+    else:
+        root.after(300, gui.start_agent)  # wie bisher: beim Öffnen sofort messen
     root.mainloop()
 
 

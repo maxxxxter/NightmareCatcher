@@ -6,3 +6,4 @@ pystray>=0.19
 pillow>=10.0
 # Eigenes Fenster (P15): pywebview mit WebView2, nur Windows. Fehlt es, öffnet sich der Browser.
 pywebview>=6.2; sys_platform == "win32"
+zeroconf>=0.132

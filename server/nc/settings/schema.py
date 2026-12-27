@@ -130,6 +130,14 @@ SETTINGS: list[Setting] = [
     S("wifi_rssi_crit_dbm", "int", -80, "agents", "WLAN-Signal kritisch", threshold=True, advanced=True,
       min=-100, max=0, unit="dBm"),
     S("traceroute_auto", "bool", True, "agents", "Traceroute bei Auffälligkeit"),
+    # Kopplung und Vorgaben für gekoppelte Agenten (P13): Agenten werten nicht selbst aus,
+    # Takt, Ziele und Schwellen kommen vom Server (GET /api/v2/agent/config).
+    S("agent_mdns_enabled", "bool", True, "agents", "Im Heimnetz auffindbar (mDNS)",
+      help="Mit Server-Modul meldet sich der Server per mDNS im Heimnetz, damit Agenten ihn beim Koppeln "
+           "von selbst finden. Aus: Agenten brauchen die Adresse."),
+    S("agent_report_interval_seconds", "int", 10, "agents", "Mess-Takt der Agenten", threshold=True,
+      advanced=True, min=5, max=300, unit="s"),
+    S("agent_ping_count", "int", 8, "agents", "Pings je Ziel (Agenten)", advanced=True, min=3, max=30),
 
     # Messung an diesem PC (P12): derselbe Messkern wie im Agenten, im Server-Prozess.
     # Läuft lokal (Stufe 1) und mit Server-Modul (Stufe 2). Ziele: Gateway und Internet

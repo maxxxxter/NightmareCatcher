@@ -21,6 +21,7 @@ import { SECTIONS, PLACEMENT, SUBGROUPS, CARD_TEXT } from './layout.js';
 import { stageHint, stagePanel } from './stage.js';
 import { refreshCapabilities } from '../../core/capabilities.js';
 import { createFloorsCard, createPasswordCard, createProgramCard, createBackupCard, createLoopsCard, createThemePicker } from './cards.js';
+import { createPairingCard } from './pairing-card.js';
 
 const CSS_ID = 'pg-settings-css';
 let keptDraft = null;          // Entwurf über Seitenwechsel hinweg
@@ -170,6 +171,7 @@ function build(ctx, schema, values, status) {
     if (group === ':program') return createProgramCard({ admin });
     if (group === ':backup') return createBackupCard({ admin, form, onImported: () => start(ctx, { discardDraft: true }) });
     if (group === ':loops') return createLoopsCard({ admin });
+    if (group === ':pairing') { const c = createPairingCard({ admin }); teardown.push(() => c.destroy()); return c; }
     const specs = byGroup.get(group);
     if (!specs || !specs.length) return null;
     return settingsCard(group, specs);
