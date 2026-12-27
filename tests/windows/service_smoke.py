@@ -52,7 +52,9 @@ def fail(msg):
 
 
 def sh(*cmd, check=True):
-    p = subprocess.run(list(cmd), capture_output=True, text=True, timeout=300)
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    p = subprocess.run(list(cmd), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=300, env=env)
     out = (p.stdout or "") + (p.stderr or "")
     print(f"$ {' '.join(map(str, cmd))} -> {p.returncode}\n{out.strip()}", flush=True)
     if check and p.returncode != 0:
@@ -97,7 +99,22 @@ def session_client():
     return c
 
 
+def port_free():
+    import socket
+    try:
+        socket.create_connection(("127.0.0.1", PORT), timeout=1).close()
+        return False
+    except OSError:
+        return True
+
+
 def main():
+    step("Reste des Desktop-Rauchtests beenden")
+    # Die Onefile-EXE besteht aus Bootloader + Python-Kindprozess; Stop-Process auf die
+    # Bootloader-PID lässt das Kind (mit dem Port) weiterlaufen.
+    sh("taskkill", "/F", "/T", "/IM", EXE.name, check=False)
+    wait(port_free, 30, f"Port {PORT} frei")
+
     step("Markierung in die alte Desktop-DB schreiben")
     con = sqlite3.connect(str(SRC / "netdiag.db"))
     con.execute("INSERT INTO settings (key, value) VALUES ('p16_marker', ?) "
