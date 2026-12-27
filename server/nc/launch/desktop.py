@@ -94,8 +94,7 @@ class DesktopApp:
         if "--no-browser" not in self.argv:
             threading.Timer(1.5, self.open_ui).start()
         if "--no-tray" in self.argv or not _tray_available():
-            self.runner.serve()
-            self.runner.close()
+            self._run_without_tray()
             return
         self.thread = threading.Thread(target=self.runner.serve, daemon=True, name="nc-core")
         self.thread.start()
@@ -104,6 +103,24 @@ class DesktopApp:
             self.runner.stop()
         if self.thread is not None:
             self.thread.join(timeout=10)
+        if self.runner is not None:
+            self.runner.close()
+
+    def _run_without_tray(self) -> None:
+        """Ohne Tray hält der Haupt-Thread den Prozess am Leben, auch während einer
+        Übergabe an den Dienst (API) und mit dem Ersatzkern, falls sie scheitert."""
+        self.runner.serve()
+        last = None
+        while True:
+            while self._handover_lock.locked():
+                time.sleep(0.2)
+            if self.client is not None:          # Dienst läuft: dieser Prozess wird nicht gebraucht
+                return
+            t = self.thread
+            if t is None or t is last:
+                break
+            last = t
+            t.join()                              # Ersatzkern nach gescheiterter Übergabe
         if self.runner is not None:
             self.runner.close()
 

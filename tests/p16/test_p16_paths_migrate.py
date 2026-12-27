@@ -3,6 +3,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 from nc.launch import migrate, paths
@@ -158,3 +159,66 @@ def test_log_fallback_when_dir_not_writable(tmp_path, monkeypatch):
         out = sys.stdout
     assert (tmp_path / "local" / "NightmareCatcher" / paths.LOG_NAME).read_text(encoding="utf-8").strip() == "hallo"
     out.close()
+
+
+def _crashed_wal_db(path: Path):
+    """DB mit bestätigter Transaktion nur im WAL (Prozess ohne sauberes Schließen beendet)."""
+    import subprocess
+    code = ("import sqlite3, os, sys; c = sqlite3.connect(sys.argv[1]); c.execute('PRAGMA journal_mode=WAL');"
+            "c.execute('PRAGMA wal_autocheckpoint=0');"
+            "c.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');"
+            "c.execute(\"INSERT INTO settings VALUES ('marker', 'nur-im-wal')\"); c.commit(); os._exit(0)")
+    subprocess.run([sys.executable, "-c", code, str(path)], check=True)
+    assert Path(str(path) + "-wal").stat().st_size > 0
+
+
+@pytest.mark.parametrize("checkpoint_works", [True, False])
+def test_rollback_keeps_wal_data(tmp_path, monkeypatch, checkpoint_works):
+    src, dst = tmp_path / "desktop", tmp_path / "data"
+    src.mkdir()
+    _crashed_wal_db(src / "netdiag.db")
+    if not checkpoint_works:
+        monkeypatch.setattr(migrate, "_checkpoint", lambda db: None)   # z. B. DB gesperrt
+    migrate.migrate_into(src, dst)
+    assert _marker(dst / "netdiag.db") == "nur-im-wal"
+    migrate.undo_retire(src / "netdiag.db")                            # Einrichten gescheitert
+    assert _marker(src / "netdiag.db") == "nur-im-wal"
+
+
+def test_desktop_without_tray_survives_failed_handover(tmp_path, monkeypatch):
+    import threading
+    import time as _time
+    from nc.launch import desktop
+
+    class FakeRunner:
+        instances = []
+
+        def __init__(self, mode, data_dir):
+            self.stopped = threading.Event()
+            FakeRunner.instances.append(self)
+
+        def prepare(self):
+            pass
+
+        def serve(self):
+            self.stopped.wait()
+
+        def stop(self):
+            self.stopped.set()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(desktop, "CoreRunner", FakeRunner)
+    monkeypatch.setattr(desktop.elevate, "is_windows", lambda: False)
+    monkeypatch.setattr(desktop.elevate, "run_elevated", lambda args, wait_seconds=300: None)   # UAC abgelehnt
+    app = desktop.DesktopApp(["--no-tray", "--no-browser"], tmp_path)
+    t = threading.Thread(target=app.run, daemon=True)
+    t.start()
+    _time.sleep(0.2)
+    assert app.handover_to_service() is False
+    _time.sleep(0.3)
+    assert t.is_alive() and len(FakeRunner.instances) == 2      # Ersatzkern läuft, Prozess lebt
+    FakeRunner.instances[-1].stop()
+    t.join(3)
+    assert not t.is_alive()

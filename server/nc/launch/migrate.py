@@ -80,15 +80,31 @@ def sqlite_copy(src: Path, dst: Path) -> None:
     tmp.replace(dst)
 
 
+def _checkpoint(db: Path) -> None:
+    """Bestätigte Transaktionen aus dem WAL in die DB-Datei schreiben (best effort)."""
+    try:
+        con = sqlite3.connect(str(db), timeout=10)
+        try:
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            con.close()
+    except sqlite3.Error:
+        pass
+
+
 def _retire(db: Path, target_dir: Path) -> None:
+    """Alte DB stilllegen. WAL/SHM wandern mit (nie löschen): Konnte der Checkpoint nicht
+    alles übernehmen, bleibt die alte DB samt WAL vollständig und lässt sich zurückholen."""
+    _checkpoint(db)
     moved = db.with_name(db.name + MOVED_SUFFIX)
-    if moved.exists():
-        moved.unlink()
+    for p in [moved] + [Path(str(moved) + sfx) for sfx in WAL_SUFFIXES]:
+        if p.exists():
+            p.unlink()
     db.replace(moved)
     for suffix in WAL_SUFFIXES:
         side = Path(str(db) + suffix)
         if side.exists():
-            side.unlink()
+            side.replace(Path(str(moved) + suffix))
     (db.parent / NOTE_NAME).write_text(
         "NightmareCatcher läuft jetzt als Windows-Dienst.\n"
         f"Die Daten liegen in {target_dir}.\n"
@@ -101,6 +117,10 @@ def undo_retire(db: Path) -> None:
     moved = db.with_name(db.name + MOVED_SUFFIX)
     if moved.exists() and not db.exists():
         moved.replace(db)
+        for suffix in WAL_SUFFIXES:
+            side = Path(str(moved) + suffix)
+            if side.exists() and not Path(str(db) + suffix).exists():
+                side.replace(Path(str(db) + suffix))
     note = db.parent / NOTE_NAME
     try:
         if note.exists():
@@ -165,8 +185,9 @@ def restore(target_dir: Path, back_to: Path) -> Optional[Path]:
         dst.replace(old)
     sqlite_copy(src, dst)
     moved = dst.with_name(dst.name + MOVED_SUFFIX)
-    if moved.exists():
-        moved.unlink()
+    for p in [moved] + [Path(str(moved) + sfx) for sfx in WAL_SUFFIXES]:
+        if p.exists():
+            p.unlink()
     note = back_to / NOTE_NAME
     if note.exists():
         note.unlink()
