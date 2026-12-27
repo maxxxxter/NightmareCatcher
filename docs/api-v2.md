@@ -1023,7 +1023,7 @@ Nur mit eingeschaltetem Server-Modul; sonst **409** `server_module_required`.
 1. Am Server: `POST /api/v2/admin/pairing/code` erzeugt einen **6-stelligen Code**.
    Er gilt **10 Minuten** für **genau eine** Kopplung und liegt nur im Speicher. Ein neuer
    Code ersetzt den alten.
-2. Der Agent findet den Server per **mDNS** (`_nightmarecatcher._tcp.local.`, TXT
+2. Der Agent findet den Server per **mDNS** (`_nmcatcher._tcp.local.`, TXT
    `app=NightmareCatcher`, `version`, `pairing_api=1`, `name`, `path=/`) oder über die
    eingegebene Adresse (Standard-Port 8000) und prüft sie mit `GET /api/v2/pairing/info`.
 3. `POST /api/v2/pairing/claim` mit Code, Gerätename und Geräte-ID (P12) liefert das

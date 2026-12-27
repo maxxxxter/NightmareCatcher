@@ -246,3 +246,19 @@ def test_last_seen_persisted_with_frequent_reports(clients):
         assert pairing.verify_token(body["agent_token"], now=t0 + 10 * i) == body["agent_id"]
     stored = repo_settings.get("paired_agents")[0]["last_seen"]
     assert stored >= t0 + 60
+
+
+def test_mdns_service_name_valid_for_zeroconf():
+    """zeroconf prüft streng (Dienstname höchstens 15 Zeichen); Agent sucht denselben Typ."""
+    pytest.importorskip("zeroconf")
+    import sys
+    from pathlib import Path
+
+    from zeroconf._utils.name import service_type_name
+
+    from nc.collectors import mdns
+    info = mdns._service_info("SERVER-PC mit langem Namen", 8000, ["192.168.1.78"])
+    assert service_type_name(info.name, strict=True) == mdns.SERVICE_TYPE
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agent"))
+    import pairing as agent_pairing
+    assert agent_pairing.SERVICE_TYPE == mdns.SERVICE_TYPE

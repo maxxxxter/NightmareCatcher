@@ -43,7 +43,7 @@ def test_normalize_url_rejects(text):
 # --- mDNS-Eintrag ---------------------------------------------------------------
 
 class _Info:
-    def __init__(self, props, addrs=("192.168.1.78",), port=8000, name="NightmareCatcher PC._nightmarecatcher._tcp.local."):
+    def __init__(self, props, addrs=("192.168.1.78",), port=8000, name="NightmareCatcher PC._nmcatcher._tcp.local."):
         self.properties = props
         self.addresses = [ipaddress.ip_address(a).packed for a in addrs]
         self.port = port

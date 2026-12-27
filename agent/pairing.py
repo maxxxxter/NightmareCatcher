@@ -1,6 +1,6 @@
 """Kopplung des Agenten mit dem Heimnetz-Server (Konzept 2.1 Regel 3, Paket P13).
 
-1. Server finden: per mDNS (``_nightmarecatcher._tcp.local.``) oder über die
+1. Server finden: per mDNS (``_nmcatcher._tcp.local.``) oder über die
    eingegebene Adresse (``normalize_url``: „192.168.1.78“ wird zu
    ``http://192.168.1.78:8000``).
 2. ``server_info``: prüft, dass unter der Adresse ein NightmareCatcher-Server
@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-SERVICE_TYPE = "_nightmarecatcher._tcp.local."
+SERVICE_TYPE = "_nmcatcher._tcp.local."
 DEFAULT_PORT = 8000
 INFO_PATH = "/api/v2/pairing/info"
 CLAIM_PATH = "/api/v2/pairing/claim"

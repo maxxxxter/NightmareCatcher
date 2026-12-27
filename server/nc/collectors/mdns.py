@@ -1,7 +1,7 @@
 """mDNS-Ankündigung des Servers (Konzept 2.1 Regel 3, Paket P13).
 
 Mit eingeschaltetem Server-Modul und LAN-Bindung meldet sich der Server im
-Heimnetz als ``_nightmarecatcher._tcp.local.``, damit Agenten ihn beim Koppeln
+Heimnetz als ``_nmcatcher._tcp.local.``, damit Agenten ihn beim Koppeln
 von selbst finden (``agent/pairing.py``). In Stufe 1 (nur 127.0.0.1) und mit
 ausgeschaltetem Schalter ``agent_mdns_enabled`` wird nichts angekündigt.
 
@@ -26,7 +26,7 @@ from nc.settings import store as settings
 
 log = logging.getLogger("nc.mdns")
 
-SERVICE_TYPE = "_nightmarecatcher._tcp.local."
+SERVICE_TYPE = "_nmcatcher._tcp.local."
 RECHECK_SECONDS = 15
 
 _state: dict = {"active": False, "detail": None, "announced": None}
