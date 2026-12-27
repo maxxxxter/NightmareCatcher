@@ -152,11 +152,25 @@ def _foreign_ranges(c, source_id: str, spec: TableSpec) -> list[tuple[float, flo
         (spec.name, source_id))]
 
 
-def _remap_event_refs(c, row: dict, raw: dict) -> None:
+def _mapped(c, source_id: str, tbl: str, src_id: Any) -> Optional[int]:
+    """Server-ID zu einer Quell-ID (nur, wenn der Eintrag noch existiert)."""
+    if not isinstance(src_id, int) or isinstance(src_id, bool):
+        return None
+    r = c.execute(f"""SELECT m.dst_id FROM history_import_ids m JOIN {tbl} t ON t.id = m.dst_id
+                      WHERE m.source_id = ? AND m.tbl = ? AND m.src_id = ?""", (source_id, tbl, src_id)).fetchone()
+    return r["dst_id"] if r else None
+
+
+def _remember(c, source_id: str, tbl: str, src_id: int, dst_id: int) -> None:
+    c.execute("INSERT OR REPLACE INTO history_import_ids (source_id, tbl, src_id, dst_id) VALUES (?, ?, ?, ?)",
+              (source_id, tbl, src_id, dst_id))
+
+
+def _remap_event_refs(c, source_id: str, row: dict, raw: dict) -> None:
     """IDs in ``detail_json`` eines übernommenen Ereignisses auf die IDs des Servers
-    umschreiben (Schlüssel aus ``_traceroute_key`` / ``_incident_key``). Ein noch nicht
-    übernommener Störungsfall wird vorgemerkt und beim Import des Falls nachgetragen
-    (:func:`_resolve_pending_incident`); unauflösbare Verweise fallen weg."""
+    umschreiben: Traceroute über ``_traceroute_key``, Störungsfall über die feste
+    Zuordnung (Störungsfälle kommen vor den Ereignissen). Unauflösbare Verweise fallen
+    weg, statt auf einen fremden Eintrag zu zeigen."""
     try:
         detail = json.loads(row.get("detail_json") or "null")
     except ValueError:
@@ -174,38 +188,51 @@ def _remap_event_refs(c, row: dict, raw: dict) -> None:
         else:
             detail["traceroute_id"] = new
     if "incident_id" in detail:
-        key, new = raw.get("_incident_key"), None
-        if isinstance(key, list) and len(key) == 2:
-            r = c.execute("SELECT id FROM incidents WHERE opened_ts = ? AND title = ? LIMIT 1", tuple(key)).fetchone()
-            new = r["id"] if r else None
-        detail.pop("incident_id", None)
-        if new is not None:
+        new = _mapped(c, source_id, "incidents", detail.get("incident_id"))
+        if new is None:
+            detail.pop("incident_id", None)
+        else:
             detail["incident_id"] = new
-        elif isinstance(key, list) and len(key) == 2:
-            detail["_incident_key"] = key
     row["detail_json"] = json.dumps(detail, ensure_ascii=False)
 
 
-def _resolve_pending_incident(c, incident_id: int, opened_ts: Any, title: Any) -> None:
-    c.execute(
-        """UPDATE events SET detail_json = json_set(json_remove(detail_json, '$._incident_key'), '$.incident_id', ?)
-           WHERE imported = 1 AND detail_json LIKE '%"_incident_key"%'
-             AND json_extract(detail_json, '$._incident_key[0]') = ?
-             AND json_extract(detail_json, '$._incident_key[1]') = ?""",
-        (incident_id, opened_ts, title))
-
-
-def _link_event_to_incidents(c, event_id: int, incident_keys: Any) -> None:
-    """Fall-Verknüpfungen eines Ereignisses (``_incidents``: Schlüssel opened_ts/Titel)."""
-    if not isinstance(incident_keys, list):
+def _link_event_to_incidents(c, source_id: str, event_id: int, incident_ids: Any) -> None:
+    """Fall-Verknüpfungen eines Ereignisses (``_incidents``: Quell-IDs der Störungsfälle)."""
+    if not isinstance(incident_ids, list):
         return
-    for key in incident_keys[:50]:
-        if not isinstance(key, list) or len(key) != 2:
-            continue
-        r = c.execute("SELECT id FROM incidents WHERE opened_ts = ? AND title = ? LIMIT 1", tuple(key)).fetchone()
-        if r:
-            c.execute("INSERT OR IGNORE INTO incident_events (incident_id, event_id) VALUES (?, ?)",
-                      (r["id"], event_id))
+    for src in incident_ids[:50]:
+        dst = _mapped(c, source_id, "incidents", src)
+        if dst is not None:
+            c.execute("INSERT OR IGNORE INTO incident_events (incident_id, event_id) VALUES (?, ?)", (dst, event_id))
+
+
+def _import_incident(c, source_id: str, rid: int, row: dict, raw: dict, now: float) -> bool:
+    """Störungsfall übernehmen. Identität: Quell-PC + Quell-ID (der Titel ändert sich mit
+    den Messwerten). Schon übernommen: Angaben aktualisieren, Verknüpfungen nachtragen.
+    Sonst: hat der Server genau diesen Fall schon (Beginn + Titel), wird er zugeordnet,
+    andernfalls neu angelegt, und zwar geschlossen (seine Diagnose läuft dort nicht mehr)."""
+    if row.get("status") != "closed":
+        row["status"] = "closed"
+        row["closed_ts"] = row.get("closed_ts") or now
+    dst = _mapped(c, source_id, "incidents", rid)
+    if dst is not None:
+        c.execute("""UPDATE incidents SET title = ?, closed_ts = COALESCE(?, closed_ts), cause_rule = ?,
+                         confidence = ?, scope_json = ? WHERE id = ?""",
+                  (row["title"], row.get("closed_ts"), row.get("cause_rule"), row.get("confidence"),
+                   row.get("scope_json"), dst))
+        _link_incident(c, dst, raw.get("_events"))
+        return False
+    where, params = _where_key(BY_NAME["incidents"], row)
+    existing = c.execute(f"SELECT id FROM incidents WHERE {where} LIMIT 1", params).fetchone()
+    if existing:
+        dst, ok = existing["id"], False
+    else:
+        cur = c.execute(f"INSERT INTO incidents ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                        tuple(row.values()))
+        dst, ok = cur.lastrowid, True
+    _remember(c, source_id, "incidents", rid, dst)
+    _link_incident(c, dst, raw.get("_events"))
+    return ok
 
 
 def _link_incident(c, incident_id: int, event_keys: Any) -> None:
@@ -276,33 +303,25 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
                     ok = _insert(c, spec, row, ignore=True) > 0
                 else:
                     ok = _insert(c, spec, row, ignore=True) > 0
+            elif spec.name == "incidents":
+                ok = _import_incident(c, source_id, rid, row, raw, now)
             elif spec.mode == "dedupe":
                 where, params = _where_key(spec, row)
                 existing = c.execute(f"SELECT rowid AS id FROM {spec.name} WHERE {where} LIMIT 1", params).fetchone()
                 if existing:
                     ok = False
                     if spec.name == "events":
-                        _link_event_to_incidents(c, existing["id"], raw.get("_incidents"))
-                    if spec.name == "incidents":
-                        # Fall schon da (früherer Upload): neue Verknüpfungen nachtragen
-                        _link_incident(c, existing["id"], raw.get("_events"))
-                        _resolve_pending_incident(c, existing["id"], row["opened_ts"], row["title"])
+                        _link_event_to_incidents(c, source_id, existing["id"], raw.get("_incidents"))
                 else:
                     if spec.name in LIVE_EXCLUDED:
                         row["imported"] = 1   # Verlauf, aber kein aktueller Zustand für die Diagnose
                     if spec.name == "events":
-                        _remap_event_refs(c, row, raw)
-                    if spec.name == "incidents" and row.get("status") != "closed":
-                        row["status"] = "closed"
-                        row["closed_ts"] = row.get("closed_ts") or now
+                        _remap_event_refs(c, source_id, row, raw)
                     cur = c.execute(
                         f"INSERT INTO {spec.name} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                         tuple(row.values()))
                     if spec.name == "events":
-                        _link_event_to_incidents(c, cur.lastrowid, raw.get("_incidents"))
-                    if spec.name == "incidents":
-                        _link_incident(c, cur.lastrowid, raw.get("_events"))
-                        _resolve_pending_incident(c, cur.lastrowid, row["opened_ts"], row["title"])
+                        _link_event_to_incidents(c, source_id, cur.lastrowid, raw.get("_incidents"))
                     ok = True
             else:  # gapfill
                 ts = row[spec.ts_column]

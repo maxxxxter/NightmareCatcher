@@ -22,10 +22,9 @@ def _event_keys(incident_id: int) -> list[list]:
     return [[r["ts"], r["source"], r["category"], r["message"], r["device_name"]] for r in rows]
 
 
-def _incident_keys_of_event(event_id: int) -> list[list]:
-    rows = query("""SELECT i.opened_ts, i.title FROM incident_events ie JOIN incidents i ON i.id = ie.incident_id
-                    WHERE ie.event_id = ?""", (event_id,))
-    return [[r["opened_ts"], r["title"]] for r in rows]
+def _incident_ids_of_event(event_id: int) -> list[int]:
+    return [r["incident_id"] for r in query("SELECT incident_id FROM incident_events WHERE event_id = ?",
+                                             (event_id,))]
 
 
 def count_between(spec: TableSpec, after_rowid: int, upto_rowid: int) -> int:
@@ -38,8 +37,8 @@ def count_between(spec: TableSpec, after_rowid: int, upto_rowid: int) -> int:
 
 
 def _event_refs(row: dict) -> None:
-    """Verweise eines Ereignisses auf Traceroute oder Störungsfall per Schlüssel statt
-    per ID mitgeben: auf dem Server bekommen beide neue IDs (Importer schreibt um)."""
+    """Verweis eines Ereignisses auf eine Traceroute per Schlüssel mitgeben: auf dem Server
+    bekommt sie eine neue ID (Importer schreibt um). Störungsfälle laufen über ihre Quell-ID."""
     try:
         detail = json.loads(row.get("detail_json") or "null")
     except ValueError:
@@ -51,11 +50,8 @@ def _event_refs(row: dict) -> None:
         r = query("SELECT ts, device_name, target FROM traceroutes WHERE id = ?", (tr,))
         if r:
             row["_traceroute_key"] = [r[0]["ts"], r[0]["device_name"], r[0]["target"]]
-    inc = detail.get("incident_id")
-    if isinstance(inc, int) and not isinstance(inc, bool):
-        r = query("SELECT opened_ts, title FROM incidents WHERE id = ?", (inc,))
-        if r:
-            row["_incident_key"] = [r[0]["opened_ts"], r[0]["title"]]
+    # incident_id: die Quell-ID genügt, der Server ordnet sie über history_import_ids zu
+    # (der Titel eines Falls ändert sich, taugt nicht als Schlüssel).
 
 
 INCIDENT_EVENT_KEYS = 1000   # höchstens so viele Ereignis-Schlüssel je Störungsfall-Zeile (Stapelgröße)
@@ -92,7 +88,7 @@ def read_batch(spec: TableSpec, after_rowid: int, limit: int = MAX_BATCH_ROWS,
                max_bytes: int = TARGET_BATCH_BYTES, upto_rowid: Optional[int] = None) -> list[dict]:
     """Nächster Stapel nach ``after_rowid`` (höchstens ``limit`` Zeilen, ungefähr
     ``max_bytes`` JSON). ``upto_rowid``: nur bis zu dieser rowid (Stand beim Start).
-    Jede Zeile trägt ``_rowid``; Ereignisse ggf. ``_incidents`` (Schlüssel ihrer Störungsfälle),
+    Jede Zeile trägt ``_rowid``; Ereignisse ggf. ``_incidents`` (Quell-IDs ihrer Störungsfälle),
     Störungsfälle ``_events`` (Schlüssel der jüngsten
     verknüpften Ereignisse)."""
     cols = ", ".join(spec.columns)
@@ -117,7 +113,7 @@ def read_batch(spec: TableSpec, after_rowid: int, limit: int = MAX_BATCH_ROWS,
             row["_events"] = keys[-INCIDENT_EVENT_KEYS:]
         elif spec.name == "events":
             _event_refs(row)
-            inc = _incident_keys_of_event(row["_rowid"])
+            inc = _incident_ids_of_event(row["_rowid"])
             if inc:
                 row["_incidents"] = inc
         # UTF-8-Bytes zählen (so geht es übers Netz), nicht Zeichen.

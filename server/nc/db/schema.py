@@ -284,6 +284,15 @@ CREATE TABLE IF NOT EXISTS history_import_progress (
     gap_max_ts REAL,                               -- übernommenen Werte (andere Quellen füllen ihn nicht)
     PRIMARY KEY (source_id, tbl)
 );
+-- Feste Zuordnung Quell-ID -> Server-ID je Quell-PC (Störungsfälle: ihr Titel ändert sich,
+-- taugt also nicht als Schlüssel; Verweise der Ereignisse werden hierüber aufgelöst).
+CREATE TABLE IF NOT EXISTS history_import_ids (
+    source_id TEXT NOT NULL,
+    tbl TEXT NOT NULL,
+    src_id INTEGER NOT NULL,
+    dst_id INTEGER NOT NULL,
+    PRIMARY KEY (source_id, tbl, src_id)
+);
 -- Lückenfüller-Grenze je Tabelle, für alle Quellen gleich: erster eigener Wert des
 -- Servers, ermittelt vor dem ersten Import in diese Tabelle (also ohne übernommene Zeilen).
 -- NULL = Server hatte noch nichts; beim ersten Abschluss eines Uploads wird sie fest.

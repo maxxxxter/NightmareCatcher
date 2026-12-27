@@ -8,7 +8,9 @@ Arten der Übernahme (``mode``):
                spätestes ``last_seen``, „bekannt“ bleibt bekannt).
 - ``dedupe``   Messreihen eines Geräts (Messungen, Traceroutes, Ereignisse,
                Störungsfälle): übernommen, außer der Server hat genau diesen Eintrag
-               schon (gleicher Schlüssel, z. B. Zeitpunkt + Gerät + Ziel).
+               schon (gleicher Schlüssel, z. B. Zeitpunkt + Gerät + Ziel). Störungsfälle
+               werden zusätzlich über Quell-PC + Quell-ID wiedererkannt
+               (``history_import_ids``), weil sich ihr Titel ändert.
 - ``gapfill``  Zeitreihen, die jeder NightmareCatcher selbst aus UniFi oder dem
                Dauerping erzeugt: nur die Zeit **vor** dem ersten eigenen Wert des
                Servers (Grenze je Tabelle, ermittelt vor dem ersten Import, gilt für

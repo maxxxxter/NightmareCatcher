@@ -753,3 +753,28 @@ def test_imported_wan_up_does_not_clear_live_outage(nc_db, server_db):
             {"_rowid": 1, "ts": now - 30, "source": "unifi_gateway", "up": 1}])
         snap = snapshot.build(now)
     assert any(e["message"] == "Internet weg" for e in snap.events)
+
+
+def test_incident_title_change_keeps_one_server_incident(nc_db, server_db, fixed_identity):
+    """Der Titel eines Falls ändert sich mit den Messwerten: ein zweiter Upload erkennt ihn
+    über Quell-PC + Quell-ID wieder, statt einen zweiten Fall anzulegen."""
+    from nc.db.conn import tx
+    from nc.migration import uploader
+    with tx() as c:
+        inc = c.execute("INSERT INTO incidents (opened_ts, status, title) VALUES (?, 'open', 'Uplink 93 %')",
+                        (NOW - 900,)).lastrowid
+        ev = c.execute("INSERT INTO events (ts, source, severity, category, message) VALUES (?, 'agent', 'warning', "
+                       "'packet_loss', 'V1')", (NOW - 890,)).lastrowid
+        c.execute("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", (inc, ev))
+    switch_to_agent()
+    uploader.run_once(BridgeTransport(server_db))
+    with tx() as c:
+        c.execute("UPDATE incidents SET title = 'Uplink 96 %' WHERE id = ?", (inc,))
+        ev2 = c.execute("INSERT INTO events (ts, source, severity, category, message) VALUES (?, 'agent', 'warning', "
+                        "'packet_loss', 'V2')", (NOW - 500,)).lastrowid
+        c.execute("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", (inc, ev2))
+    uploader.run_once(BridgeTransport(server_db))
+    rows = server_rows(server_db, "SELECT id, title FROM incidents WHERE opened_ts = ?", (NOW - 900,))
+    assert [r["title"] for r in rows] == ["Uplink 96 %"]
+    n = server_rows(server_db, "SELECT COUNT(*) AS n FROM incident_events WHERE incident_id = ?", (rows[0]["id"],))[0]["n"]
+    assert n == 2
