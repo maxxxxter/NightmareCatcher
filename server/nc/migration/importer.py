@@ -149,6 +149,49 @@ def _foreign_ranges(c, source_id: str, spec: TableSpec) -> list[tuple[float, flo
         (spec.name, source_id))]
 
 
+def _remap_event_refs(c, row: dict, raw: dict) -> None:
+    """IDs in ``detail_json`` eines übernommenen Ereignisses auf die IDs des Servers
+    umschreiben (Schlüssel aus ``_traceroute_key`` / ``_incident_key``). Ein noch nicht
+    übernommener Störungsfall wird vorgemerkt und beim Import des Falls nachgetragen
+    (:func:`_resolve_pending_incident`); unauflösbare Verweise fallen weg."""
+    try:
+        detail = json.loads(row.get("detail_json") or "null")
+    except ValueError:
+        return
+    if not isinstance(detail, dict) or not ({"traceroute_id", "incident_id"} & detail.keys()):
+        return
+    if "traceroute_id" in detail:
+        key, new = raw.get("_traceroute_key"), None
+        if isinstance(key, list) and len(key) == 3:
+            r = c.execute("SELECT id FROM traceroutes WHERE ts = ? AND device_name = ? AND target = ? LIMIT 1",
+                          tuple(key)).fetchone()
+            new = r["id"] if r else None
+        if new is None:
+            detail.pop("traceroute_id", None)
+        else:
+            detail["traceroute_id"] = new
+    if "incident_id" in detail:
+        key, new = raw.get("_incident_key"), None
+        if isinstance(key, list) and len(key) == 2:
+            r = c.execute("SELECT id FROM incidents WHERE opened_ts = ? AND title = ? LIMIT 1", tuple(key)).fetchone()
+            new = r["id"] if r else None
+        detail.pop("incident_id", None)
+        if new is not None:
+            detail["incident_id"] = new
+        elif isinstance(key, list) and len(key) == 2:
+            detail["_incident_key"] = key
+    row["detail_json"] = json.dumps(detail, ensure_ascii=False)
+
+
+def _resolve_pending_incident(c, incident_id: int, opened_ts: Any, title: Any) -> None:
+    c.execute(
+        """UPDATE events SET detail_json = json_set(json_remove(detail_json, '$._incident_key'), '$.incident_id', ?)
+           WHERE imported = 1 AND detail_json LIKE '%"_incident_key"%'
+             AND json_extract(detail_json, '$._incident_key[0]') = ?
+             AND json_extract(detail_json, '$._incident_key[1]') = ?""",
+        (incident_id, opened_ts, title))
+
+
 def _link_incident(c, incident_id: int, event_keys: Any) -> None:
     if not isinstance(event_keys, list):
         return
@@ -212,11 +255,15 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
                     ok = _insert(c, spec, row, ignore=True) > 0
             elif spec.mode == "dedupe":
                 where, params = _where_key(spec, row)
-                if c.execute(f"SELECT 1 FROM {spec.name} WHERE {where} LIMIT 1", params).fetchone():
+                existing = c.execute(f"SELECT rowid AS id FROM {spec.name} WHERE {where} LIMIT 1", params).fetchone()
+                if existing:
                     ok = False
+                    if spec.name == "incidents":
+                        _resolve_pending_incident(c, existing["id"], row["opened_ts"], row["title"])
                 else:
                     if spec.name == "events":
                         row["imported"] = 1   # zählt nicht für Diagnose und Mail-Bericht
+                        _remap_event_refs(c, row, raw)
                     if spec.name == "incidents" and row.get("status") != "closed":
                         row["status"] = "closed"
                         row["closed_ts"] = row.get("closed_ts") or now
@@ -225,6 +272,7 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
                         tuple(row.values()))
                     if spec.name == "incidents":
                         _link_incident(c, cur.lastrowid, raw.get("_events"))
+                        _resolve_pending_incident(c, cur.lastrowid, row["opened_ts"], row["title"])
                     ok = True
             else:  # gapfill
                 ts = row[spec.ts_column]

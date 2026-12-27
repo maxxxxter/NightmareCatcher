@@ -63,7 +63,7 @@ stoppen bis „Erneut hochladen“.
 | Art | Tabellen | Übernahme auf dem Server |
 |---|---|---|
 | Bestand | `unifi_devices`, `device_floor_map`, `clients`, `topology_links` | fehlende kommen dazu, vorhandene behält der Server (Clients: frühestes erstes / spätestes letztes Sehen, „bekannt“ bleibt) |
-| Messreihen | `events`, `incidents` (+ Verknüpfungen), `measurements`, `traceroutes` | außer der Server hat genau diesen Eintrag schon (Zeitpunkt + Gerät + Ziel bzw. Text) |
+| Messreihen | `traceroutes`, `events`, `incidents` (+ Verknüpfungen), `measurements` | außer der Server hat genau diesen Eintrag schon (Zeitpunkt + Gerät + Ziel bzw. Text). `traceroute_id`/`incident_id` in Ereignis-Details werden auf die neuen IDs des Servers umgeschrieben (über Schlüssel, Störungsfälle beim Import des Falls nachgetragen) |
 | Zeitreihen aus UniFi/Dauerping | `client_samples`, `wan_context`, `ping_history`, `lan_throughput`, `lan_throughput_5m` | nur die Zeit **vor** dem ersten eigenen Wert des Servers (übernommene Durchsatz-Rohwerte unterhalb der Verdichtungs-Marke werden beim Abschluss zu 5-min-Werten verdichtet, soweit es dort noch keine gibt) und nicht in einem Zeitraum, den schon ein anderer Quell-PC gefüllt hat; gleiche Zeile nie doppelt. Die Grenze gilt je Tabelle für alle Quell-PCs (`history_gapfill_bounds`), ermittelt vor dem ersten Import (ohne übernommene Zeilen); hatte der Server noch nichts, wird sie beim ersten Abschluss fest. Eigene WLAN-Werte eines PCs (`client_samples` mit Quelle `agent`) nur per Schlüssel entdoppelt |
 
 Nicht hochgeladen: Einstellungen (Zugangsdaten, gehören zum PC), Agent-Aufträge,

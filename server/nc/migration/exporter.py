@@ -31,6 +31,27 @@ def count_between(spec: TableSpec, after_rowid: int, upto_rowid: int) -> int:
     return int(r[0]["n"]) if r else 0
 
 
+def _event_refs(row: dict) -> None:
+    """Verweise eines Ereignisses auf Traceroute oder Störungsfall per Schlüssel statt
+    per ID mitgeben: auf dem Server bekommen beide neue IDs (Importer schreibt um)."""
+    try:
+        detail = json.loads(row.get("detail_json") or "null")
+    except ValueError:
+        return
+    if not isinstance(detail, dict):
+        return
+    tr = detail.get("traceroute_id")
+    if isinstance(tr, int) and not isinstance(tr, bool):
+        r = query("SELECT ts, device_name, target FROM traceroutes WHERE id = ?", (tr,))
+        if r:
+            row["_traceroute_key"] = [r[0]["ts"], r[0]["device_name"], r[0]["target"]]
+    inc = detail.get("incident_id")
+    if isinstance(inc, int) and not isinstance(inc, bool):
+        r = query("SELECT opened_ts, title FROM incidents WHERE id = ?", (inc,))
+        if r:
+            row["_incident_key"] = [r[0]["opened_ts"], r[0]["title"]]
+
+
 ROLE_EVENT_MARK = "local_role_change"   # Ereignisse über den Wechsel selbst: nicht hochladen
 
 
@@ -78,6 +99,8 @@ def read_batch(spec: TableSpec, after_rowid: int, limit: int = MAX_BATCH_ROWS,
         row = {k: r[k] for k in r.keys()}
         if spec.name == "incidents":
             row["_events"] = _event_keys(row["_rowid"])
+        elif spec.name == "events":
+            _event_refs(row)
         # UTF-8-Bytes zählen (so geht es übers Netz), nicht Zeichen.
         n = len(json.dumps(row, ensure_ascii=False, default=str).encode("utf-8")) + 2
         if n > max_bytes:

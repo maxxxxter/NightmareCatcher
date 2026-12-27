@@ -558,3 +558,41 @@ def test_compaction_skips_uploaded_aggregates(nc_db, server_db):
     rows = server_rows(server_db, "SELECT ts, rx_avg_bps FROM lan_throughput_5m WHERE device_mac = "
                                   "'f0:00:00:00:00:02' ORDER BY ts")
     assert [(r["ts"], r["rx_avg_bps"]) for r in rows] == [(base, 777.0), (base + 300, 200.0)]
+
+
+def test_event_references_are_remapped_to_server_ids(nc_db, server_db):
+    """Traceroutes und Störungsfälle bekommen auf dem Server neue IDs; Ereignisse, die auf
+    sie verweisen, zeigen danach auf die übernommenen Einträge, nicht auf fremde."""
+    import json
+
+    from nc.db.conn import tx
+    from nc.migration import exporter, importer
+    from nc.migration.tables import TABLES
+    server_db.execute("INSERT INTO traceroutes (ts, device_name, target, trigger, hops_json) "
+                      "VALUES (?, 'Keller', '9.9.9.9', 'manual', '[]')", (NOW - 50,))
+    server_db.execute("INSERT INTO incidents (opened_ts, status, title) VALUES (?, 'closed', 'Fremder Fall')",
+                      (NOW - 40,))
+    server_db.commit()
+    with tx() as c:
+        tr = c.execute("INSERT INTO traceroutes (ts, device_name, target, trigger, hops_json) "
+                       "VALUES (?, 'Buero', '1.1.1.1', 'anomaly', '[]')", (NOW - 900,)).lastrowid
+        inc = c.execute("INSERT INTO incidents (opened_ts, status, title) VALUES (?, 'closed', 'WLAN schwach')",
+                        (NOW - 800,)).lastrowid
+        c.execute("INSERT INTO events (ts, source, severity, category, device_name, message, detail_json) "
+                  "VALUES (?, 'agent', 'info', 'traceroute', 'Buero', 'Traceroute', ?)",
+                  (NOW - 899, json.dumps({"traceroute_id": tr, "trigger": "anomaly"})))
+        c.execute("INSERT INTO events (ts, source, severity, category, message, detail_json) "
+                  "VALUES (?, 'server', 'warning', 'diagnosis', 'Störung erkannt', ?)",
+                  (NOW - 799, json.dumps({"incident_id": inc})))
+    assert (tr, inc) == (1, 1)
+    batches = [(spec.name, exporter.read_batch(spec, 0)) for spec in TABLES]
+    with use(server_db):
+        for name, rows in batches:
+            importer.import_batch(SRC, "Buero", name, rows)
+    new_tr = server_rows(server_db, "SELECT id FROM traceroutes WHERE device_name = 'Buero'")[0]["id"]
+    new_inc = server_rows(server_db, "SELECT id FROM incidents WHERE title = 'WLAN schwach'")[0]["id"]
+    assert new_tr != 1 and new_inc != 1
+    det = {r["category"]: json.loads(r["detail_json"]) for r in server_rows(
+        server_db, "SELECT category, detail_json FROM events WHERE imported = 1")}
+    assert det["traceroute"]["traceroute_id"] == new_tr
+    assert det["diagnosis"] == {"incident_id": new_inc}

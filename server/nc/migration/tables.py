@@ -49,8 +49,9 @@ class TableSpec:
         return "opened_ts" if self.name == "incidents" else self.ts_column
 
 
-# Reihenfolge = Upload-Reihenfolge: Bestand zuerst, Ereignisse vor Störungsfällen
-# (die auf Ereignisse verweisen), große Zeitreihen zuletzt.
+# Reihenfolge = Upload-Reihenfolge: Bestand zuerst, Traceroutes vor Ereignissen (die per
+# traceroute_id auf sie verweisen), Ereignisse vor Störungsfällen (die auf Ereignisse
+# verweisen), große Zeitreihen zuletzt.
 TABLES: tuple[TableSpec, ...] = (
     TableSpec("unifi_devices", "merge",
               ("device_mac", "ts", "device_name", "device_type", "state", "model", "uptime", "satisfaction",
@@ -60,6 +61,8 @@ TABLES: tuple[TableSpec, ...] = (
               ("mac", "name", "ip", "is_wired", "ap_mac", "switch_mac", "switch_port", "first_seen", "last_seen",
                "is_known"), key=("mac",)),
     TableSpec("topology_links", "merge", ("child_mac", "parent_mac", "port", "ts"), key=("child_mac",)),
+    TableSpec("traceroutes", "dedupe", ("ts", "device_name", "target", "trigger", "hops_json"),
+              key=("ts", "device_name", "target")),
     TableSpec("events", "dedupe",
               ("ts", "source", "severity", "category", "device_name", "floor", "message", "detail_json"),
               key=("ts", "source", "category", "message", "device_name")),
@@ -71,8 +74,6 @@ TABLES: tuple[TableSpec, ...] = (
                "loss_percent", "avg_latency_ms", "jitter_ms", "connection_type", "wlan_signal_percent",
                "wlan_channel", "rssi_dbm", "band", "bssid", "tx_rate_mbps"),
               key=("ts", "device_name", "target_label")),
-    TableSpec("traceroutes", "dedupe", ("ts", "device_name", "target", "trigger", "hops_json"),
-              key=("ts", "device_name", "target")),
     TableSpec("client_samples", "gapfill",
               ("ts", "mac", "rssi", "channel", "band", "bssid", "tx_rate_mbps", "source"), key=("mac", "ts", "source"),
               gapfill_scope=("source", "unifi")),
