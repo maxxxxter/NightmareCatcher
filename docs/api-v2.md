@@ -59,12 +59,54 @@ Frontend-Pakete entwickeln gegen 501-Antworten mit eigenen Beispieldaten
 
 ## 2. Zugangsschutz
 
-Umsetzung: `server/nc/core/auth.py`.
+Umsetzung: `server/nc/core/auth.py`, Ausbaustufen und lokale Sitzung (2.1, P11):
+`server/nc/core/capabilities.py`, `server/nc/core/session.py`, `server/nc/core/access.py`.
+
+### Ausbaustufen (2.1, P11)
+
+Einstellung `server_module_enabled` (Gruppe „Server-Modul“, ab Werk **aus**):
+
+| | Stufe 1 „lokal“ (aus) | Stufe 2 „Server“ (an) |
+|---|---|---|
+| Bindung | nur `127.0.0.1` | `server.host` aus config.yaml (Standard `0.0.0.0`) |
+| Anfragen von anderen Geräten | **403** `{"code": "server_module_off"}` | wie 2.0 (Lesen offen, Admin per Passwort) |
+| `/api/*` vom PC selbst | nur mit Sitzungs-Token, sonst **401** `{"code": "session_required"}` | Lesen offen; Admin-Ausnahme nur mit Sitzungs-Token |
+| Agenten (`require_agent`) | **409** `server_module_required` | wie 2.0 (optional Agent-Token) |
+
+- Umschalten bindet ohne Programmneustart neu (`server/run.py` prüft alle 2 s
+  `capabilities.restart_required()`).
+- Bestands-DB (v1.x/2.0) ohne den Schlüssel: Server-Modul wird beim ersten Start
+  **eingeschaltet** (war bisher immer ein Server mit Agenten). Neue Installationen
+  starten in Stufe 1.
+- Der Schlüssel ist gerätebezogen: weder im Export noch im Import.
+- Ohne Sitzungs-Token auch in Stufe 1 erreichbar: `/api/ping`, `/api/version`,
+  `/api/v2/meta/capabilities`, `/api/v2/home-health` (Karte im Speed-Monitor am
+  selben PC), `/api/v2/bridge/webhook` (eigenes Token).
+
+### Lokales Sitzungs-Token (2.1, Regel 4)
+
+Loopback gilt nicht automatisch als vertrauenswürdig. Nur die eigene Oberfläche
+bekommt ein Sitzungs-Token:
+
+1. Der Prozess erzeugt beim Öffnen der Oberfläche ein **Start-Token**
+   (`session.issue_launch_token()` bzw. `session.launch_url(base)`): einmalig,
+   120 s gültig, nur im Speicher.
+2. `GET /session/start?launch_token=…` (nur vom PC selbst) setzt das Cookie
+   `nc_session` (HttpOnly, SameSite=Strict, 90 Tage) und leitet auf `/` weiter.
+   Ungültiges Token: Weiterleitung ohne Cookie.
+3. Programme ohne Browser schicken das Geheimnis als Header `X-NC-Session`
+   (das eingebettete Fenster aus P15 holt es sich in-process mit
+   `session.issue_session()`).
+
+Sitzungs-Geheimnisse liegen nur als SHA-256-Hash in der DB (`ui_session_hashes`,
+höchstens 8, das älteste fällt heraus). Wird das Token als **Cookie** geschickt,
+braucht eine schreibende Anfrage einen passenden `Origin`-Header oder
+`Sec-Fetch-Site: same-origin`, sonst **403** `{"code": "origin_required"}`.
 
 ### Admin (`require_admin`)
 
-- **Lokal** (Client-Adresse `127.0.0.1`, `::1` oder `localhost`) ist immer erlaubt –
-  **aber nur**, wenn keiner der Proxy-Header `Forwarded`, `X-Forwarded-For`,
+- **Lokal** (Client-Adresse `127.0.0.1`, `::1` oder `localhost`) ist erlaubt, wenn die
+  Anfrage das **lokale Sitzungs-Token** trägt (2.1) – **und nur**, wenn keiner der Proxy-Header `Forwarded`, `X-Forwarded-For`,
   `X-Real-IP` gesetzt ist **und** der `Host`-Header `localhost`, `127.0.0.1` oder
   `[::1]` (beliebiger Port) lautet. Das verhindert DNS-Rebinding: Eine fremde Webseite,
   deren Name auf 127.0.0.1 zeigt, schickt ihren eigenen Namen als `Host` und gilt
@@ -80,11 +122,14 @@ Umsetzung: `server/nc/core/auth.py`.
   aber **nicht** als Fehlversuch (Neuladen der Seite sperrt nicht).
 - Das Passwort liegt nur als PBKDF2-Hash (Schlüssel `admin_password_hash`) in der
   Settings-Tabelle und ist kein Teil von Export/Import.
-- `GET /api/v2/admin/status` meldet `password_set`, `local`, `agent_token_set`.
+- `GET /api/v2/admin/status` meldet `password_set`, `local`, `agent_token_set`,
+  `session` (gültiges lokales Sitzungs-Token) und `stage` (`local`/`server`).
 
 ### Agent-Token (`require_agent`)
 
-- Nur wirksam, wenn die Einstellung `agent_token` gesetzt ist. Ohne Token bleiben die
+- Seit 2.1 nur mit Server-Modul (Funktion `agents`), sonst **409**
+  `{"detail": {"code": "server_module_required", "feature": "agents", "message": …}}`.
+- Das Token ist nur wirksam, wenn die Einstellung `agent_token` gesetzt ist. Ohne Token bleiben die
   Agent-Endpunkte offen (abwärtskompatibel zu v1.x-Agenten). Abschalten: Token mit
   `PUT /api/v2/admin/settings` und `{"_clear": ["agent_token"]}` leeren (ein leerer
   String behält das Token, siehe 5.3).
@@ -190,7 +235,8 @@ Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert. Die v1-Aliase
 | PUT | `/api/v2/admin/settings` | Admin | B1 | wie GET, oder 422 `SettingsErrorOut`; `_clear` leert Geheimnisse |
 | GET | `/api/v2/admin/settings/defaults` | offen | B1 | Empfehlungen ohne Geheimnisse |
 | GET | `/api/v2/admin/settings/schema` | offen | B1 | `{"groups": {...}, "settings": [...]}` |
-| GET | `/api/v2/admin/settings/export` | Admin | B1 | Sicherung inkl. Klartext-Geheimnissen |
+| GET | `/api/v2/admin/settings/export` | Admin | B1/P11 | Sicherung **ohne** Geheimnisse (`secrets_omitted`) |
+| POST | `/api/v2/admin/settings/export` | Admin | P11 | mit `{"include_secrets": true, "confirm": true}` inkl. Klartext-Geheimnissen; ohne `confirm` 400 |
 | POST | `/api/v2/admin/settings/import` | Admin | B1 | `{"success","message"}` oder 422 |
 | PUT | `/api/v2/admin/floor-map` | Admin | B1 | `{"status": "ok"}` |
 | GET | `/api/v2/admin/autostart` | Admin | B1 | `{"supported","enabled"}` |
@@ -200,6 +246,13 @@ Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert. Die v1-Aliase
 | GET | `/api/v2/admin/loops` | Admin | B1 | `list[LoopStatus]` |
 | POST | `/api/v2/admin/test/mail` | Admin | B1 | `ResultOut` |
 | POST | `/api/v2/admin/test/unifi` | Admin | B1 | `UnifiTestOut` (`ResultOut` + `legacy`, `integration`) |
+
+### Ausbaustufe und Sitzung (`nc/api/meta.py`, P11)
+
+| Methode | Pfad | Schutz | Paket | Antwort |
+|---|---|---|---|---|
+| GET | `/api/v2/meta/capabilities` | offen (auch ohne Sitzung) | P11 | Stufe, Bindung, Funktionsumfang (5.9) |
+| GET | `/session/start?launch_token=…` | nur vom PC selbst | P11 | 303 auf `/`, setzt Cookie `nc_session` |
 
 ### Vertrags-Endpunkte der Pakete (`nc/api/_contract.py`, umgesetzt)
 
@@ -491,7 +544,10 @@ meldete P2 vorher als `port_errors` mit `detail.kind = "speed_drop"`.
   bei Geheimnissen ist `default` immer `false`. Grundlage der neuen
   Einstellungen-Seite (P8).
 - **Export** `{"nightmarecatcher_settings": {...}, "floor_map": {mac: {"floor", "source"}},
-  "exported_at", "app_version"}` – enthält Geheimnisse im Klartext.
+  "secrets_included", "secrets_omitted", "exported_at", "app_version"}`. Per `GET` ohne
+  Geheimnisse (`secrets_omitted` nennt die gesetzten Schlüssel); Klartext nur per `POST`
+  mit `{"include_secrets": true, "confirm": true}` (2.1, Regel 4). `server_module_enabled`
+  ist nie enthalten und wird beim Import ignoriert.
   **Import** nimmt dasselbe Format; nur bekannte Schlüssel werden übernommen.
 - **`floor-map`**: `{mac: floor}` – setzt Etagen manuell (`source = "manual"`);
   `null`/`""` speichert „bewusst nicht zugeordnet“ (übersteuert die Automatik).
@@ -945,6 +1001,39 @@ ab. Ein- und ausschalten: `local_measure_enabled` (Standard an). Schwellen aus d
 Desktop-Apps) oder `no_adapter`. `log`: die letzten 50 Protokollzeilen.
 
 ---
+
+### 5.9 Ausbaustufe (P11, `GET /api/v2/meta/capabilities`)
+
+```json
+{
+  "stage": "local",                       // "local" (Stufe 1) | "server" (Stufe 2)
+  "server_module_enabled": false,
+  "bind": {"host": "127.0.0.1", "port": 8000, "lan": false},   // null, wenn nicht über run.py gestartet
+  "restart_required": false,              // Bindung passt (noch) nicht zur Stufe; run.py bindet gleich neu
+  "access": {"session_required": true, "session": true,
+             "admin_password_relevant": false, "admin_password_set": false},
+  "features": {
+    "agents":   {"label": "Weitere Agenten und Befehlskanal", "status": "unavailable",
+                 "hint": "Nur mit Server-Modul möglich", "detail": "…", "requires_server_module": true},
+    "diagnosis": {"label": "Diagnose", "status": "limited",
+                  "hint": "Volle Funktion mit Server-Modul", "detail": "Lokal: dieser PC und UniFi. …",
+                  "requires_server_module": false},
+    "settings": {"label": "Einstellungen", "status": "full", "hint": null, "detail": null,
+                 "requires_server_module": false}
+  }
+}
+```
+
+Funktionen (feste IDs, Reihenfolge = Anzeige): `agents`, `remote_access`,
+`reports_24_7` (Stufe 1: `unavailable`); `diagnosis`, `device_watch`, `gauges`,
+`patterns`, `notifications` (Stufe 1: `limited`); `local_measurement`,
+`unifi_detectors`, `speed_monitor_bridge`, `settings` (immer `full`). In Stufe 2
+ist alles `full`, `hint`/`detail` sind dann `null`. Neue Funktionen nur in
+`core/capabilities.py` (`FEATURES`) ergänzen.
+
+Python-Seite für andere Pakete: `capabilities.stage()`, `status(id)`,
+`is_available(id)`, `require(id)` (FastAPI-Abhängigkeit, 409
+`server_module_required`), `snapshot()`.
 
 ## 6. Modell-Index (`server/nc/api/models.py`)
 

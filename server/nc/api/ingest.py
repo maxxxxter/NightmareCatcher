@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from nc.api.models import (AgentCommand, AgentCommandCreateIn, AgentCommandCreateOut, AgentCommandResultIn,
                            AgentCommandsOut, ReportIn, ReportOut, StatusOut, TracerouteCreatedOut, TracerouteIn,
                            TracerouteOut)
+from nc.core import capabilities
 from nc.core.auth import require_admin, require_agent
 from nc.core.events import emit
 from nc.core.registry import register_router
@@ -104,7 +105,7 @@ def agent_command_result(command_id: int, payload: AgentCommandResultIn) -> Stat
 
 
 @router.post("/api/v2/agent/commands", response_model=AgentCommandCreateOut,
-             dependencies=[Depends(require_admin)])
+             dependencies=[Depends(require_admin), Depends(capabilities.require("agents"))])
 def create_agent_command(payload: AgentCommandCreateIn) -> AgentCommandCreateOut:
     """Auftrag an einen Agenten von Hand (Admin). Der Marker legt seine Aufträge serverseitig
     an (diagnosis.engine), nicht über diesen Endpunkt. Payload je Art geprüft (models)."""

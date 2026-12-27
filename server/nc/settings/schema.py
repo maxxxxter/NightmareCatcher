@@ -42,6 +42,7 @@ class Setting:
 
 GROUPS = {
     "general": "Allgemein",
+    "server": "Server-Modul",
     "unifi": "UniFi-Controller",
     "monitor": "Überwachung",
     "ping": "Dauerping",
@@ -80,6 +81,12 @@ SETTINGS: list[Setting] = [
     S("incident_close_after_seconds", "int", 600, "general", "Störungsfall schließen nach", threshold=True,
       advanced=True, min=60, max=86400, unit="s",
       help="So lange muss der Befund verschwunden sein, bis ein Störungsfall als behoben gilt"),
+
+    # Server-Modul (P11, Konzept 2.1): ab Werk aus = Stufe 1 (nur dieser PC)
+    S("server_module_enabled", "bool", False, "server", "Dieses Gerät ist der Heimnetz-Server",
+      help="Aus: NightmareCatcher läuft nur an diesem PC (127.0.0.1). An: offen im Heimnetz, nimmt Agenten "
+           "anderer PCs an und ist vom Handy erreichbar. Danach ein Admin-Passwort vergeben. Der Server "
+           "bindet nach dem Speichern von selbst neu."),
 
     # UniFi
     S("unifi_enabled", "bool", True, "unifi", "UniFi-Anbindung aktiv"),

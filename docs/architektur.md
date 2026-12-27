@@ -307,6 +307,16 @@ Entfallen (`REMOVED_KEYS`): `wan_max_mbps`, `throughput_poll_seconds`,
 
 ---
 
+### Ausbaustufen (2.1, P11)
+
+`server_module_enabled` (Gruppe `server`) schaltet zwischen Stufe 1 (nur dieser PC,
+Bindung 127.0.0.1) und Stufe 2 (Heimnetz-Server). Wer etwas abhängig von der Stufe
+tut, fragt **nur** `nc.core.capabilities` (Funktions-IDs, `require()`), nie die
+Einstellung direkt. Der Zugang je Stufe sitzt zentral in `nc.core.access`
+(Middleware) und `nc.core.auth`; das lokale Sitzungs-Token in `nc.core.session`.
+`server/run.py` öffnet die DB vor dem Binden, bindet je Stufe und bindet beim
+Umschalten neu. Details: `docs/api-v2.md`, Abschnitte 2 und 5.9.
+
 ## 6. Laufzeitzustand (`nc/core/state.py`)
 
 Nur im Speicher; alles, was einen Neustart überleben muss, gehört in die DB.

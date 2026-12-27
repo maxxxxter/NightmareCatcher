@@ -1,5 +1,24 @@
 # Changelog
 
+## v2.1.0 (in Arbeit)
+
+### Neu
+- **Server-Modul als Schalter** (Einstellungen → Server-Modul, ab Werk aus): Ohne
+  Server-Modul läuft NightmareCatcher nur an diesem PC (Bindung 127.0.0.1, keine
+  Agenten, kein Zugriff vom Handy). Eingeschaltet wird der PC zum Heimnetz-Server;
+  das Umschalten bindet ohne Neustart neu. Bestehende Installationen bleiben Server.
+- `GET /api/v2/meta/capabilities`: Stufe und Funktionsumfang für die Oberfläche
+  („Volle Funktion mit Server-Modul“ statt gesperrter Knöpfe).
+
+### Sicherheit
+- **Lokales Sitzungs-Token**: Die Oberfläche öffnet sich über ein einmaliges
+  Start-Token und bekommt ein Sitzungs-Cookie. Andere Programme am PC und fremde
+  Webseiten im Browser erreichen die API ohne dieses Token nicht mehr (Stufe 1)
+  bzw. bekommen keine Admin-Rechte mehr (Stufe 2).
+- Schreibende Anfragen mit Sitzungs-Cookie brauchen eine passende Herkunftsangabe.
+- **Sicherung ohne Zugangsdaten** als Standard; Passwörter und Tokens nur nach
+  ausdrücklicher Bestätigung (Häkchen, `POST …/settings/export` mit `confirm`).
+
 ## v2.0.0 (unveröffentlicht, Entwurf)
 
 NightmareCatcher 2.0 ist ein Neubau mit geschärftem Profil: **Ursachensuche im

@@ -186,9 +186,10 @@ def test_app_lifespan_starts_and_stops_loops(tmp_path, monkeypatch):
         info.fn = fake_loop
     try:
         app = create_app(Config(database=DatabaseCfg(path=str(tmp_path / "l.db"))), start_loops=True)
-        with TestClient(app) as c:
+        # Frische DB = Stufe 1 (P11): nur vom PC selbst erreichbar; /api/ping braucht keine Sitzung.
+        with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000)) as c:
             assert c.get("/api/ping").status_code == 200
-            assert c.get("/api/v2/admin/loops").status_code in (200, 403)
+            assert c.get("/api/v2/admin/loops").status_code in (200, 401, 403)
         assert len(started) == len(REGISTRY.loops)
     finally:
         for k, fn in saved.items():

@@ -134,8 +134,10 @@ def test_settings_schema_and_defaults_open(clients):
 def test_export_import_roundtrip(clients):
     _, local = clients
     local.put("/api/v2/admin/settings", json={"watch_warn_ms": 222, "mail_password": "pw"})
-    exported = local.get("/api/v2/admin/settings/export").json()
-    assert exported["nightmarecatcher_settings"]["mail_password"] == "pw"
+    plain = local.get("/api/v2/admin/settings/export").json()     # P11: ohne Zugangsdaten
+    assert "mail_password" not in plain["nightmarecatcher_settings"] and plain["secrets_omitted"] == ["mail_password"]
+    exported = local.post("/api/v2/admin/settings/export", json={"include_secrets": True, "confirm": True}).json()
+    assert exported["nightmarecatcher_settings"]["mail_password"] == "pw" and exported["secrets_included"] is True
     exported["nightmarecatcher_settings"]["watch_warn_ms"] = 333
     exported["nightmarecatcher_settings"]["speedtest_interval_hours"] = 6  # Altlast wird ignoriert
     r = local.post("/api/v2/admin/settings/import", json=exported).json()

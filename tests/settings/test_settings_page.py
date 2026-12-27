@@ -125,13 +125,16 @@ def test_e2e_in_browser(tmp_path):
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         base = f"http://127.0.0.1:{port}"
+        line = srv.stdout.readline().decode().strip()
+        assert line.startswith("SESSION "), line
+        secret = line.split(" ", 1)[1]
         for _ in range(100):
             try:
                 socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
                 break
             except OSError:
                 time.sleep(0.1)
-        r = subprocess.run(["node", str(Path(__file__).with_name("e2e_settings.cjs")), base],
+        r = subprocess.run(["node", str(Path(__file__).with_name("e2e_settings.cjs")), base, secret],
                            env=env, capture_output=True, text=True, timeout=180, check=False)
         assert r.returncode == 0, r.stdout + r.stderr
     finally:

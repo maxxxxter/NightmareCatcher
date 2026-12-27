@@ -558,6 +558,8 @@ class AdminStatusOut(_Model):
     password_set: bool
     local: bool
     agent_token_set: bool = False
+    session: bool = False            # gültiges lokales Sitzungs-Token (P11)
+    stage: str = "local"             # "local" | "server" (P11, core.capabilities)
 
 
 class SettingsErrorOut(_Model):

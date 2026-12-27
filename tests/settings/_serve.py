@@ -27,6 +27,11 @@ for mac, name, t, ip in [("aa:00:00:00:00:01", "Switch Keller", "usw", "192.168.
                           ("aa:00:00:00:00:04", "Switch Büro", "usw", "192.168.1.3"),
                           ("aa:00:00:00:00:05", "UDM Pro", "ugw", "192.168.1.1")]:
     repo_unifi.upsert_device(now, mac, name, t, 1, {"ip": ip, "model": "U6"})
+# P11: Stufe 2 (der Test prüft auch Zugriffe "von anderen Geräten") und eine lokale Sitzung,
+# deren Geheimnis als erste Zeile "SESSION <wert>" ausgegeben wird (Cookie nc_session).
+store.update({"server_module_enabled": True})
+from nc.core import session
+print(f"SESSION {session.issue_session()}", flush=True)
 import uvicorn
 from nc.app import create_app
 

@@ -133,12 +133,34 @@ def wait_until(fn: Callable[[], object], timeout: float = 30, interval: float = 
                          + (f" – letzter Fehler: {last_exc!r}" if last_exc else "") + state)
 
 
-class Api:
-    """Kleiner Client für den laufenden Server (immer lokal = Admin erlaubt)."""
+def session_header_for_db(db_path: Path) -> dict:
+    """Legt in der DB eines laufenden Servers eine lokale Sitzung an (wie es /session/start
+    täte) und gibt den Header dafür zurück (P11, core.session)."""
+    import hashlib
+    import json
+    import secrets
+    import sqlite3
+    secret = secrets.token_urlsafe(32)
+    con = sqlite3.connect(str(db_path), timeout=10)
+    try:
+        row = con.execute("SELECT value FROM settings WHERE key = 'ui_session_hashes'").fetchone()
+        entries = json.loads(row[0]) if row else []
+        entries.append({"h": hashlib.sha256(secret.encode()).hexdigest(), "ts": time.time()})
+        con.execute("INSERT INTO settings (key, value) VALUES ('ui_session_hashes', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (json.dumps(entries[-8:]),))
+        con.commit()
+    finally:
+        con.close()
+    return {"X-NC-Session": secret}
 
-    def __init__(self, base: str):
+
+class Api:
+    """Kleiner Client für den laufenden Server (lokal mit Sitzungs-Token = Admin erlaubt)."""
+
+    def __init__(self, base: str, db_path: Optional[Path] = None):
         self.base = base
-        self.http = httpx.Client(base_url=base, timeout=15, trust_env=False)
+        headers = session_header_for_db(db_path) if db_path else {}
+        self.http = httpx.Client(base_url=base, timeout=15, trust_env=False, headers=headers)
 
     def get(self, path: str, **kw) -> httpx.Response:
         return self.http.get(path, **kw)

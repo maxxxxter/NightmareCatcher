@@ -40,7 +40,7 @@ def migrated(tmp_path_factory):
     write_ping_file(tmp, {"192.168.1.1": {"rtt": 0.8}, "1.1.1.1": {"rtt": 12.0}, "192.168.1.60": {"rtt": 2.0}})
     port = free_port()
     server = start_new_server(tmp, db_path, port, logs, name="server-2.0-auf-v14-db")
-    api = Api(f"http://127.0.0.1:{port}")
+    api = Api(f"http://127.0.0.1:{port}", db_path)
     try:
         yield {"tmp": tmp, "db": db_path, "api": api, "expected": expected, "before": before, "server": server,
                "logs": logs, "url": f"http://127.0.0.1:{port}"}
@@ -101,8 +101,12 @@ def test_einstellungen_uebernommen(migrated):
     assert s["watch_targets"] == V14_SETTINGS["watch_targets"]
     assert s["unifi_password"] is True and s["mail_password"] is True     # Geheimnisse vorhanden
     assert s["unifi_controller_url"].startswith("http://127.0.0.1:")
-    # Klartext über den Export
-    exp = api.json("/api/v2/admin/settings/export")
+    # Bestands-DB = bisher Heimnetz-Server: Server-Modul bleibt an (P11)
+    assert s["server_module_enabled"] is True
+    # Klartext über den Export (P11: nur mit ausdrücklicher Bestätigung)
+    r = api.post("/api/v2/admin/settings/export", json={"include_secrets": True, "confirm": True})
+    assert r.status_code == 200, r.text
+    exp = r.json()
     plain = exp["nightmarecatcher_settings"]
     assert plain["unifi_password"] == uc.PASSWORD and plain["mail_password"] == "Mail-Geheim-14"
     assert "wan_max_mbps" not in plain and "speedtest_interval_hours" not in plain   # entfernt in 2.0
