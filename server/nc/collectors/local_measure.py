@@ -425,8 +425,14 @@ def _ensure_core(cfg: dict) -> MeasureCore:
     with _lock:
         if _core is not None and _core.cfg == cfg:
             return _core
+        old = _core
     _stop_core_sync()
     core = _make_core(cfg)
+    if isinstance(old, UpstreamMeasureCore) and isinstance(core, UpstreamMeasureCore):
+        # Neue Zugangsdaten, neuer Server oder geänderte Einstellungen: zurückgehaltene
+        # Meldungen (z. B. während das alte Token abgelehnt wurde) stehen in keiner
+        # Datenbank und gehen deshalb mit dem neuen Kern nach.
+        core._pending.extend(old._pending)
     core._set_status(running=True)
     with _lock:
         _core, _started_ts = core, time.time()

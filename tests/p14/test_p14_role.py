@@ -529,3 +529,30 @@ def test_token_change_starts_new_upload_session(local_pc, server_db, monkeypatch
     s2 = role.get("upload_session")
     role.switch_to_agent("192.168.1.10:8000", "neu")
     assert role.get("upload_session") == s2
+
+
+def test_new_token_keeps_buffered_reports(local_pc):
+    """Wird das Token korrigiert, ersetzt _ensure_core den Messkern; zurückgehaltene
+    Meldungen dürfen dabei nicht verloren gehen."""
+    from nc.collectors import local_measure as lm
+    from nc.core import role
+    from nc.settings import store
+    base = lm.build_cfg(store.get_all(mask_secrets=False))
+    role.switch_to_agent("192.168.1.10:8000", "alt")
+    try:
+        old = lm._ensure_core(lm.with_role(base))
+        old._pending.extend([{"n": 1}, {"n": 2}])
+        role.switch_to_agent("192.168.1.10:8000", "neu")
+        new = lm._ensure_core(lm.with_role(base))
+        assert new is not old and new.headers["X-Agent-Token"] == "neu"
+        assert list(new._pending) == [{"n": 1}, {"n": 2}]
+        # anderer Server: Meldungen dieses PCs gehen dorthin nach
+        new._pending.append({"n": 3})
+        role.switch_to_agent("192.168.1.99:8000", "neu")
+        other = lm._ensure_core(lm.with_role(base))
+        assert other.url == "http://192.168.1.99:8000" and len(other._pending) == 3
+        # zurück zur eigenen Auswertung: lokaler Kern ohne Puffer
+        role.switch_to_standalone()
+        assert isinstance(lm._ensure_core(lm.with_role(base)), lm.LocalMeasureCore)
+    finally:
+        lm._stop_core_sync()
