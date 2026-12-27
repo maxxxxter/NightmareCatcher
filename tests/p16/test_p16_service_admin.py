@@ -254,3 +254,48 @@ def test_say_survives_non_utf8_console(tmp_path, monkeypatch):
     ctx = sa.Ctx(runner=FakeRunner(), data_dir=tmp_path)
     ctx.say("Datenbank übernommen: a → b")          # → gibt es in cp1252 nicht
     assert "a → b" in (tmp_path / sa.ADMIN_LOG).read_text(encoding="utf-8")
+
+
+def _installed(tmp_path, monkeypatch, **kw):
+    state = {"up": False}
+    monkeypatch.setattr(sa, "port_answers", lambda port, timeout=1.0: state["up"])
+    src, exe = _desktop(tmp_path)
+    runner = FakeRunner()
+    ctx = _ctx(tmp_path, runner)
+    orig = runner.run
+
+    def run(cmd, check=True):
+        if cmd[:2] == ["sc", "start"]:
+            state["up"] = True
+        elif cmd[:2] == ["sc", "stop"]:
+            state["up"] = False
+        return orig(cmd, check)
+    runner.run = run
+    sa.install(ctx, src, None, source_exe=exe, frozen=True, **kw)
+    return ctx, src, exe
+
+
+def test_reinstall_without_migration_keeps_provenance(tmp_path, monkeypatch):
+    ctx, src, exe = _installed(tmp_path, monkeypatch)
+    first = sa.read_record(ctx.data_dir)
+    sa.install(ctx, None, None, account_name="local-system", source_exe=exe, frozen=True)   # WLAN-Ausweg
+    rec = sa.read_record(ctx.data_dir)
+    assert rec["account"] == "LocalSystem"
+    assert rec["source_dir"] == first["source_dir"] and rec["source_db"] == first["source_db"]
+    sa.uninstall(ctx)
+    assert (src / "netdiag.db").exists()
+
+
+def test_failed_restore_keeps_record_for_retry(tmp_path, monkeypatch):
+    ctx, src, _ = _installed(tmp_path, monkeypatch)
+
+    def broken(*a, **k):
+        raise OSError("Laufwerk voll")
+    monkeypatch.setattr(migrate, "restore", broken)
+    with pytest.raises(sa.AdminError):
+        sa.uninstall(ctx)
+    assert sa.read_record(ctx.data_dir)["source_dir"] == str(src.resolve())
+    monkeypatch.undo()
+    monkeypatch.setattr(sa, "port_answers", lambda port, timeout=1.0: False)
+    sa.uninstall(ctx)                        # zweiter Versuch: Dienst schon weg, Rückweg klappt
+    assert (src / "netdiag.db").exists() and sa.read_record(ctx.data_dir) == {}

@@ -350,9 +350,16 @@ def _register(ctx: Ctx, bin_path: str, account: str, exists: bool, exe: Path, fr
         ctx.run(cmds[1])
         ctx.say(f"Firewall-Regel „{FIREWALL_RULE}“ für TCP {port} (privat/Domäne) angelegt.")
 
-    record = {"installed_at": int(time.time()), "exe": str(exe), "account": account,
-              "source_dir": str(Path(from_dir).resolve()) if from_dir else None,
-              "source_db": str(Path(source_db).resolve()) if source_db else None,
+    previous = read_record(ctx.data_dir)
+    if source_db:
+        provenance = {"source_dir": str(Path(from_dir).resolve()) if from_dir else None,
+                      "source_db": str(Path(source_db).resolve())}
+    else:
+        # Kein neuer Umzug (z. B. Kontowechsel): Herkunft der Daten vom ersten Einrichten behalten,
+        # sonst wüsste uninstall nicht mehr, wohin die DB zurück gehört.
+        provenance = {"source_dir": previous.get("source_dir") or (str(Path(from_dir).resolve()) if from_dir else None),
+                      "source_db": previous.get("source_db")}
+    record = {"installed_at": int(time.time()), "exe": str(exe), "account": account, **provenance,
               "ui_user": ui_user, "firewall": firewall, "port": port}
     (ctx.data_dir / RECORD_FILE).write_text(json.dumps(record, indent=2), encoding="utf-8")
 
@@ -380,8 +387,10 @@ def uninstall(ctx: Ctx, keep_data: bool = False) -> None:
             src_db = record.get("source_db")
             restored = migrate.restore(ctx.data_dir, Path(back), Path(src_db) if src_db else None)
         except Exception as e:  # noqa: BLE001
-            restored = None
-            ctx.say(f"Daten konnten nicht zurückkopiert werden: {e}")
+            # service.json bleibt, damit ein erneutes "service uninstall" den Rückweg wiederholen kann.
+            raise AdminError(f"Dienst entfernt, aber die Daten konnten nicht nach {back} zurückkopiert "
+                             f"werden: {e}. Ursache beheben und „service uninstall“ erneut ausführen; "
+                             f"die Daten liegen sicher in {ctx.data_dir}.") from e
         if restored:
             ctx.say(f"Daten zurück nach {restored} kopiert (Kopie bleibt in {ctx.data_dir}).")
     exe = Path(record.get("exe") or ctx.install_dir / paths.EXE_NAME)
