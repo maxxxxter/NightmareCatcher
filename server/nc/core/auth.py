@@ -80,7 +80,12 @@ def check_password(password: Optional[str]) -> bool:
 
 
 def client_host(request: Request) -> str:
-    return request.client.host if request.client else ""
+    host = request.client.host if request.client else ""
+    # Dual-Stack-Bindung an "::" (z. B. server.host: "::" unter Linux): IPv4-Verbindungen
+    # kommen als IPv4-gemappte Adresse an. ::ffff:127.0.0.1 ist echter Loopback-Verkehr.
+    if host.lower().startswith("::ffff:"):
+        host = host[7:]
+    return host
 
 
 def host_name(host_header: str) -> str:

@@ -328,3 +328,15 @@ def test_session_expires_server_side(nc_db, monkeypatch):
     assert not session.is_valid(secret)
     fresh = session.issue_session()                 # abgelaufene fallen beim Anlegen heraus
     assert session.is_valid(fresh) and not session.is_valid(secret)
+
+
+def test_ipv4_mapped_loopback_counts_as_local(stage_local, nc_app, session_header):
+    """Codex-Review: Dual-Stack an '::' liefert 127.0.0.1 als ::ffff:127.0.0.1."""
+    from nc.core import session
+    c = TestClient(nc_app, base_url="http://127.0.0.1:8000", client=("::ffff:127.0.0.1", 50000))
+    token = session.issue_launch_token()
+    r = c.get(f"/session/start?launch_token={token}", follow_redirects=False)
+    assert r.headers.get("set-cookie", "").startswith("nc_session=")
+    assert c.get("/api/v2/admin/settings").status_code == 200
+    other = TestClient(nc_app, base_url="http://127.0.0.1:8000", client=("::ffff:192.168.1.50", 50000))
+    assert other.get("/api/ping").status_code == 403                 # gemappte LAN-Adresse bleibt fremd
