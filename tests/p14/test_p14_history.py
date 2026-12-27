@@ -819,3 +819,20 @@ def test_dedupe_lookups_use_an_index(nc_db, server_db):
     plan = " ".join(str(tuple(r)) for r in server_db.execute(
         "EXPLAIN QUERY PLAN SELECT 1 FROM measurements WHERE device_name = 'a' AND target_label = 'b' AND ts = 1"))
     assert "idx_measurements_key" in plan
+
+
+def test_imported_wan_sample_does_not_replace_bridge_status(nc_db, server_db):
+    import time as _t
+
+    from nc.bridge import context
+    from nc.migration import importer
+    now = _t.time()
+    server_db.execute("INSERT INTO wan_context (ts, source, up) VALUES (?, 'unifi_gateway', 1)", (now - 20,))
+    server_db.commit()
+    with use(server_db):
+        # Server hatte noch nie Speed-Monitor-Werte: Lückenfüller-Grenze offen, die Zeile käme an
+        importer.import_batch(SRC, "Buero", "wan_context", [
+            {"_rowid": 1, "ts": now - 30, "source": "speed_monitor", "up": 0}])
+        assert server_rows(server_db, "SELECT COUNT(*) AS n FROM wan_context WHERE source = 'speed_monitor'")[0]["n"] == 1
+        cur = context.current(now)
+    assert cur["source"] == "unifi_gateway" and cur["up"] is True

@@ -42,11 +42,12 @@ def latest_per_device_target(live_only: bool = False) -> list[dict]:
 
 
 def device_status(stale_after_seconds: int, loss_warn: float, loss_crit: float,
-                  jitter_warn: float, jitter_crit: float) -> list[dict]:
-    """Letzter Stand je Agent und Ziel mit Ampel (wie v1.4 /api/status)."""
+                  jitter_warn: float, jitter_crit: float, live_only: bool = True) -> list[dict]:
+    """Letzter Stand je Agent und Ziel mit Ampel (wie v1.4 /api/status). Aktueller
+    Zustand: übernommene Historie (P14) zählt standardmäßig nicht."""
     now = time.time()
     result = []
-    for r in latest_per_device_target():
+    for r in latest_per_device_target(live_only=live_only):
         age = now - r["ts"]
         jitter = r["jitter_ms"] or 0
         if age > stale_after_seconds:
