@@ -111,7 +111,13 @@ def run_once(transport=None, stop: Optional[Callable[[], bool]] = None,
         remote = transport.status(source_id).get("tables") or {}
         snapshot = role.get("upload_upto") or {}
         for spec in TABLES:
-            after = int((remote.get(spec.name) or {}).get("last_rowid") or 0)
+            info = remote.get(spec.name) or {}
+            after = int(info.get("last_rowid") or 0)
+            restart = False
+            if spec.mode == "merge":
+                after = 0                      # Bestand: immer ganz (klein, wiederholbar)
+            elif exporter.rowids_reused(spec, after, info.get("last_ts")):
+                after, restart = 0, True       # rowids neu vergeben: Tabelle von vorn
             upto = int(snapshot[spec.name]) if spec.name in snapshot else exporter.max_rowid(spec)
             p = {"total": exporter.count_between(spec, 0, upto), "sent": 0, "imported": 0, "skipped": 0,
                  "remaining": exporter.count_between(spec, after, upto)}
@@ -122,8 +128,11 @@ def run_once(transport=None, stop: Optional[Callable[[], bool]] = None,
                 rows = exporter.read_batch(spec, after, upto_rowid=upto)
                 if not rows:
                     break
-                res = transport.batch({"source": source_id, "source_name": source_name,
-                                       "table": spec.name, "rows": rows})
+                payload = {"source": source_id, "source_name": source_name, "table": spec.name, "rows": rows}
+                if restart:
+                    payload["restart"] = True
+                    restart = False
+                res = transport.batch(payload)
                 new_after = int(res.get("last_rowid") or 0)
                 if new_after < rows[-1]["_rowid"]:
                     raise UploadError("Server hat den Stapel nicht vollständig bestätigt.")
@@ -141,6 +150,10 @@ def run_once(transport=None, stop: Optional[Callable[[], bool]] = None,
             transport.close()
 
 
+def capture_snapshot() -> dict:
+    return {t.name: exporter.max_rowid(t) for t in TABLES}
+
+
 def attempt(cancelled: Optional[Callable[[], bool]] = None) -> bool:
     """Ein Versuch mit Zustandspflege in ``role_state``. True = fertig.
     ``cancelled``: liefert True, wenn der Versuch abbrechen soll (Beenden der App).
@@ -156,7 +169,13 @@ def attempt(cancelled: Optional[Callable[[], bool]] = None) -> bool:
         return role.is_agent() and role.get("upload_session") == session
 
     attempts = int(role.get("upload_attempts") or 0) + 1
-    role.set_values(upload_state="running", upload_attempts=attempts, upload_error=None)
+    changes: dict = {"upload_state": "running", "upload_attempts": attempts, "upload_error": None}
+    if role.get("upload_upto") is None:
+        # Stand für diese Upload-Sitzung erst jetzt festhalten: Die eigenen Erzeuger
+        # (Messung, UniFi …) ruhen bereits (history_upload wartet darauf), also fehlt
+        # keine Zeile, die noch kurz nach dem Wechsel gespeichert wurde.
+        changes["upload_upto"] = capture_snapshot()
+    role.set_values(**changes)
 
     def save_progress(p: dict) -> None:
         if current():

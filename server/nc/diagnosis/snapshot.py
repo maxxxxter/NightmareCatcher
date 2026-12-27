@@ -298,7 +298,8 @@ def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot
 
     # Ereignisse im Fenster (mit detail, aufsteigend)
     events = list(reversed(repo_events.search(since_ts, until_ts=now, limit=2000)))
-    events = [e for e in events if e["category"] not in DERIVED_CATEGORIES]
+    # Übernommene Historie (P14, imported) ist kein aktuelles Geschehen.
+    events = [e for e in events if e["category"] not in DERIVED_CATEGORIES and not e.get("imported")]
     cleared = recovered_wan_event_ids(events)
     events = [e for e in events if e["id"] not in cleared]
 

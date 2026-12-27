@@ -1,5 +1,6 @@
 """P14: Rolle dieser Instanz, Abfrager-Regel und Ruhen der Loops."""
 import asyncio
+import time
 
 import pytest
 
@@ -378,3 +379,31 @@ def test_supervise_awaits_child_cleanup_on_shutdown(monkeypatch):
         from nc.core import role
         registry.set_loop_gate(role.loop_allowed)
     assert order == ["child-cleaned", "supervisor-done"]
+
+
+def test_snapshot_taken_when_producers_quiet(local_pc, server_db, monkeypatch):  # noqa: F811
+    """Der Stand fürs Hochladen entsteht erst beim ersten Versuch (Erzeuger ruhen), nicht
+    beim Wechsel: eine Messung, die kurz nach dem Wechsel noch gespeichert wird, kommt mit."""
+    from nc.core import registry, role
+    from nc.db.conn import tx
+    from nc.migration import uploader
+    monkeypatch.setattr(uploader, "source_identity", lambda: (SRC, "Buero"))
+    monkeypatch.setattr(uploader, "HttpTransport", lambda url, token: BridgeTransport(server_db))
+    seed_local()
+    role.switch_to_agent("192.168.1.10:8000", "tok")
+    assert role.get("upload_upto") is None
+    with tx() as c:   # Messdurchlauf, der gerade noch fertig wurde
+        c.execute("""INSERT INTO measurements (ts, device_name, floor, target_label, target_ip, sent_count,
+                     received_count, loss_percent) VALUES (?, 'Buero', 'EG', 'Internet', '1.1.1.1', 8, 8, 0)""",
+                  (time.time(),))
+    info = registry.REGISTRY.loops["local_measure"]
+    old = info.running
+    info.running = True
+    try:
+        assert role.producers_quiet() is False
+    finally:
+        info.running = old
+    assert role.producers_quiet() is True
+    assert uploader.attempt() is True
+    n = server_db.execute("SELECT COUNT(*) FROM measurements WHERE target_label = 'Internet'").fetchone()[0]
+    assert n == 1

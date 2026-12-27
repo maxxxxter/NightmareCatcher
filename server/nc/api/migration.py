@@ -34,6 +34,7 @@ class _M(BaseModel):
 
 class HistoryTableOut(_M):
     last_rowid: int = 0
+    last_ts: Optional[float] = None
     imported: int = 0
     skipped: int = 0
 
@@ -51,6 +52,7 @@ class HistoryBatchIn(_M):
     source_name: str = Field("", max_length=80)
     table: str = Field(min_length=1, max_length=40)
     rows: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_BATCH_ROWS)
+    restart: bool = Field(False, description="rowids neu vergeben: Marke dieser Tabelle zurücksetzen")
 
 
 class HistoryBatchOut(_M):
@@ -74,7 +76,8 @@ def history_status(source: str = Query(..., pattern=SOURCE_PATTERN)) -> dict:
 def history_batch(payload: HistoryBatchIn) -> dict:
     if payload.table not in BY_NAME:
         raise HTTPException(status_code=422, detail=f"Unbekannte Tabelle: {payload.table}")
-    return importer.import_batch(payload.source, payload.source_name.strip(), payload.table, payload.rows)
+    return importer.import_batch(payload.source, payload.source_name.strip(), payload.table, payload.rows,
+                                 restart=payload.restart)
 
 
 @router.post("/api/v2/migration/history/finish", response_model=HistoryStatusOut,

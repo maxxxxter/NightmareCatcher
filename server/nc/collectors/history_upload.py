@@ -49,6 +49,9 @@ async def history_upload_loop() -> None:
             delay = RETRY_MIN_S
             await _wait(IDLE_CHECK_S)
             continue
+        if role.get("upload_upto") is None and not role.producers_quiet():
+            await _wait(1.0)   # erst wenn Messung, UniFi usw. wirklich ruhen, den Stand festhalten
+            continue
         stop = threading.Event()
         try:
             done = await asyncio.to_thread(uploader.attempt, stop.is_set)

@@ -56,7 +56,8 @@ class BridgeTransport:
             raise UploadError("Server nicht erreichbar: ConnectError")
         self.batches.append((payload["table"], len(payload["rows"])))
         with use(self.server_conn):
-            return importer.import_batch(payload["source"], payload["source_name"], payload["table"], payload["rows"])
+            return importer.import_batch(payload["source"], payload["source_name"], payload["table"], payload["rows"],
+                                         restart=bool(payload.get("restart")))
 
     def close(self):
         pass
@@ -157,7 +158,9 @@ def test_second_upload_adds_nothing(nc_db, server_db, fixed_identity):
     uploader.run_once(transport=BridgeTransport(server_db))
     tr = BridgeTransport(server_db)
     uploader.run_once(transport=tr)
-    assert tr.batches == []    # Server meldet alles als vorhanden
+    # Bestand wird jedes Mal ganz geschickt (klein, Merge); sonst meldet der Server alles als vorhanden
+    assert {t for t, _ in tr.batches} <= {"unifi_devices", "device_floor_map", "clients", "topology_links"}
+    assert server_rows(server_db, "SELECT COUNT(*) AS n FROM clients")[0]["n"] == 2
     assert server_rows(server_db, "SELECT COUNT(*) AS n FROM measurements")[0]["n"] == 5
     assert server_rows(server_db, "SELECT COUNT(*) AS n FROM events WHERE category = 'system'")[0]["n"] == 1
 
@@ -348,3 +351,71 @@ def test_api_rejects_unknown_table_and_bad_source(clients):
     assert remote.post("/api/v2/migration/history/batch", json=bad).status_code == 422
     many = _batch([{"_rowid": i} for i in range(1, 502)])
     assert remote.post("/api/v2/migration/history/batch", json=many).status_code == 422
+
+
+# ------------------------------------------------------------------ Codex-Funde, 2. Runde
+
+def test_imported_events_are_marked_and_ignored_by_live_consumers(nc_db, server_db):
+    """Übernommene Ereignisse tragen imported=1; Diagnose-Schnappschuss und Mail-Bericht
+    lassen sie aus (sonst öffnete ein importiertes device_offline einen neuen Fall)."""
+    from nc.migration import exporter, importer
+    from nc.migration.tables import BY_NAME
+    seed_local()
+    rows = exporter.read_batch(BY_NAME["events"], 0)
+    for r in rows:
+        r["ts"] = NOW - 5   # ganz frisch, mitten im Diagnose-Fenster
+    with use(server_db):
+        importer.import_batch(SRC, "Buero", "events", rows)
+        from nc.db import repo_events
+        from nc.diagnosis import snapshot
+        assert all(e["imported"] for e in repo_events.search(NOW - 60, until_ts=NOW + 1, limit=50))
+        snap = snapshot.build(now=NOW + 1)
+        assert snap.events == []
+
+
+def test_mail_report_skips_imported(nc_db, monkeypatch):
+    from nc.db.conn import tx
+    from nc.notify import mail_report, mailer
+    with tx() as c:
+        c.execute("INSERT INTO events (ts, source, severity, category, message, imported) "
+                  "VALUES (?, 'agent', 'warning', 'packet_loss', 'alt', 1)", (NOW - 10,))
+        c.execute("INSERT INTO events (ts, source, severity, category, message) "
+                  "VALUES (?, 'agent', 'warning', 'packet_loss', 'neu')", (NOW - 5,))
+    seen = {}
+    monkeypatch.setattr(mailer, "build_report", lambda events, **kw: (seen.setdefault("e", events), ("s", "b"))[1])
+    monkeypatch.setattr(mailer, "send_mail", lambda *a, **k: None)
+    from nc.settings import store
+    mail_report.send_report(store.get_all(mask_secrets=False), NOW)
+    assert [e["message"] for e in seen["e"]] == ["neu"]
+
+
+def test_reused_rowids_restart_table(nc_db, server_db, fixed_identity):
+    """Tabelle ohne AUTOINCREMENT wird geleert und füllt sich neu (rowids ab 1): beim
+    nächsten Hochladen zum selben Server kommen die neuen Zeilen trotzdem an."""
+    from nc.db.conn import tx
+    from nc.migration import uploader
+    with tx() as c:
+        for i in range(5):
+            c.execute("INSERT INTO wan_context (ts, source, up) VALUES (?, 'unifi_gateway', 1)", (NOW - 9000 + i,))
+    switch_to_agent()
+    uploader.run_once(transport=BridgeTransport(server_db))
+    assert server_rows(server_db, "SELECT COUNT(*) AS n FROM wan_context")[0]["n"] == 5
+    with tx() as c:
+        c.execute("DELETE FROM wan_context")
+        for i in range(3):
+            c.execute("INSERT INTO wan_context (ts, source, up) VALUES (?, 'unifi_gateway', 0)", (NOW - 100 + i,))
+    from nc.migration import exporter
+    from nc.migration.tables import BY_NAME
+    assert exporter.max_rowid(BY_NAME["wan_context"]) == 3   # rowids neu vergeben
+    uploader.run_once(transport=BridgeTransport(server_db))
+    assert server_rows(server_db, "SELECT COUNT(*) AS n FROM wan_context")[0]["n"] == 8
+
+
+def test_restart_does_not_duplicate_gapfill_rows(nc_db, server_db):
+    from nc.migration import importer
+    row = {"_rowid": 1, "ts": NOW - 500, "target": "1.1.1.1", "rtt_ms": 10.0}
+    with use(server_db):
+        importer.import_batch(SRC, "Buero", "ping_history", [row])
+        res = importer.import_batch(SRC, "Buero", "ping_history", [row], restart=True)
+    assert res["imported"] == 0
+    assert server_rows(server_db, "SELECT COUNT(*) AS n FROM ping_history")[0]["n"] == 1

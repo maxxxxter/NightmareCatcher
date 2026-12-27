@@ -12,6 +12,8 @@ def _row(r, with_detail: bool = True) -> dict:
         "id": r["id"], "ts": r["ts"], "source": r["source"], "severity": r["severity"],
         "category": r["category"], "device_name": r["device_name"], "floor": r["floor"],
         "message": r["message"],
+        # P14: von einem anderen PC übernommen (Historie), nicht live entstanden
+        "imported": bool(r["imported"]) if "imported" in r.keys() else False,
     }
     if with_detail:
         d["detail"] = loads(r["detail_json"])

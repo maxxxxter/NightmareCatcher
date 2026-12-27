@@ -43,9 +43,10 @@ def status(source_id: str) -> dict:
     """Was der Server von diesem Quell-PC schon hat (für GET .../history)."""
     src = _source(source_id)
     tables = {}
-    for r in query("SELECT tbl, last_rowid, imported, skipped FROM history_import_progress WHERE source_id = ?",
-                   (source_id,)):
-        tables[r["tbl"]] = {"last_rowid": r["last_rowid"], "imported": r["imported"], "skipped": r["skipped"]}
+    for r in query("SELECT tbl, last_rowid, last_ts, imported, skipped FROM history_import_progress "
+                   "WHERE source_id = ?", (source_id,)):
+        tables[r["tbl"]] = {"last_rowid": r["last_rowid"], "last_ts": r["last_ts"], "imported": r["imported"],
+                            "skipped": r["skipped"]}
     return {
         "source_id": source_id,
         "source_name": src["source_name"] if src else None,
@@ -147,13 +148,18 @@ def _link_incident(c, incident_id: int, event_keys: Any) -> None:
                       (incident_id, ev["id"]))
 
 
-def import_batch(source_id: str, source_name: str, table: str, rows: list[dict]) -> dict:
-    """Übernimmt einen Stapel. Gibt ``{"imported", "skipped", "last_rowid"}`` zurück."""
+def import_batch(source_id: str, source_name: str, table: str, rows: list[dict], restart: bool = False) -> dict:
+    """Übernimmt einen Stapel. Gibt ``{"imported", "skipped", "last_rowid"}`` zurück.
+
+    ``restart``: Der PC hat rowids dieser Tabelle neu vergeben (Tabelle war leer) und
+    beginnt wieder vorn; die Marke wird zurückgesetzt. Bestand (merge) beachtet die
+    Marke nie, er ist ohnehin wiederholbar."""
     spec = BY_NAME.get(table)
     if spec is None:
         raise ImportError_(f"Unbekannte Tabelle: {table}")
     now = time.time()
     imported = skipped = 0
+    last_ts = None
     with tx() as c:
         src = c.execute("SELECT * FROM history_import_sources WHERE source_id = ?", (source_id,)).fetchone()
         if src is None:
@@ -170,7 +176,8 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict])
                 cutoffs = {}
         prog = c.execute("SELECT last_rowid FROM history_import_progress WHERE source_id = ? AND tbl = ?",
                          (source_id, table)).fetchone()
-        last = int(prog["last_rowid"]) if prog else 0
+        reset = 1 if (restart or spec.mode == "merge") else 0
+        last = 0 if (reset or not prog) else int(prog["last_rowid"])
         cutoff = _gapfill_cutoff(c, source_id, spec, cutoffs) if spec.mode == "gapfill" else None
         for raw in rows:
             rid = raw.get("_rowid")
@@ -178,6 +185,8 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict])
                 skipped += 1
                 continue
             last = rid
+            v = raw.get(spec.order_ts)
+            last_ts = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
             row = _clean_row(spec, raw)
             if row is None:
                 skipped += 1
@@ -192,6 +201,8 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict])
                 if c.execute(f"SELECT 1 FROM {spec.name} WHERE {where} LIMIT 1", params).fetchone():
                     ok = False
                 else:
+                    if spec.name == "events":
+                        row["imported"] = 1   # zählt nicht für Diagnose und Mail-Bericht
                     if spec.name == "incidents" and row.get("status") != "closed":
                         row["status"] = "closed"
                         row["closed_ts"] = row.get("closed_ts") or now
@@ -204,17 +215,22 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict])
             else:  # gapfill
                 ok = cutoff is None or row[spec.ts_column] < cutoff
                 if ok:
+                    where, params = _where_key(spec, row)
+                    ok = c.execute(f"SELECT 1 FROM {spec.name} WHERE {where} LIMIT 1", params).fetchone() is None
+                if ok:
                     _insert(c, spec, row)
             if ok:
                 imported += 1
             else:
                 skipped += 1
         c.execute(
-            """INSERT INTO history_import_progress (source_id, tbl, last_rowid, imported, skipped)
-               VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT(source_id, tbl) DO UPDATE SET last_rowid = MAX(last_rowid, excluded.last_rowid),
+            """INSERT INTO history_import_progress (source_id, tbl, last_rowid, last_ts, imported, skipped)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(source_id, tbl) DO UPDATE SET
+                   last_ts = CASE WHEN ? OR excluded.last_rowid > last_rowid THEN excluded.last_ts ELSE last_ts END,
+                   last_rowid = CASE WHEN ? THEN excluded.last_rowid ELSE MAX(last_rowid, excluded.last_rowid) END,
                    imported = imported + excluded.imported, skipped = skipped + excluded.skipped""",
-            (source_id, table, last, imported, skipped))
+            (source_id, table, last, last_ts, imported, skipped, reset, reset))
     return {"imported": imported, "skipped": skipped, "last_rowid": last}
 
 

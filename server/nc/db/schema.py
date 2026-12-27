@@ -278,6 +278,7 @@ CREATE TABLE IF NOT EXISTS history_import_progress (
     source_id TEXT NOT NULL,
     tbl TEXT NOT NULL,
     last_rowid INTEGER NOT NULL DEFAULT 0,
+    last_ts REAL,                                  -- Zeit der Zeile mit last_rowid (erkennt neu vergebene rowids)
     imported INTEGER NOT NULL DEFAULT 0,
     skipped INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (source_id, tbl)
@@ -287,6 +288,9 @@ CREATE TABLE IF NOT EXISTS history_import_progress (
 
 def _m3_v21_role_change(conn: sqlite3.Connection) -> None:
     conn.executescript(V21_ROLE_SCHEMA)
+    # Von einem anderen PC übernommene Ereignisse (P14): zählen nicht für Diagnose und Mail-Bericht.
+    if "imported" not in _columns(conn, "events"):
+        conn.execute("ALTER TABLE events ADD COLUMN imported INTEGER NOT NULL DEFAULT 0")
 
 
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [

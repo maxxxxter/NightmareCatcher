@@ -165,12 +165,7 @@ def switch_to_agent(url: str, agent_token: str = "", server_name: Optional[str] 
         raise RoleError("Das Agent-Token ist zu lang.")
     prev = _load()
     same_server = prev.get("upstream_url") == url
-    from nc.migration import exporter
-    from nc.migration.tables import TABLES
     changes: dict[str, Any] = {
-        # Stand beim Wechsel: hochgeladen wird bis hierher (danach entsteht hier nur
-        # noch Verwaltung, z. B. das Ereignis über den Wechsel selbst).
-        "upload_upto": {t.name: exporter.max_rowid(t) for t in TABLES},
         "role": ROLE_AGENT,
         "upstream_url": url,
         "upstream_token": token,
@@ -183,7 +178,9 @@ def switch_to_agent(url: str, agent_token: str = "", server_name: Optional[str] 
         # (der Server meldet, was er schon hat; neue Historie seit dem letzten Mal kommt dazu).
         # Nur ein wiederholter Aufruf in derselben Agent-Sitzung lässt "fertig" stehen.
         changes.update({"upload_state": "pending", "upload_error": None, "upload_finished_ts": None,
-                        "upload_progress": None, "upload_attempts": 0})
+                        "upload_progress": None, "upload_attempts": 0,
+                        # Stand wird beim ersten Versuch festgehalten, wenn die Erzeuger ruhen.
+                        "upload_upto": None})
     if not (same_server and was_agent):
         # Neue Upload-Sitzung: ein noch laufender Versuch zum alten Ziel bricht ab und
         # schreibt seinen Zustand nicht mehr (nc.migration.uploader.attempt).
@@ -192,7 +189,7 @@ def switch_to_agent(url: str, agent_token: str = "", server_name: Optional[str] 
     from nc.core.events import emit
     emit("server", "info", "system",
          f"Dieser PC meldet jetzt als Agent an {url}. Die eigene Auswertung ruht, die Historie wird hochgeladen.",
-         detail={"upstream_url": url})
+         detail={"upstream_url": url, "local_role_change": True})
     wake_uploader()
     return state()
 
@@ -203,7 +200,8 @@ def switch_to_standalone() -> dict:
         return state()
     _save({"role": ROLE_STANDALONE, "switched_ts": time.time(), "upload_session": uuid.uuid4().hex})
     from nc.core.events import emit
-    emit("server", "info", "system", "Dieser PC wertet wieder selbst aus (nicht mehr Agent eines Servers).")
+    emit("server", "info", "system", "Dieser PC wertet wieder selbst aus (nicht mehr Agent eines Servers).",
+         detail={"local_role_change": True})
     return state()
 
 
@@ -253,6 +251,13 @@ def state() -> dict:
         },
         "paused_loops": sorted(_paused_loop_names()) if role == ROLE_AGENT else [],
     }
+
+
+def producers_quiet() -> bool:
+    """Laufen keine ruhenden Loops mehr (auch ihr Aufräumen ist fertig)? Erst dann hält
+    das Hochladen den Stand fest."""
+    from nc.core.registry import REGISTRY
+    return not any(i.running for n, i in REGISTRY.loops.items() if n not in AGENT_LOOPS)
 
 
 def _paused_loop_names() -> set[str]:

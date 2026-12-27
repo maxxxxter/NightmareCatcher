@@ -31,6 +31,25 @@ def count_between(spec: TableSpec, after_rowid: int, upto_rowid: int) -> int:
     return int(r[0]["n"]) if r else 0
 
 
+ROLE_EVENT_MARK = "local_role_change"   # Ereignisse über den Wechsel selbst: nicht hochladen
+
+
+def rowids_reused(spec: TableSpec, after_rowid: int, last_ts: Optional[float]) -> bool:
+    """Hat dieser PC rowids bis ``after_rowid`` neu vergeben (Tabelle war leer und
+    füllt sich wieder)? Erkennbar an Zeilen in diesem Bereich, die jünger sind als die
+    Zeile, die der Server zuletzt übernommen hat. Im Zweifel True: ein Neustart der
+    Tabelle ist dank Schlüsselvergleich auf dem Server harmlos, nur langsamer."""
+    if after_rowid <= 0:
+        return False
+    if max_rowid(spec) < after_rowid:
+        return True
+    if last_ts is None:
+        return False
+    r = query(f"SELECT 1 FROM {spec.name} WHERE rowid <= ? AND {spec.order_ts} > ? LIMIT 1",
+              (int(after_rowid), float(last_ts)))
+    return bool(r)
+
+
 def max_rowid(spec: TableSpec) -> int:
     r = query(f"SELECT COALESCE(MAX(rowid), 0) AS m FROM {spec.name}")
     return int(r[0]["m"]) if r else 0
@@ -48,6 +67,9 @@ def read_batch(spec: TableSpec, after_rowid: int, limit: int = MAX_BATCH_ROWS,
     if upto_rowid is not None:
         sql += " AND rowid <= ?"
         params.append(int(upto_rowid))
+    if spec.name == "events":
+        sql += " AND (detail_json IS NULL OR detail_json NOT LIKE ?)"
+        params.append(f'%"{ROLE_EVENT_MARK}"%')
     sql += " ORDER BY rowid LIMIT ?"
     params.append(int(limit))
     out: list[dict] = []

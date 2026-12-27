@@ -39,24 +39,34 @@ nur unter den NightmareCatcher-Instanzen.
 
 ## Hochladen der Historie
 
-Beim Wechsel merkt sich der PC je Tabelle die höchste `rowid` (`upload_upto` in
-`role_state`); hochgeladen wird bis dorthin. Der Loop `history_upload` fragt den
-Server, was er schon hat (`GET /api/v2/migration/history`), und schickt den Rest in
-Stapeln (höchstens 500 Zeilen, etwa 300 KB). Der Server merkt sich je Quell-PC und
-Tabelle die höchste übernommene `rowid`; ein wiederholter Stapel trägt nichts doppelt
-ein. Fehlversuche: neuer Versuch nach 1, 2, 4 … bis 30 min. Falsches Token oder Ziel
-ohne Server-Modul stoppen bis „Erneut hochladen“.
+Nach dem Wechsel wartet der Loop `history_upload`, bis die ruhenden Loops wirklich
+beendet sind (auch ihr Aufräumen), und hält erst dann je Tabelle die höchste `rowid`
+fest (`upload_upto` in `role_state`); hochgeladen wird bis dorthin. So fehlt keine
+Messung, die kurz nach dem Klick noch gespeichert wurde. Das Ereignis über den
+Wechsel selbst wird nicht hochgeladen. Dann fragt der Loop den Server, was er schon
+hat (`GET /api/v2/migration/history`), und schickt den Rest in Stapeln (höchstens
+500 Zeilen, etwa 300 KB). Der Server merkt sich je Quell-PC und Tabelle die höchste
+übernommene `rowid` und deren Zeit. Wiederholungen sind trotzdem harmlos: jede
+Zeile wird zusätzlich über ihren Schlüssel verglichen. Bestand geht bei jedem
+Versuch ganz hoch (klein). Hat der PC rowids einer Tabelle neu vergeben (Tabelle war
+leer und füllt sich wieder), beginnt der Upload dieser Tabelle mit `restart` von vorn.
+Jeder Wechsel von Ziel oder Rolle beginnt eine neue Upload-Sitzung; ein noch
+laufender alter Versuch bricht ab und schreibt nichts mehr. Fehlversuche: neuer
+Versuch nach 1, 2, 4 … bis 30 min. Falsches Token oder Ziel ohne Server-Modul
+stoppen bis „Erneut hochladen“.
 
 | Art | Tabellen | Übernahme auf dem Server |
 |---|---|---|
 | Bestand | `unifi_devices`, `device_floor_map`, `clients`, `topology_links` | fehlende kommen dazu, vorhandene behält der Server (Clients: frühestes erstes / spätestes letztes Sehen, „bekannt“ bleibt) |
 | Messreihen | `events`, `incidents` (+ Verknüpfungen), `measurements`, `traceroutes` | außer der Server hat genau diesen Eintrag schon (Zeitpunkt + Gerät + Ziel bzw. Text) |
-| Zeitreihen aus UniFi/Dauerping | `client_samples`, `wan_context`, `ping_history`, `lan_throughput`, `lan_throughput_5m` | nur die Zeit **vor** dem ersten eigenen Wert des Servers (Grenze beim ersten Stapel festgelegt) |
+| Zeitreihen aus UniFi/Dauerping | `client_samples`, `wan_context`, `ping_history`, `lan_throughput`, `lan_throughput_5m` | nur die Zeit **vor** dem ersten eigenen Wert des Servers (Grenze beim ersten Stapel festgelegt), gleiche Zeile nie doppelt |
 
 Nicht hochgeladen: Einstellungen (Zugangsdaten, gehören zum PC), Agent-Aufträge,
 Benachrichtigungs-Protokoll, alte Speedtest-Tabelle.
 
-Übernommene Ereignisse lösen keine Benachrichtigung und keine Diagnose aus. Offene
+Übernommene Ereignisse tragen `events.imported = 1` (Feld `imported` in den
+Ereignis-Antworten). Sie lösen keine Benachrichtigung aus, die Diagnose und der
+Mail-Bericht lassen sie aus. Offene
 Störungsfälle des alten PCs kommen geschlossen an. Zum Abschluss schreibt der Server
 ein Ereignis „Historie von '…' übernommen: N Einträge“.
 

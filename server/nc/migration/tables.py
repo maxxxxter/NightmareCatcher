@@ -12,6 +12,12 @@ Arten der Übernahme (``mode``):
 - ``gapfill``  Zeitreihen, die jeder NightmareCatcher selbst aus UniFi oder dem
                Dauerping erzeugt: nur die Zeit **vor** dem ersten eigenen Wert des
                Servers. So entsteht keine doppelte Kurve für denselben Zeitraum.
+               Eine schon vorhandene gleiche Zeile (Schlüssel) wird übersprungen.
+
+Alle Arten sind ohne die rowid-Marke wiederholbar (Schlüssel bzw. Merge); die Marke
+spart nur Arbeit. Bestand wird deshalb bei jedem Versuch ganz geschickt (klein), und
+werden rowids nach dem Leeren einer Tabelle neu vergeben, beginnt der Upload dieser
+Tabelle wieder bei 0 (``restart``).
 
 Nicht hochgeladen werden Einstellungen (enthalten Zugangsdaten und gehören zum
 jeweiligen PC), Agent-Aufträge, das Benachrichtigungs-Protokoll und die alte
@@ -27,8 +33,12 @@ class TableSpec:
     name: str
     mode: str                         # merge | dedupe | gapfill
     columns: tuple[str, ...]          # übertragene Spalten (ohne rowid/id)
-    key: tuple[str, ...] = ()         # merge: Primärschlüssel; dedupe: Vergleichsschlüssel
-    ts_column: str = "ts"             # gapfill: Zeitspalte
+    key: tuple[str, ...] = ()         # merge: Primärschlüssel; dedupe/gapfill: Vergleichsschlüssel
+    ts_column: str = "ts"             # Zeitspalte (gapfill-Grenze, Erkennung wiederverwendeter rowids)
+
+    @property
+    def order_ts(self) -> str:
+        return "opened_ts" if self.name == "incidents" else self.ts_column
 
 
 # Reihenfolge = Upload-Reihenfolge: Bestand zuerst, Ereignisse vor Störungsfällen
@@ -56,13 +66,16 @@ TABLES: tuple[TableSpec, ...] = (
     TableSpec("traceroutes", "dedupe", ("ts", "device_name", "target", "trigger", "hops_json"),
               key=("ts", "device_name", "target")),
     TableSpec("client_samples", "gapfill",
-              ("ts", "mac", "rssi", "channel", "band", "bssid", "tx_rate_mbps", "source")),
+              ("ts", "mac", "rssi", "channel", "band", "bssid", "tx_rate_mbps", "source"), key=("mac", "ts", "source")),
     TableSpec("wan_context", "gapfill",
-              ("ts", "source", "up", "latency_ms", "down_bps", "up_bps", "loss_percent", "jitter_ms")),
-    TableSpec("ping_history", "gapfill", ("ts", "target", "rtt_ms")),
+              ("ts", "source", "up", "latency_ms", "down_bps", "up_bps", "loss_percent", "jitter_ms"),
+              key=("ts", "source")),
+    TableSpec("ping_history", "gapfill", ("ts", "target", "rtt_ms"), key=("target", "ts")),
     TableSpec("lan_throughput_5m", "gapfill",
-              ("ts", "device_mac", "port_idx", "rx_avg_bps", "tx_avg_bps", "rx_max_bps", "tx_max_bps", "link_mbps")),
-    TableSpec("lan_throughput", "gapfill", ("ts", "device_mac", "port_idx", "rx_bps", "tx_bps", "link_mbps")),
+              ("ts", "device_mac", "port_idx", "rx_avg_bps", "tx_avg_bps", "rx_max_bps", "tx_max_bps", "link_mbps"),
+              key=("device_mac", "port_idx", "ts")),
+    TableSpec("lan_throughput", "gapfill", ("ts", "device_mac", "port_idx", "rx_bps", "tx_bps", "link_mbps"),
+              key=("device_mac", "port_idx", "ts")),
 )
 BY_NAME: dict[str, TableSpec] = {t.name: t for t in TABLES}
 

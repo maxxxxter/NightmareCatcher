@@ -32,7 +32,8 @@ def send_report(s: dict, now: float) -> None:
     last_id = repo_settings.get("mail_last_report_event_id")
     max_id = repo_events.max_id()
     events = repo_events.since(since) if last_id is None else repo_events.after_id(int(last_id))
-    events = [e for e in events if e["id"] <= max_id]
+    # Übernommene Historie eines anderen PCs (P14) gehört nicht in den Bericht.
+    events = [e for e in events if e["id"] <= max_id and not e.get("imported")]
     subject, body = mailer.build_report(events, since_ts=since, now_ts=now)
     try:
         mailer.send_mail(s, subject, body)
