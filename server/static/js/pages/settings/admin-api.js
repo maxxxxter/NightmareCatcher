@@ -10,7 +10,7 @@ import { api, DEMO } from '../../core/api.js';
 const PW_KEY = 'nc-admin-pw';
 const HEADER = 'X-Admin-Password';
 /** Pfade, die das Admin-Passwort brauchen (docs/api-v2.md: Schutz „Admin“). */
-export const ADMIN_PATHS = ['/api/v2/admin/', '/api/v2/notify/', '/api/v2/bridge/test'];
+export const ADMIN_PATHS = ['/api/v2/admin/', '/api/v2/notify/', '/api/v2/bridge/test', '/api/v2/role/'];
 
 export function getPassword() {
   try { return sessionStorage.getItem(PW_KEY) || ''; } catch { return ''; }
@@ -45,4 +45,5 @@ export const admin = {
   get,
   put: async (url, body = {}) => (DEMO ? demoWrite('PUT', url, body) : api.put(url, body, { timeout: 20000 })),
   post: async (url, body = {}) => (DEMO ? demoWrite('POST', url, body) : api.post(url, body, { timeout: 45000 })),
+  del: async (url) => (DEMO ? demoWrite('DELETE', url) : api.del(url, { timeout: 20000 })),
 };

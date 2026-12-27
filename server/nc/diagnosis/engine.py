@@ -279,9 +279,9 @@ def _matches(inc: dict, e: dict) -> bool:
 def _group_new_events(snap: Snapshot, open_incidents: list[dict]) -> None:
     global _last_event_id
     if _last_event_id is None:
-        new = repo_events.since(snap.now - close_after(snap.settings))
+        new = repo_events.since(snap.now - close_after(snap.settings), live_only=True)
     else:
-        new = repo_events.after_id(_last_event_id)
+        new = repo_events.after_id(_last_event_id, live_only=True)
     _last_event_id = max([_last_event_id or 0] + [e["id"] for e in new]) or repo_events.max_id()
     if not open_incidents:
         return
@@ -440,7 +440,7 @@ def mark(note: str = "", device_name: Optional[str] = None, now: Optional[float]
         # Uplink-Pfad des Geräts (AP/Switch bis zum Gateway), für die Zuordnung von Ereignissen
         chain_names = [snap.name_of(m) for m in (agent.chain if agent else [])]
         window = snap.settings.get("correlation_window_seconds") or 30
-        context = [e for e in repo_events.since(now - window, now + window)
+        context = [e for e in repo_events.since(now - window, now + window, live_only=True)
                    if e["category"] not in ("user_marker", "diagnosis")]
 
         open_by_key = _open_by_key()

@@ -59,12 +59,54 @@ Frontend-Pakete entwickeln gegen 501-Antworten mit eigenen Beispieldaten
 
 ## 2. Zugangsschutz
 
-Umsetzung: `server/nc/core/auth.py`.
+Umsetzung: `server/nc/core/auth.py`, Ausbaustufen und lokale Sitzung (2.1, P11):
+`server/nc/core/capabilities.py`, `server/nc/core/session.py`, `server/nc/core/access.py`.
+
+### Ausbaustufen (2.1, P11)
+
+Einstellung `server_module_enabled` (Gruppe „Server-Modul“, ab Werk **aus**):
+
+| | Stufe 1 „lokal“ (aus) | Stufe 2 „Server“ (an) |
+|---|---|---|
+| Bindung | nur `127.0.0.1` | `server.host` aus config.yaml (Standard `0.0.0.0`) |
+| Anfragen von anderen Geräten | **403** `{"code": "server_module_off"}` | wie 2.0 (Lesen offen, Admin per Passwort) |
+| `/api/*` vom PC selbst | nur mit Sitzungs-Token, sonst **401** `{"code": "session_required"}` | Lesen offen; Admin-Ausnahme nur mit Sitzungs-Token |
+| Agenten (`require_agent`) | **409** `server_module_required` | wie 2.0 (optional Agent-Token) |
+
+- Umschalten bindet ohne Programmneustart neu (`server/run.py` prüft alle 2 s
+  `capabilities.restart_required()`).
+- Bestands-DB (v1.x/2.0) ohne den Schlüssel: Server-Modul wird beim ersten Start
+  **eingeschaltet** (war bisher immer ein Server mit Agenten). Neue Installationen
+  starten in Stufe 1.
+- Der Schlüssel ist gerätebezogen: weder im Export noch im Import.
+- Ohne Sitzungs-Token auch in Stufe 1 erreichbar: `/api/ping`, `/api/version`,
+  `/api/v2/meta/capabilities`, `/api/v2/home-health` (Karte im Speed-Monitor am
+  selben PC), `/api/v2/bridge/webhook` (eigenes Token).
+
+### Lokales Sitzungs-Token (2.1, Regel 4)
+
+Loopback gilt nicht automatisch als vertrauenswürdig. Nur die eigene Oberfläche
+bekommt ein Sitzungs-Token:
+
+1. Der Prozess erzeugt beim Öffnen der Oberfläche ein **Start-Token**
+   (`session.issue_launch_token()` bzw. `session.launch_url(base)`): einmalig,
+   120 s gültig, nur im Speicher.
+2. `GET /session/start?launch_token=…` (nur vom PC selbst) setzt das Cookie
+   `nc_session` (HttpOnly, SameSite=Strict, 90 Tage) und leitet auf `/` weiter.
+   Ungültiges Token: Weiterleitung ohne Cookie.
+3. Programme ohne Browser schicken das Geheimnis als Header `X-NC-Session`
+   (das eingebettete Fenster aus P15 holt es sich in-process mit
+   `session.issue_session()`).
+
+Sitzungs-Geheimnisse liegen nur als SHA-256-Hash in der DB (`ui_session_hashes`,
+höchstens 8, das älteste fällt heraus). Wird das Token als **Cookie** geschickt,
+braucht eine schreibende Anfrage einen passenden `Origin`-Header oder
+`Sec-Fetch-Site: same-origin`, sonst **403** `{"code": "origin_required"}`.
 
 ### Admin (`require_admin`)
 
-- **Lokal** (Client-Adresse `127.0.0.1`, `::1` oder `localhost`) ist immer erlaubt –
-  **aber nur**, wenn keiner der Proxy-Header `Forwarded`, `X-Forwarded-For`,
+- **Lokal** (Client-Adresse `127.0.0.1`, `::1` oder `localhost`) ist erlaubt, wenn die
+  Anfrage das **lokale Sitzungs-Token** trägt (2.1) – **und nur**, wenn keiner der Proxy-Header `Forwarded`, `X-Forwarded-For`,
   `X-Real-IP` gesetzt ist **und** der `Host`-Header `localhost`, `127.0.0.1` oder
   `[::1]` (beliebiger Port) lautet. Das verhindert DNS-Rebinding: Eine fremde Webseite,
   deren Name auf 127.0.0.1 zeigt, schickt ihren eigenen Namen als `Host` und gilt
@@ -80,12 +122,17 @@ Umsetzung: `server/nc/core/auth.py`.
   aber **nicht** als Fehlversuch (Neuladen der Seite sperrt nicht).
 - Das Passwort liegt nur als PBKDF2-Hash (Schlüssel `admin_password_hash`) in der
   Settings-Tabelle und ist kein Teil von Export/Import.
-- `GET /api/v2/admin/status` meldet `password_set`, `local`, `agent_token_set`.
+- `GET /api/v2/admin/status` meldet `password_set`, `local`, `agent_token_set`,
+  `session` (gültiges lokales Sitzungs-Token) und `stage` (`local`/`server`).
 
 ### Agent-Token (`require_agent`)
 
-- Nur wirksam, wenn die Einstellung `agent_token` gesetzt ist. Ohne Token bleiben die
-  Agent-Endpunkte offen (abwärtskompatibel zu v1.x-Agenten). Abschalten: Token mit
+- Seit 2.1 nur mit Server-Modul (Funktion `agents`), sonst **409**
+  `{"detail": {"code": "server_module_required", "feature": "agents", "message": …}}`.
+- Angenommen werden das gemeinsame Token aus der Einstellung `agent_token` **und** die
+  eigenen Tokens gekoppelter Agenten (2.1, P13, siehe 5.10). Offen (abwärtskompatibel zu
+  v1.x-Agenten) bleiben die Agent-Endpunkte nur, solange es **weder** ein gemeinsames
+  Token **noch** einen gekoppelten Agenten gibt. Gemeinsames Token abschalten: Token mit
   `PUT /api/v2/admin/settings` und `{"_clear": ["agent_token"]}` leeren (ein leerer
   String behält das Token, siehe 5.3).
 - Der Agent schickt das Token als `X-Agent-Token: <token>` **oder**
@@ -95,7 +142,8 @@ Umsetzung: `server/nc/core/auth.py`.
   Ein fehlendes Token (alter Agent) zählt nicht als Fehlversuch. Der Agent behält
   Meldungen bei 401/403/429 im Zwischenspeicher.
 - Geschützt: `POST /api/report`, `GET /api/v2/agent/commands`,
-  `POST /api/v2/agent/commands/{command_id}/result`, `POST /api/v2/traceroute`.
+  `POST /api/v2/agent/commands/{command_id}/result`, `POST /api/v2/traceroute`,
+  `GET /api/v2/agent/config` (P13).
 
 ### Offen
 
@@ -190,7 +238,8 @@ Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert. Die v1-Aliase
 | PUT | `/api/v2/admin/settings` | Admin | B1 | wie GET, oder 422 `SettingsErrorOut`; `_clear` leert Geheimnisse |
 | GET | `/api/v2/admin/settings/defaults` | offen | B1 | Empfehlungen ohne Geheimnisse |
 | GET | `/api/v2/admin/settings/schema` | offen | B1 | `{"groups": {...}, "settings": [...]}` |
-| GET | `/api/v2/admin/settings/export` | Admin | B1 | Sicherung inkl. Klartext-Geheimnissen |
+| GET | `/api/v2/admin/settings/export` | Admin | B1/P11 | Sicherung **ohne** Geheimnisse (`secrets_omitted`) |
+| POST | `/api/v2/admin/settings/export` | Admin | P11 | mit `{"include_secrets": true, "confirm": true}` inkl. Klartext-Geheimnissen; ohne `confirm` 400 |
 | POST | `/api/v2/admin/settings/import` | Admin | B1 | `{"success","message"}` oder 422 |
 | PUT | `/api/v2/admin/floor-map` | Admin | B1 | `{"status": "ok"}` |
 | GET | `/api/v2/admin/autostart` | Admin | B1 | `{"supported","enabled"}` |
@@ -200,6 +249,15 @@ Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert. Die v1-Aliase
 | GET | `/api/v2/admin/loops` | Admin | B1 | `list[LoopStatus]` |
 | POST | `/api/v2/admin/test/mail` | Admin | B1 | `ResultOut` |
 | POST | `/api/v2/admin/test/unifi` | Admin | B1 | `UnifiTestOut` (`ResultOut` + `legacy`, `integration`) |
+
+### Ausbaustufe und Sitzung (`nc/api/meta.py`, P11)
+
+| Methode | Pfad | Schutz | Paket | Antwort |
+|---|---|---|---|---|
+| GET | `/api/v2/meta/capabilities` | offen (auch ohne Sitzung) | P11 | Stufe, Bindung, Funktionsumfang (5.9) |
+| GET | `/session/start?launch_token=…` | nur vom PC selbst | P11 | 303 auf `/`, setzt Cookie `nc_session` |
+| POST | `/api/v2/meta/setup` | Admin (lokal: Sitzung) | P15 | Zustand des Einrichtungsassistenten (5.10) |
+| POST | `/api/v2/meta/ui/open-browser` | nur vom PC selbst mit Sitzung | P15 | `{"success": true}`; 409 `no_desktop` ohne Desktop-Programm |
 
 ### Vertrags-Endpunkte der Pakete (`nc/api/_contract.py`, umgesetzt)
 
@@ -229,6 +287,24 @@ Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert. Die v1-Aliase
 | GET | `/api/v2/notify/log?limit=&channel=` | Admin | P5 | siehe 5.8 |
 | POST | `/api/v2/notify/test` | Admin | P5 | `ResultOut` |
 | POST | `/api/v2/notify/mqtt/publish` | Admin | P5 | `ResultOut` |
+| GET | `/api/v2/local/status` | offen | P12 | `LocalStatusOut`, siehe 5.9 |
+| GET | `/api/v2/role` | offen | P14 | `RoleOut` (`nc/api/role.py`), siehe 5.12 |
+| POST | `/api/v2/role/check` | Admin | P14 | `RoleCheckOut` |
+| POST | `/api/v2/role/agent` | Admin | P14 | `RoleOut`, 409 `role_change_refused` |
+| GET | `/api/v2/role/discover` | Admin | P17 | `[{name, url, version}]` (mDNS, ca. 3 s; mit Server-Modul leer) |
+| POST | `/api/v2/role/standalone` | Admin | P14 | `RoleOut` |
+| POST | `/api/v2/role/upload/retry` | Admin | P14 | `RoleOut` |
+| GET | `/api/v2/migration/history?source=` | Agent | P14 | `HistoryStatusOut` (`nc/api/migration.py`) |
+| POST | `/api/v2/migration/history/batch` | Agent | P14 | `HistoryBatchOut` |
+| POST | `/api/v2/migration/history/finish` | Agent | P14 | `HistoryStatusOut` |
+| GET | `/api/v2/migration/imports` | offen | P14 | `list[HistoryStatusOut]` |
+| GET | `/api/v2/admin/pairing` | Admin | P13 | `PairingStateOut`, siehe 5.10 |
+| POST | `/api/v2/admin/pairing/code` | Admin + Server-Modul | P13 | `PairingStateOut` |
+| DELETE | `/api/v2/admin/pairing/code` | Admin | P13 | `PairingStateOut` |
+| DELETE | `/api/v2/admin/pairing/agents/{id}` | Admin | P13 | `{success, message}` |
+| GET | `/api/v2/pairing/info` | offen, Server-Modul | P13 | `PairingInfoOut` |
+| POST | `/api/v2/pairing/claim` | offen, Server-Modul, Ratenbremse | P13 | `ClaimOut` |
+| GET | `/api/v2/agent/config` | Agent | P13 | `AgentConfigOut` |
 
 Ein Paket füllt einen Endpunkt, indem es ihn in seiner eigenen Router-Datei mit
 **derselben Methode und demselben Pfad** anlegt und das Modell aus `models.py` als
@@ -296,6 +372,15 @@ Verhalten:
   Quelle `agent`. Erlaubte Kategorien: `packet_loss`, `jitter`, `disconnect`,
   `wifi_signal`, `traceroute` (`AGENT_CATEGORIES`), alles andere → 422.
 - `agent_version` wird angenommen, aber derzeit nicht gespeichert.
+- `device_id` (ab 2.1, optional, ≤ 40 Zeichen): feste Geräte-ID des PCs
+  (`nc1-` + 24 Hex, `ncommon.measure.device_id`). Misst der Server denselben PC gerade
+  selbst (5.9) und deckt `ts` schon ab, antwortet er `{"status": "duplicate", "commands": []}`
+  und speichert **nichts**; der Agent zeigt dann „Server misst diesen PC“ und holt keine
+  Aufträge ab. Aufträge an den Namen dieses Agenten (z. B. ein Marker im Agent-Fenster)
+  arbeitet ab dann die Messung im Server-Prozess ab (bis 10 min nach dem letzten Report).
+  Reports mit `ts` vor dem ersten eigenen Durchlauf (nachgeliefert nach einem
+  Server-Ausfall) werden normal gespeichert.
+  Ohne `device_id` (Agenten bis 2.0) gibt es diese Prüfung nicht.
 - Antwort enthält offene Aufträge (siehe Abschnitt 4).
 
 Grenzen: `device_name` 1–80 Zeichen, `floor` ≤ 40, höchstens 50 Messungen und 50
@@ -370,6 +455,9 @@ Body `TracerouteIn`. `trigger`: `anomaly` (Standard) | `command` | `manual`. Hö
 Report (fehlend/Zukunft → Serverzeit). Der Server speichert die Traceroute, schließt
 bei `command_id` den Auftrag und erzeugt ein Ereignis (Quelle `agent`, Kategorie
 `traceroute`, Severity `info`, `detail = {"traceroute_id", "trigger"}`).
+`device_id` wie beim Report: Auffälligkeits-Traceroutes (ohne `command_id`) eines
+separaten Agenten auf dem selbst gemessenen Server-PC werden mit `{"id": 0}` angenommen,
+aber nicht gespeichert.
 
 ```json
 {
@@ -478,7 +566,10 @@ meldete P2 vorher als `port_errors` mit `detail.kind = "speed_drop"`.
   bei Geheimnissen ist `default` immer `false`. Grundlage der neuen
   Einstellungen-Seite (P8).
 - **Export** `{"nightmarecatcher_settings": {...}, "floor_map": {mac: {"floor", "source"}},
-  "exported_at", "app_version"}` – enthält Geheimnisse im Klartext.
+  "secrets_included", "secrets_omitted", "exported_at", "app_version"}`. Per `GET` ohne
+  Geheimnisse (`secrets_omitted` nennt die gesetzten Schlüssel); Klartext nur per `POST`
+  mit `{"include_secrets": true, "confirm": true}` (2.1, Regel 4). `server_module_enabled`
+  ist nie enthalten und wird beim Import ignoriert.
   **Import** nimmt dasselbe Format; nur bekannte Schlüssel werden übernommen.
 - **`floor-map`**: `{mac: floor}` – setzt Etagen manuell (`source = "manual"`);
   `null`/`""` speichert „bewusst nicht zugeordnet“ (übersteuert die Automatik).
@@ -896,7 +987,238 @@ Verhalten des Versands (Einstellungen der Gruppe `notify`):
 - `mqtt_interval_seconds` (Standard 60, 10–3600): Takt, in dem der Zustand an
   `<prefix>/state` geht.
 
+### 5.9 Messung an diesem PC (P12)
+
+Der Server misst den PC, auf dem er läuft, selbst mit, mit demselben Messkern wie der
+Agent (`ncommon.measure`, siehe `docs/mess-bibliothek.md`): Ping/Jitter/Verlust zu
+Gateway (`ping_target_local`), optional Etagen-Switch (`local_floor_switch`) und
+Internet (`ping_target_internet`, optional `local_internet_extra`), WLAN-Telemetrie und
+bei Auffälligkeiten Traceroute. Das gilt in Stufe 1 (lokal) und Stufe 2 (Server-Modul).
+Die Werte landen wie ein Agent-Report unter `local_device_name` (leer = Computername)
+in `measurements`, `clients`, `events` und `traceroutes`; Aufträge an diesen
+Gerätenamen (Marker, `measure_now`, Traceroute von Hand) arbeitet der Messkern direkt
+ab. Ein- und ausschalten: `local_measure_enabled` (Standard an). Schwellen aus der Gruppe
+„Agenten“ (`loss_percent_warn`, `jitter_ms_warn`, `traceroute_auto`).
+
+#### `GET /api/v2/local/status`
+
+```json
+{
+  "enabled": true, "running": true,
+  "device_id": "nc1-3f9c0d2a7b1e4c5d6e7f8a9b", "device_name": "BUERO-PC", "floor": "EG",
+  "interval_seconds": 10,
+  "targets": [{"label": "Gateway", "target": "192.168.1.1"}, {"label": "Internet-1", "target": "1.1.1.1"}],
+  "last_cycle_ts": 1766800000.0, "connection_type": "WLAN",
+  "wlan": {"ssid": "Heimnetz", "bssid": "aa:bb:cc:dd:ee:01", "rssi_dbm": -61, "band": "5", "...": "..."},
+  "wlan_problem": null,
+  "measurements": [{"label": "Gateway", "ip": "192.168.1.1", "loss_percent": 0.0,
+                    "avg_latency_ms": 2.1, "jitter_ms": 0.4, "level": "ok"}],
+  "events_last_cycle": 0, "traces_running": 0,
+  "last_traceroute": null, "last_command": null,
+  "log": ["[02:41:10] Messung an diesem PC gestartet: 'BUERO-PC', Ziele Gateway, Internet-1"]
+}
+```
+
+`wlan_problem`: `location_permission` (Windows 11 24H2 ohne Ortungsfreigabe für
+Desktop-Apps) oder `no_adapter`. `log`: die letzten 50 Protokollzeilen.
+
 ---
+
+### 5.10 Kopplung von Agenten (P13, Konzept 2.1 Regel 3)
+
+Modelle in `server/nc/api/pairing.py`, Logik in `server/nc/core/pairing.py`,
+mDNS in `server/nc/collectors/mdns.py`, Agent-Seite in `agent/pairing.py`.
+Nur mit eingeschaltetem Server-Modul; sonst **409** `server_module_required`.
+
+**Ablauf**
+
+1. Am Server: `POST /api/v2/admin/pairing/code` erzeugt einen **6-stelligen Code**.
+   Er gilt **10 Minuten** für **genau eine** Kopplung und liegt nur im Speicher. Ein neuer
+   Code ersetzt den alten.
+2. Der Agent findet den Server per **mDNS** (`_nmcatcher._tcp.local.`, TXT
+   `app=NightmareCatcher`, `version`, `pairing_api=1`, `name`, `path=/`) oder über die
+   eingegebene Adresse (Standard-Port 8000) und prüft sie mit `GET /api/v2/pairing/info`.
+3. `POST /api/v2/pairing/claim` mit Code, Gerätename und Geräte-ID (P12) liefert das
+   **eigene Agent-Token** (einmalig im Klartext) und die Vorgaben.
+4. Der Agent schickt das Token wie bisher als `X-Agent-Token`. Der Server speichert nur
+   den SHA-256-Hash (Einstellungs-Tabelle, Schlüssel `paired_agents`, kein Teil von
+   Export/Import).
+5. Ein gekoppelter Agent **wertet nicht nach eigenen Regeln aus**: Takt, Pings, Gateway,
+   Internet-Ziele und Schwellen holt er alle 5 Minuten über `GET /api/v2/agent/config`.
+   Lokal bleiben Gerätename, Etage und Etagen-Switch.
+
+**Regeln**
+
+- Ab dem ersten gekoppelten Agenten ist der Empfang nicht mehr offen (siehe Agent-Token).
+- Koppelt ein PC mit derselben Geräte-ID erneut, ersetzt der neue Eintrag den alten
+  (altes Token ungültig). Entfernen am Server macht das Token sofort ungültig.
+- Raten: je Client-Adresse 5 Fehlversuche in 5 Minuten (danach **429**), insgesamt
+  5 falsche Codes je erzeugtem Code (danach ist der Code verbraucht, **410**
+  `pairing_exhausted`).
+
+#### `POST /api/v2/pairing/claim`
+
+```json
+{"code": "482913", "device_name": "NOTEBOOK-OG", "device_id": "nc1-0123456789abcdef01234567",
+ "floor": "1.OG", "agent_version": "2.1.0"}
+```
+
+Antwort **200**:
+
+```json
+{"agent_id": "a1b2c3d4e5f60708", "agent_token": "<43 Zeichen>", "server_name": "SERVER-PC",
+ "version": "2.1.0",
+ "config": {"report_interval_seconds": 10, "ping_count": 8, "gateway": "192.168.1.1",
+            "internet": ["1.1.1.1"], "loss_percent_trigger": 1.0, "jitter_ms_trigger": 10.0,
+            "traceroute_on_anomaly": true}}
+```
+
+Fehler: **401** `pairing_invalid` (Code falsch), **410** `pairing_expired` |
+`pairing_none` (kein Code offen) | `pairing_exhausted`, **429** Ratenbremse;
+`detail` = `{"code": …, "message": …}`.
+
+#### `GET /api/v2/pairing/info`
+
+`{"app": "NightmareCatcher", "version": "2.1.0", "server_name": "SERVER-PC", "pairing_api": 1, "pairing_open": true}`
+
+#### `GET /api/v2/agent/config` (Agent-Token)
+
+Wie `config` oben. Quellen: `agent_report_interval_seconds`, `agent_ping_count`,
+`ping_target_local`, `ping_target_internet` (+ `local_internet_extra`),
+`loss_percent_warn`, `jitter_ms_warn`, `traceroute_auto`.
+
+#### `GET /api/v2/admin/pairing`
+
+```json
+{"server_name": "SERVER-PC", "stage": "server",
+ "pairing": {"code": "482913", "expires_at": 1766800600.0, "ttl_seconds": 540},
+ "agents": [{"id": "a1b2c3d4e5f60708", "device_name": "NOTEBOOK-OG", "device_id": "nc1-…",
+             "floor": "1.OG", "paired_at": 1766800000.0, "last_seen": 1766800300.0,
+             "agent_version": "2.1.0"}],
+ "urls": ["http://192.168.1.78:8000"],
+ "mdns": {"enabled": true, "active": true, "available": true, "detail": "…"},
+ "shared_token_set": false, "open_without_token": false}
+```
+
+`pairing.code` ist `null`, wenn kein Code offen ist. `last_seen` wird höchstens
+einmal je Minute in die Datenbank geschrieben.
+
+Einstellungen (Gruppe „Agenten“): `agent_mdns_enabled` (Standard an),
+`agent_report_interval_seconds` (10), `agent_ping_count` (8).
+
+### 5.9 Ausbaustufe (P11, `GET /api/v2/meta/capabilities`)
+
+```json
+{
+  "stage": "local",                       // "local" (Stufe 1) | "server" (Stufe 2)
+  "server_module_enabled": false,
+  "bind": {"host": "127.0.0.1", "port": 8000, "lan": false},   // null, wenn nicht über run.py gestartet
+  "restart_required": false,              // Bindung passt (noch) nicht zur Stufe; run.py bindet gleich neu
+  "access": {"session_required": true, "session": true,
+             "admin_password_relevant": false, "admin_password_set": false},
+  "features": {
+    "agents":   {"label": "Weitere Agenten und Befehlskanal", "status": "unavailable",
+                 "hint": "Nur mit Server-Modul möglich", "detail": "…", "requires_server_module": true},
+    "diagnosis": {"label": "Diagnose", "status": "limited",
+                  "hint": "Volle Funktion mit Server-Modul", "detail": "Lokal: dieser PC und UniFi. …",
+                  "requires_server_module": false},
+    "settings": {"label": "Einstellungen", "status": "full", "hint": null, "detail": null,
+                 "requires_server_module": false}
+  }
+}
+```
+
+Funktionen (feste IDs, Reihenfolge = Anzeige): `agents`, `remote_access`,
+`reports_24_7` (Stufe 1: `unavailable`); `diagnosis`, `device_watch`, `gauges`,
+`patterns`, `notifications` (Stufe 1: `limited`); `local_measurement`,
+`unifi_detectors`, `speed_monitor_bridge`, `settings` (immer `full`). In Stufe 2
+ist alles `full`, `hint`/`detail` sind dann `null`. Neue Funktionen nur in
+`core/capabilities.py` (`FEATURES`) ergänzen.
+
+Python-Seite für andere Pakete: `capabilities.stage()`, `status(id)`,
+`is_available(id)`, `require(id)` (FastAPI-Abhängigkeit, 409
+`server_module_required`), `snapshot()`.
+
+### 5.10 Einrichtungsassistent und eigenes Fenster (P15)
+
+`GET /api/v2/meta/capabilities` (5.9) enthält zusätzlich:
+
+```json
+{
+  "features": {"agents": {"…": "…", "local_status": "unavailable"}},   // Status in Stufe 1, auch wenn Stufe 2 läuft
+  "setup": {"completed": false, "choice": null, "ts": null},          // choice: "local" | "server" | "skipped"
+  "ui": {"open_mode": "window", "desktop": true, "window_supported": true}
+}
+```
+
+- `setup.completed: false` → die Oberfläche zeigt den Assistenten (nur am PC selbst mit
+  Sitzung, `access.session`). Ohne gespeicherten Zustand gilt die Einrichtung als erledigt,
+  wenn das Server-Modul an ist (Bestands-DBs) oder eine UniFi-Adresse eingetragen ist.
+  Der Zustand (Schlüssel `ui_setup`) ist gerätebezogen: weder Export noch Import.
+- `POST /api/v2/meta/setup` `{"completed": true, "choice": "local"}` speichert; `{"completed": false}`
+  zeigt den Assistenten beim nächsten Öffnen wieder. Ungültige `choice` → 422.
+  Die Stufe selbst schaltet der Assistent über `PUT /api/v2/admin/settings`
+  (`server_module_enabled`, als letzten Schritt, weil der Server danach neu bindet).
+- `ui.open_mode` = Einstellung `ui_open_mode` (`window` | `browser`, Gruppe Allgemein).
+  `ui.desktop`: ein Desktop-Startadapter (Tray) läuft in diesem Prozess. `ui.window_supported`:
+  pywebview ist installiert (ob WebView2 vorhanden ist, zeigt erst das Fenster).
+- Start des Fensters und Protokoll: [desktop-fenster.md](desktop-fenster.md).
+
+### 5.12 Rollenwechsel (P14, Konzept 2.1 Regel 1 und 2)
+
+Ablauf und Regeln: [rollenwechsel.md](rollenwechsel.md). Kurz: Wird ein anderer PC
+Heimnetz-Server, wechselt der bisher lokale PC mit `POST /api/v2/role/agent` zur
+Rolle `agent`, lädt seine Historie einmalig hoch und fragt UniFi nicht mehr ab.
+
+`GET /api/v2/role` (am PC selbst; das Agent-Token wird nie zurückgegeben):
+
+```json
+{
+  "role": "agent",                         // "standalone" | "agent"
+  "stage": "local", "server_module_enabled": false,
+  "unifi_poller": false,                   // Regel 1: fragt diese Instanz UniFi ab?
+  "upstream": {"url": "http://192.168.1.10:8000", "name": null, "token_set": true},
+  "last_upstream": null,                   // nach Rückkehr zu standalone: der frühere Server
+  "switched_ts": 1766800000.0,
+  "upload": {"state": "done",              // none | pending | running | done | failed
+             "error": null, "attempts": 1, "finished_ts": 1766800042.0,
+             "progress": {"measurements": {"total": 1200, "sent": 1200, "imported": 1198,
+                                           "skipped": 2, "remaining": 0}}},
+  "paused_loops": ["bridge_prometheus", "diagnosis", "local_measure", "mail_report",
+                   "notify_dispatch", "notify_mqtt", "server_ping", "unifi_poll"]
+}
+```
+
+`POST /api/v2/role/agent` `{"server_url": "192.168.1.10:8000", "agent_token": "…",
+"server_name": null}`: Adresse ohne Schema wird `http://…`; Pfad, Parameter und
+Zugangsdaten in der Adresse werden abgelehnt (409 `role_change_refused`), ebenso der
+Wechsel, solange hier das Server-Modul an ist. `POST /api/v2/role/check` mit
+demselben Körper prüft nur (Server erreichbar, Stufe 2, Token passt) und antwortet
+`{"ok", "reachable", "server_module", "token_ok", "version", "message"}`.
+
+Kopplungscode statt Token (2.1, P17): `{"server_url": "…", "pairing_code": "123456"}`
+(ohne `agent_token`). `check` fragt dann nur `GET /api/v2/pairing/info` am Ziel
+(Server-Modul an, Kopplung offen) und löst den Code **nicht** ein. `agent` prüft
+genauso, löst den Code dann wie ein Agent ein (`POST /api/v2/pairing/claim` mit fester
+Geräte-ID und Gerätename) und wechselt mit dem erhaltenen eigenen Token. Ist hier das
+Server-Modul an, wird abgelehnt, bevor der Code verbraucht wird.
+
+Server-Seite (`require_agent`, nur Stufe 2), Quelle = feste Geräte-ID (`nc1-…`):
+
+```
+GET  /api/v2/migration/history?source=nc1-…
+  -> {"source_id", "source_name", "started_ts", "finished_ts",
+      "tables": {"measurements": {"last_rowid": 1200, "imported": 1198, "skipped": 2}}}
+POST /api/v2/migration/history/batch
+  {"source": "nc1-…", "source_name": "Buero", "table": "measurements",
+   "rows": [{"_rowid": 1, "ts": …, "device_name": "Buero", …}]}      // höchstens 500 Zeilen
+  -> {"imported": 1, "skipped": 0, "last_rowid": 1}
+POST /api/v2/migration/history/finish  {"source": "nc1-…", "source_name": "Buero"}
+```
+
+Zeilen mit `_rowid` bis zur übernommenen Marke werden übersprungen (Wiederholungen
+sind harmlos). Tabellen und Übernahmeart: `nc/migration/tables.py`. Unbekannte
+Tabelle oder Quelle mit unerlaubten Zeichen: 422.
 
 ## 6. Modell-Index (`server/nc/api/models.py`)
 
@@ -905,6 +1227,7 @@ Verhalten des Versands (Einstellungen der Gruppe `notify`):
 | Allgemein | `NotImplementedOut`, `StatusOut`, `ResultOut`, `EventOut`, `EventWithRelatedOut` |
 | Admin | `UnifiTestPart`, `UnifiTestOut` |
 | Ingest | `MeasurementIn`, `EventIn`, `ReportIn`, `ReportOut`, `AgentCommand`, `AgentCommandsOut`, `AgentCommandCreateIn`, `AgentCommandCreateOut`, `AgentCommandResultIn`, `TracerouteHop`, `TracerouteIn`, `TracerouteOut`, `TracerouteCreatedOut` |
+| Messung an diesem PC (P12) | `LocalTarget`, `LocalStatusOut` |
 | Übersicht/Störungen (P3) | `Evidence`, `Diagnosis`, `AreaHealth`, `IncidentSummary`, `FloorTile`, `OverviewOut`, `IncidentListOut`, `IncidentDetailOut`, `MarkIn`, `MarkOut` |
 | Geräte (P7) | `ClientSummary`, `ClientListOut`, `ClientSample`, `RoamEntry`, `LatencyBucket`, `LatencyDistributionOut`, `ClientDetailOut` |
 | Netz (P7) | `UnifiDeviceOut`, `TopologyNode`, `TopologyOut` |

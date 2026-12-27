@@ -47,6 +47,8 @@ def chip(s: dict) -> tuple[str, str]:
         return "Server offline", "error"
     if server == "unknown":
         return "Startet …", "muted"
+    if server == "duplicate":
+        return "Server misst diesen PC", "warning"
     levels = [m.get("level") for m in s.get("measurements", [])]
     if "critical" in levels:
         return "Störung", "error"
@@ -61,7 +63,8 @@ def server_lines(s: dict, now: Optional[float] = None) -> list[tuple[str, str, s
     state = {
         "ok": ("verbunden", "ok"),
         "offline": ("nicht erreichbar", "error"),
-        "auth": ("Agent-Token abgelehnt", "error"),
+        "auth": ("abgelehnt, bitte neu koppeln" if s.get("paired") else "Agent-Token abgelehnt", "error"),
+        "duplicate": ("verbunden, Server misst diesen PC schon selbst", "warning"),
     }.get(server, ("noch keine Verbindung", "muted"))
     since = s.get("server_since")
     state_text = state[0] + (f" ({ago(since, now)})" if since and server != "ok" else "")
@@ -72,7 +75,10 @@ def server_lines(s: dict, now: Optional[float] = None) -> list[tuple[str, str, s
     ]
     box = int(s.get("outbox") or 0)
     rows.append(("Zwischenspeicher", f"{box} Meldung(en)" if box else "leer", "warning" if box else "muted"))
-    rows.append(("Agent-Token", "gesetzt" if s.get("token_set") else "nicht gesetzt", "muted"))
+    if s.get("paired"):
+        rows.append(("Kopplung", "gekoppelt, Vorgaben vom Server", "muted"))
+    else:
+        rows.append(("Agent-Token", "gesetzt" if s.get("token_set") else "nicht gesetzt", "muted"))
     return rows
 
 

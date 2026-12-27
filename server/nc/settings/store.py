@@ -53,7 +53,16 @@ def seed_from_bootstrap(cfg: Config) -> None:
         "correlation_window_seconds": cfg.thresholds.correlation_window_seconds,
         "stale_after_seconds": cfg.thresholds.stale_after_seconds,
     }
+    # Bestands-DB (v1.x/2.0) ohne Rollen-Schalter: Das war bisher immer ein Heimnetz-Server
+    # mit Agenten - Server-Modul an lassen, damit Agenten und Handy nach dem Update weiter
+    # verbinden. Neue Installationen starten in Stufe 1 (Konzept 2.1, Regel 2).
+    upgrade_server = repo_settings.has(ss.MODIFIED_KEY) and not repo_settings.has("server_module_enabled")
     ss.bootstrap(_backend, DEFAULTS, seed, protect_on_first_run_except=THRESHOLD_KEYS)
+    if upgrade_server:
+        repo_settings.set("server_module_enabled", True)
+        modified = ss.get_modified(_backend)
+        modified.add("server_module_enabled")
+        ss.save_modified(_backend, modified)
     _invalidate()
 
 

@@ -31,6 +31,7 @@ router = APIRouter(tags=["admin"])
 register_router(router)
 ADMIN = [Depends(auth.require_admin)]
 AUTOSTART_NAME = "NightmareCatcher-Server"
+ROLE_KEY = "server_module_enabled"   # Rolle des Geräts (P11): weder Export noch Import
 
 
 def route(method: str, v2: str, protected: bool = True, **kw) -> Callable:
@@ -77,11 +78,37 @@ def get_schema() -> dict:
     return schema.describe()
 
 
+def _export(include_secrets: bool) -> dict:
+    data = settings.get_all(mask_secrets=False)
+    data.pop(ROLE_KEY, None)          # Rolle gehört zum Gerät, nicht in die Sicherung
+    omitted = []
+    if not include_secrets:
+        for key in schema.SECRET_KEYS:
+            if data.pop(key, None):
+                omitted.append(key)
+    return {"nightmarecatcher_settings": data, "floor_map": repo_unifi.floor_entries(),
+            "secrets_included": include_secrets, "secrets_omitted": sorted(omitted),
+            "exported_at": time.time(), "app_version": APP_VERSION}
+
+
 @route("GET", "settings/export")
 def export_settings() -> dict:
-    """Sicherung inkl. Zugangsdaten im Klartext - Datei sorgsam aufbewahren."""
-    return {"nightmarecatcher_settings": settings.get_all(mask_secrets=False),
-            "floor_map": repo_unifi.floor_entries(), "exported_at": time.time(), "app_version": APP_VERSION}
+    """Sicherung OHNE Zugangsdaten (Passwörter, Tokens, Schlüssel fehlen; secrets_omitted
+    nennt die gesetzten). Mit Zugangsdaten nur per POST und ausdrücklicher Bestätigung."""
+    return _export(include_secrets=False)
+
+
+@route("POST", "settings/export")
+def export_settings_with_secrets(payload: dict = Body(default={})):
+    """Sicherung inkl. Zugangsdaten im Klartext (Konzept 2.1, Regel 4): nur mit
+    {"include_secrets": true, "confirm": true}. Datei sorgsam aufbewahren."""
+    if payload.get("include_secrets") is not True:
+        return _export(include_secrets=False)
+    if payload.get("confirm") is not True:
+        return JSONResponse(status_code=400, content={
+            "detail": "Export mit Zugangsdaten im Klartext muss ausdrücklich bestätigt werden (confirm: true).",
+            "code": "confirm_required"})
+    return _export(include_secrets=True)
 
 
 @route("POST", "settings/import")
@@ -89,7 +116,7 @@ def import_settings(payload: dict = Body(...)):
     data = payload.get("nightmarecatcher_settings")
     if not isinstance(data, dict):
         return {"success": False, "message": "Keine gültige NightmareCatcher-Sicherungsdatei."}
-    known = {k: v for k, v in data.items() if k in schema.BY_KEY}
+    known = {k: v for k, v in data.items() if k in schema.BY_KEY and k != ROLE_KEY}
     try:
         settings.update(known)
     except SettingsError as e:
@@ -110,21 +137,34 @@ def update_floor_map(payload: dict = Body(...)) -> dict:
     return {"status": "ok"}
 
 
+SERVICE_AUTOSTART = {"supported": False, "enabled": True, "service": True,
+                     "detail": "Läuft als Windows-Dienst und startet mit Windows, auch ohne Anmeldung."}
+
+
 @route("GET", "autostart")
 def get_autostart() -> dict:
+    from nc.core import runtime
+    if runtime.is_service():   # Run-Key des Dienstkontos wäre wirkungslos (P16)
+        return dict(SERVICE_AUTOSTART)
     return {"supported": autostart.is_supported(), "enabled": autostart.is_enabled(AUTOSTART_NAME)}
 
 
 @route("PUT", "autostart")
 def set_autostart(payload: dict = Body(...)) -> dict:
+    from nc.core import runtime
+    if runtime.is_service():
+        return dict(SERVICE_AUTOSTART)
     enabled = autostart.set_enabled(AUTOSTART_NAME, bool(payload.get("enabled")))
     return {"supported": autostart.is_supported(), "enabled": enabled}
 
 
 @route("GET", "status", protected=False, response_model=AdminStatusOut)
 def admin_status(request: Request) -> AdminStatusOut:
+    from nc.core import capabilities, session
     return AdminStatusOut(password_set=auth.has_password(), local=auth.is_local(request),
-                          agent_token_set=bool(settings.get("agent_token")))
+                          agent_token_set=bool(settings.get("agent_token")),
+                          session=auth.is_local(request) and session.request_has_session(request),
+                          stage=capabilities.stage())
 
 
 @route("PUT", "password", response_model=ResultOut)

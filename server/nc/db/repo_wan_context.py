@@ -26,11 +26,13 @@ def _row(r) -> dict:
     return d
 
 
-def latest(source: Optional[str] = None) -> Optional[dict]:
+def latest(source: Optional[str] = None, live_only: bool = False) -> Optional[dict]:
+    """Letzter Eintrag. ``live_only``: übernommene Historie (P14, ``imported``) überspringen."""
+    live = " AND imported = 0" if live_only else ""
     if source:
-        r = query_one("SELECT * FROM wan_context WHERE source = ? ORDER BY ts DESC LIMIT 1", (source,))
+        r = query_one(f"SELECT * FROM wan_context WHERE source = ?{live} ORDER BY ts DESC LIMIT 1", (source,))
     else:
-        r = query_one("SELECT * FROM wan_context ORDER BY ts DESC LIMIT 1")
+        r = query_one(f"SELECT * FROM wan_context WHERE 1 = 1{live} ORDER BY ts DESC LIMIT 1")
     return _row(r) if r else None
 
 

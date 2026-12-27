@@ -1,7 +1,8 @@
 """Zugangsschutz.
 
 Admin-Bereich (Einstellungen, Export, Verbindungstests):
-- Vom Server-PC selbst (127.0.0.1/::1) immer erlaubt - aber nur, wenn die
+- Vom Server-PC selbst (127.0.0.1/::1) erlaubt, wenn die Anfrage das lokale
+  Sitzungs-Token trägt (core.session, Konzept 2.1 Regel 4) - und nur, wenn die
   Anfrage nicht über einen Reverse-Proxy kommt (Forwarded-/X-Forwarded-For-/
   X-Real-IP-Header). Sonst wäre über einen lokalen Proxy jeder "lokal".
   Zusätzlich muss der Host-Header localhost/127.0.0.1/[::1] sein (beliebiger
@@ -14,9 +15,12 @@ Admin-Bereich (Einstellungen, Export, Verbindungstests):
   nicht als Fehlversuch (Neuladen der Seite sperrt nicht).
 
 Agenten (POST /api/report, /api/v2/traceroute, /api/v2/agent/*):
-- Ist in den Einstellungen ein agent_token gesetzt, müssen Agenten ihn als
-  Header X-Agent-Token (oder Authorization: Bearer ...) mitschicken.
-- Ohne Token bleibt der Empfang offen (abwärtskompatibel zu v1.x-Agenten).
+- Nur mit Server-Modul (core.capabilities, Funktion "agents"), sonst 409.
+- Agenten schicken ihr Token als Header X-Agent-Token (oder Authorization:
+  Bearer ...): entweder das gemeinsame agent_token aus den Einstellungen oder
+  das eigene Token aus der Kopplung (core.pairing, P13).
+- Ohne gemeinsames Token und ohne gekoppelten Agenten bleibt der Empfang offen
+  (abwärtskompatibel zu v1.x-Agenten). Ab dem ersten gekoppelten Agenten nicht mehr.
 - Falsche Tokens zählen wie falsche Admin-Passwörter (eigener Zähler je
   Adresse): nach 5 Fehlversuchen in 5 Minuten 429 mit Retry-After.
 
@@ -78,7 +82,12 @@ def check_password(password: Optional[str]) -> bool:
 
 
 def client_host(request: Request) -> str:
-    return request.client.host if request.client else ""
+    host = request.client.host if request.client else ""
+    # Dual-Stack-Bindung an "::" (z. B. server.host: "::" unter Linux): IPv4-Verbindungen
+    # kommen als IPv4-gemappte Adresse an. ::ffff:127.0.0.1 ist echter Loopback-Verkehr.
+    if host.lower().startswith("::ffff:"):
+        host = host[7:]
+    return host
 
 
 def host_name(host_header: str) -> str:
@@ -133,11 +142,23 @@ def reset_rate_limit() -> None:
         _failures.clear()
 
 
+def is_trusted_local(request: Request) -> bool:
+    """Vom PC selbst und mit gültigem Sitzungs-Token (eigene Oberfläche)."""
+    from nc.core import session
+    return is_local(request) and session.request_has_session(request)
+
+
 def require_admin(request: Request) -> None:
     """FastAPI-Abhängigkeit für alle geschützten Endpunkte."""
-    if is_local(request):
+    if is_trusted_local(request):
         return
     if not has_password():
+        if is_local(request):
+            raise HTTPException(
+                status_code=403,
+                detail="Keine gültige Sitzung. Bitte NightmareCatcher über das Tray-Symbol "
+                       "(„Dashboard öffnen“) oder das Startmenü neu öffnen.",
+            )
         raise HTTPException(
             status_code=403,
             detail="Einstellungen sind von anderen Geräten aus gesperrt, solange kein Admin-Passwort "
@@ -167,17 +188,31 @@ def _agent_token_from(request: Request) -> str:
 
 
 def require_agent(request: Request) -> None:
-    """FastAPI-Abhängigkeit für Agent-Endpunkte (nur wirksam, wenn agent_token gesetzt ist)."""
+    """FastAPI-Abhängigkeit für Agent-Endpunkte: nur mit Server-Modul. Angenommen
+    werden das gemeinsame agent_token (Einstellungen) und die eigenen Tokens
+    gekoppelter Agenten (core.pairing). Offen bleibt der Empfang nur, solange es
+    weder ein gemeinsames Token noch einen gekoppelten Agenten gibt."""
+    from nc.core import capabilities, pairing
     from nc.settings import store
-    expected = store.get("agent_token") or ""
-    if not expected:
+    if not capabilities.is_available("agents"):
+        raise capabilities.unavailable_error("agents")
+    expected = str(store.get("agent_token") or "")
+    paired = pairing.has_agents()
+    if not expected and not paired:
         return
     # Eigener Zähler je Adresse (gleiche Regel wie beim Admin-Passwort: 5 Fehler in 5 Minuten).
     key = f"agent:{client_host(request)}"
     _check_rate_limit(key, "Agent-Tokens")
     given = _agent_token_from(request)
-    if not hmac.compare_digest(given.encode(), str(expected).encode()):
+    ok = bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
+    if not ok and paired and given:
+        agent_id = pairing.verify_token(given)
+        if agent_id:
+            request.state.paired_agent_id = agent_id
+            ok = True
+    if not ok:
         if given:  # fehlendes Token (alter Agent) ist kein Rateversuch
             _record_failure(key)
-        raise HTTPException(status_code=401, detail="Agent-Token fehlt oder ist falsch.")
+        raise HTTPException(status_code=401, detail="Agent-Token fehlt oder ist falsch. "
+                                                    "Agent am Server neu koppeln.")
     _clear_failures(key)

@@ -92,7 +92,7 @@ def compute_health_summary() -> dict:
             if d["state"] is not None and d["state"] != 1 and now - d["ts"] < 300:
                 bump("critical", f"UniFi-Gerät offline: {d['device_name']}")
 
-    for e in repo_events.since(now - 900):
+    for e in repo_events.since(now - 900, live_only=True):
         toggle = CATEGORY_TOGGLE.get(e["category"])
         if toggle and not s.get(toggle, True):
             continue
@@ -118,7 +118,7 @@ def mark_moment(payload: dict = Body(default={})) -> dict:
     msg = "Manueller Marker gesetzt (Störung bemerkt)" + (f": {note}" if note else "")
     event_id = emit("user", "info", "user_marker", msg, device_name="Nutzer", ts=now)
     window = settings.get("correlation_window_seconds")
-    context = [e for e in repo_events.since(now - window) if e["category"] != "user_marker"]
+    context = [e for e in repo_events.since(now - window, live_only=True) if e["category"] != "user_marker"]
     return {"status": "ok", "ts": now, "event_id": event_id, "context_count": len(context)}
 
 

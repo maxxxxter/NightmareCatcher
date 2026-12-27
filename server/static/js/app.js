@@ -18,6 +18,9 @@ import { parseHash, navigate, setQuery, onRoute } from './core/router.js';
 import { THEMES, getChosenTheme, getServerTheme, setTheme, applyServerUi, applyTheme } from './core/theme.js';
 import { loadCategories, fmtTime } from './core/format.js';
 import { createRangeSelect } from './components/range.js';
+import { createServerHint } from './components/server-hint.js';
+import { getCapabilities, onCapabilities, startCapabilities } from './core/capabilities.js';
+import { openSetupWizard, shouldAutoOpen } from './setup/wizard.js';
 
 export const PAGES = [
   { id: 'overview', label: 'Übersicht' },
@@ -28,6 +31,16 @@ export const PAGES = [
   { id: 'settings', label: 'Einstellungen' },
 ];
 const DEFAULT_PAGE = 'overview';
+// P15: Welche Funktion (capabilities) eine Seite trägt. Ist sie in Stufe 1 eingeschränkt,
+// zeigt die Hülle oben „Volle Funktion mit Server-Modul“ statt etwas zu sperren.
+export const PAGE_FEATURES = {
+  overview: ['diagnosis'],
+  incidents: ['diagnosis'],
+  devices: ['device_watch'],
+  network: ['gauges'],
+  patterns: ['patterns'],
+};
+const HINTS_KEY = 'nc-hints-hidden';
 const RANGE_KEY = 'nc-range';
 
 const pageEl = document.getElementById('page');
@@ -82,6 +95,11 @@ function renderMenu() {
     item(server ? `Wie Einstellungen (${server.label})` : 'Wie System (hell/dunkel)', !chosen, () => { setTheme(null); renderMenu(); }),
     THEMES.map(t => item(t.label, chosen === t.id, () => { setTheme(t.id); renderMenu(); })),
     h('hr'),
+    h('div', { class: 'menu__label' }, 'Programm'),
+    canSetup() ? h('button', { type: 'button', class: 'menu__item', role: 'menuitem', tabindex: '-1', onclick: () => { toggleMenu(false); runWizard(); } }, 'Einrichtungsassistent …') : null,
+    inWindow() ? h('button', { type: 'button', class: 'menu__item', role: 'menuitem', tabindex: '-1', onclick: () => { toggleMenu(false); openInBrowser(); } }, 'Im Browser öffnen') : null,
+    h('a', { class: 'menu__item', role: 'menuitem', href: '#/settings/server', tabindex: '-1' }, 'Server-Modul …'),
+    h('hr'),
     h('div', { class: 'menu__label' }, 'Entwicklung'),
     h('a', { class: 'menu__item', role: 'menuitem', href: '/static/dev/gallery.html', tabindex: '-1' }, 'Komponenten-Galerie'),
   ));
@@ -113,7 +131,10 @@ poller.onStatus((meta) => {
   const errs = Object.values(meta.errors);
   const down = errs.find(e => e.status === 0);
   const auth = errs.find(e => e.unauthorized);
+  // P11: Code aus der Antwort (session_required / server_module_off) hat einen eigenen, klaren Text.
+  const access = errs.find(e => e.body && (e.body.code === 'session_required' || e.body.code === 'server_module_off'));
   if (down) showBanner('error', 'Server nicht erreichbar. Die Anzeige versucht es weiter.');
+  else if (access) showBanner('warning', access.message);
   else if (auth) showBanner('warning', 'Für diese Ansicht ist eine Anmeldung nötig.');
   else if (errs.some(e => e.status >= 500 && !e.notImplemented)) showBanner('error', 'Der Server meldet einen Fehler. Einzelne Werte fehlen.');
   else hideBanner();
@@ -133,6 +154,59 @@ api.get('/api/version').then((v) => {
   if (v.update_available) { b.textContent = `Update ${v.latest}`; b.href = v.release_url || '#'; b.hidden = false; }
 }).catch(() => {});
 
+// ---------- Ausbaustufe (P15): Hinweise, Status, Assistent ----------
+const hintsEl = document.getElementById('stage-hints');
+const stageEl = document.getElementById('status-stage');
+function hiddenHints() { try { return new Set(JSON.parse(localStorage.getItem(HINTS_KEY) || '[]')); } catch { return new Set(); } }
+function hideHint(id) { const s = hiddenHints(); s.add(id); try { localStorage.setItem(HINTS_KEY, JSON.stringify([...s])); } catch { /* */ } renderHints(); }
+function canSetup() { const c = getCapabilities(); return !!(c && c.access && c.access.session); }
+function inWindow() { const c = getCapabilities(); return !!(window.pywebview && c && c.ui && c.ui.desktop); }
+function openInBrowser() { api.post('/api/v2/meta/ui/open-browser', {}).catch((e) => showBanner('warning', `Browser ließ sich nicht öffnen: ${e.message}`)); }
+
+/** Hinweise für die aktuelle Seite (nur eingeschränkte/gesperrte Funktionen, ausblendbar). */
+function renderHints(page = current ? current.id : parseHash().page) {
+  const caps = getCapabilities();
+  const hidden = hiddenHints();
+  const ids = (PAGE_FEATURES[page] || []).filter(id => caps && caps.features && caps.features[id]
+    && caps.features[id].status !== 'full' && !hidden.has(id));
+  // P17, Regel 1: Läuft im Heimnetz schon ein Server, Anschließen anbieten (nie automatisch).
+  const found = ((caps && caps.network_servers) || []).filter(sv => !hidden.has(`server-found:${sv.url}`));
+  const foundEls = found.slice(0, 1).map(sv => {
+    const el = h('div', { class: 'server-hint server-hint--found', role: 'note' },
+      h('span', { class: 'server-hint__icon', 'aria-hidden': 'true' }, 'ⓘ'),
+      h('span', { class: 'server-hint__text' },
+        h('strong', null, 'Heimnetz-Server gefunden: '),
+        h('span', null, `„${sv.name || sv.url}“ läuft im Netz. Dieser PC kann sich anschließen: Er lädt seine Historie dorthin hoch und misst als Agent weiter, damit nur ein Gerät UniFi abfragt.`)),
+      h('button', { type: 'button', class: 'btn server-hint__more', onclick: () => navigate('settings', ['server']) }, 'Anschließen …'),
+      h('button', { type: 'button', class: 'btn btn--flat server-hint__close', 'aria-label': 'Hinweis zum gefundenen Server ausblenden', title: 'Ausblenden', onclick: () => hideHint(`server-found:${sv.url}`) }, '×'));
+    return el;
+  });
+  hintsEl.replaceChildren(...foundEls, ...ids.map(id => createServerHint({
+    feature: caps.features[id],
+    onMore: () => navigate('settings', ['server']),
+    onDismiss: () => hideHint(id),
+  }).el));
+  hintsEl.hidden = !ids.length && !foundEls.length;
+}
+
+function renderStage(caps) {
+  if (!caps) { stageEl.textContent = ''; return; }
+  const server = caps.stage === 'server';
+  stageEl.textContent = server ? 'Heimnetz-Server' : 'Nur dieser PC';
+  stageEl.className = `statusbar__stage statusbar__stage--${server ? 'server' : 'local'}`;
+  stageEl.title = server ? 'Server-Modul an: erreichbar im Heimnetz, nimmt Agenten an' : 'Server-Modul aus: nur an diesem PC erreichbar';
+}
+
+let wizardShown = false;
+function runWizard() {
+  openSetupWizard({ caps: getCapabilities(), onDone: () => { poller.refresh(); if (current && current.id === 'settings') show(parseHash()); } });
+}
+onCapabilities((caps) => {
+  renderHints();
+  renderStage(caps);
+  if (!wizardShown && !DEMO && shouldAutoOpen(caps)) { wizardShown = true; runWizard(); }
+});
+
 // ---------- Seitenwechsel ----------
 function makeCtx(route) {
   const range = route.query.range || storedRange();
@@ -151,6 +225,7 @@ async function show(route) {
   if (!PAGES.some(pg => pg.id === route.page)) { navigate(DEFAULT_PAGE, [], route.query, { replace: true }); return; }
   for (const a of links) { if (a.dataset.page === route.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   revealActiveLink();
+  renderHints(route.page);
   const ctx = makeCtx(route);
   rangeSel.update({ value: ctx.range });
 
@@ -197,5 +272,6 @@ loadCategories((u) => api.get(u)).finally(() => {
   onRoute(show);
   show(parseHash());
   poller.start();
+  startCapabilities();
 });
 if (DEMO) document.documentElement.dataset.demo = '1';

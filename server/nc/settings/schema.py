@@ -42,11 +42,13 @@ class Setting:
 
 GROUPS = {
     "general": "Allgemein",
+    "server": "Server-Modul",
     "unifi": "UniFi-Controller",
     "monitor": "Überwachung",
     "ping": "Dauerping",
     "watch": "Geräte-Wächter",
     "agents": "Agenten",
+    "local": "Messung an diesem PC",
     "wifi": "WLAN",
     "lan": "LAN und Switches",
     "gateway": "Gateway",
@@ -58,6 +60,7 @@ GROUPS = {
 }
 
 THEMES = ("unifi", "hell", "radler")
+UI_OPEN_MODES = ("window", "browser")   # P15: eigenes Fenster oder Browser
 SEVERITY_CHOICES = ("info", "warning", "critical")
 
 
@@ -68,6 +71,9 @@ def S(key, type_, default, group, label, **kw) -> Setting:  # noqa: N802 - kurze
 SETTINGS: list[Setting] = [
     # Allgemein
     S("theme", "str", "unifi", "general", "Farbschema", choices=THEMES),
+    S("ui_open_mode", "str", "window", "general", "Oberfläche öffnen in", choices=UI_OPEN_MODES,
+      help="Eigenes Fenster (WebView2) oder Standard-Browser. Fehlt die WebView2-Laufzeit, öffnet "
+           "sich der Browser. Gilt beim nächsten Öffnen über das Tray-Symbol."),
     S("correlation_window_seconds", "int", 30, "general", "Korrelationsfenster", threshold=True,
       advanced=True, min=5, max=600, unit="s"),
     S("event_cooldown_seconds", "int", 300, "general", "Wiederholungssperre für Ereignisse", threshold=True,
@@ -79,6 +85,12 @@ SETTINGS: list[Setting] = [
     S("incident_close_after_seconds", "int", 600, "general", "Störungsfall schließen nach", threshold=True,
       advanced=True, min=60, max=86400, unit="s",
       help="So lange muss der Befund verschwunden sein, bis ein Störungsfall als behoben gilt"),
+
+    # Server-Modul (P11, Konzept 2.1): ab Werk aus = Stufe 1 (nur dieser PC)
+    S("server_module_enabled", "bool", False, "server", "Dieses Gerät ist der Heimnetz-Server",
+      help="Aus: NightmareCatcher läuft nur an diesem PC (127.0.0.1). An: offen im Heimnetz, nimmt Agenten "
+           "anderer PCs an und ist vom Handy erreichbar. Danach ein Admin-Passwort vergeben. Der Server "
+           "bindet nach dem Speichern von selbst neu."),
 
     # UniFi
     S("unifi_enabled", "bool", True, "unifi", "UniFi-Anbindung aktiv"),
@@ -118,6 +130,30 @@ SETTINGS: list[Setting] = [
     S("wifi_rssi_crit_dbm", "int", -80, "agents", "WLAN-Signal kritisch", threshold=True, advanced=True,
       min=-100, max=0, unit="dBm"),
     S("traceroute_auto", "bool", True, "agents", "Traceroute bei Auffälligkeit"),
+    # Kopplung und Vorgaben für gekoppelte Agenten (P13): Agenten werten nicht selbst aus,
+    # Takt, Ziele und Schwellen kommen vom Server (GET /api/v2/agent/config).
+    S("agent_mdns_enabled", "bool", True, "agents", "Im Heimnetz auffindbar (mDNS)",
+      help="Mit Server-Modul meldet sich der Server per mDNS im Heimnetz, damit Agenten ihn beim Koppeln "
+           "von selbst finden. Aus: Agenten brauchen die Adresse."),
+    S("agent_report_interval_seconds", "int", 10, "agents", "Mess-Takt der Agenten", threshold=True,
+      advanced=True, min=5, max=300, unit="s"),
+    S("agent_ping_count", "int", 8, "agents", "Pings je Ziel (Agenten)", advanced=True, min=3, max=30),
+
+    # Messung an diesem PC (P12): derselbe Messkern wie im Agenten, im Server-Prozess.
+    # Läuft lokal (Stufe 1) und mit Server-Modul (Stufe 2). Ziele: Gateway und Internet
+    # aus "Dauerping", Schwellen und Traceroute-Schalter aus "Agenten".
+    S("local_measure_enabled", "bool", True, "local", "Diesen PC mitmessen",
+      help="Misst Ping, Jitter, Verlust, WLAN-Werte und bei Auffälligkeiten Traceroute direkt im "
+           "NightmareCatcher-Programm, ohne separaten Agenten"),
+    S("local_device_name", "str", "", "local", "Gerätename dieses PCs",
+      help="leer = Computername"),
+    S("local_floor", "str", "", "local", "Etage dieses PCs"),
+    S("local_floor_switch", "str", "", "local", "Etagen-Switch (IP, optional)", advanced=True),
+    S("local_internet_extra", "str", "", "local", "Weiteres Internet-Ziel", advanced=True,
+      help="z. B. 8.8.8.8, zusätzlich zum Internet-Ziel aus 'Dauerping'; leer = nur dieses"),
+    S("local_measure_interval_seconds", "int", 10, "local", "Mess-Takt", threshold=True, advanced=True,
+      min=5, max=600, unit="s"),
+    S("local_ping_count", "int", 8, "local", "Pings je Ziel und Durchlauf", advanced=True, min=2, max=50),
 
     # LAN
     S("unifi_port_error_delta_warn", "int", 5, "lan", "Port-Fehler je Abfrage", threshold=True, advanced=True,
@@ -244,7 +280,8 @@ _BOOL_STR = {"true": True, "1": True, "ja": True, "yes": True, "on": True,
 
 
 # Ziele, die als Argument an ping/traceroute gehen: nur IP-Adressen und Hostnamen.
-HOST_KEYS = frozenset({"ping_target_local", "ping_target_internet"})
+HOST_KEYS = frozenset({"ping_target_local", "ping_target_internet", "local_floor_switch",
+                       "local_internet_extra"})
 
 
 def _check_host(value: str) -> str:

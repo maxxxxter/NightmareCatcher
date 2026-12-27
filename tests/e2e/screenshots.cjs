@@ -9,6 +9,7 @@ const BASE = process.argv[2];
 const OUT = process.argv[3];
 const INCIDENT = process.argv[4] || '';
 const MAC = process.argv[5] || '';
+const SESSION = process.env.NC_SESSION || '';   // lokales Sitzungs-Token (P11)
 
 const SHOTS = [
   { file: '01-uebersicht.png', hash: '#/overview', wait: '.pg-overview' },
@@ -28,6 +29,7 @@ const SHOTS = [
   async function newPage(viewport) {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, colorScheme: 'dark' });
     await ctx.addInitScript(() => { try { localStorage.setItem('nc-theme', 'unifi'); } catch (e) { /* */ } });
+    if (SESSION) await ctx.addCookies([{ name: 'nc_session', value: SESSION, url: BASE }]);
     const page = await ctx.newPage();
     page.on('console', (m) => { if (m.type() === 'error') problems.push(`[console] ${page.url()}: ${m.text()}`); });
     page.on('pageerror', (e) => problems.push(`[pageerror] ${page.url()}: ${e.message}`));

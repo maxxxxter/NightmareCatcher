@@ -7,93 +7,60 @@ Server klassisch blockierend in der Konsole.
 Nutzung:
     python run.py                      # config.yaml optional (Standard: Port 8000)
     python run.py --no-browser         # ohne automatisches Browserfenster
-    python run.py --no-tray            # ohne Tray-Symbol (z.B. als Dienst)
+    python run.py --no-tray            # ohne Tray-Symbol
+    python run.py --browser            # Oberfläche im Browser statt im eigenen Fenster
+    python run.py --window             # nur intern: Fenster-Prozess (nc.desktop.window, P15)
+    NightmareCatcher-Server.exe service install|uninstall|start|stop|restart|status
+                                       # Dauerdienst verwalten (P16, docs/dienst.md)
+    NightmareCatcher-Server.exe --service
+                                       # nur für den Windows-Dienststeuerungs-Manager
+
+Startadapter (P16): Desktop (nc.launch.desktop) und Windows-Dienst
+(nc.launch.winservice) laufen über denselben Kern (nc.launch.core.CoreRunner).
+Ist ein Dienst eingerichtet, wird der Desktop-Start zum Tray-Client ohne eigenen Kern.
+
+Eigenes Fenster (P15): "Dashboard öffnen" startet nach Einstellung ui_open_mode
+(Standard "window") einen zweiten Prozess derselben EXE mit --window (pywebview,
+WebView2). Fehlt das, öffnet sich der Browser. Ablauf: nc.desktop.launcher.
+
+Ausbaustufe (Konzept 2.1): Ab Werk bindet der Server nur an 127.0.0.1 (Stufe 1).
+Mit dem Schalter "Server-Modul" (Einstellung server_module_enabled) bindet er an
+server.host aus config.yaml (Standard 0.0.0.0) und nimmt Agenten an. Ein
+Umschalten bindet ohne Programmneustart neu. Die Oberfläche öffnet sich über
+/session/start mit einem einmaligen Start-Token (core.session).
     NETDIAG_CONFIG=pfad.yaml python run.py
+    NC_DATA_DIR=ordner python run.py   # Datenordner übersteuern
 """
 from __future__ import annotations
 
-import os
 import sys
-import threading
-import webbrowser
-import logging
-
-import uvicorn
 
 import nc  # noqa: F401 - hängt common/ in sys.path ein
-from nc.core.config import load_config
 
 
 def main() -> None:
-    # Bei --noconsole-EXE-Builds gibt es kein stdout/stderr - Logausgaben
-    # landen dann in einer Logdatei neben der EXE statt ins Leere zu laufen.
-    if getattr(sys, "frozen", False) and (sys.stdout is None or sys.stderr is None):
-        log_file = open("nightmarecatcher-server.log", "a", encoding="utf-8", buffering=1)
-        sys.stdout = sys.stderr = log_file
-
-    cfg_path = os.environ.get("NETDIAG_CONFIG", "config.yaml")
-    cfg = load_config(cfg_path)
-
-    url_host = "127.0.0.1" if cfg.server.host in ("0.0.0.0", "::") else cfg.server.host
-    url = f"http://{url_host}:{cfg.server.port}"
-
-    if "--no-browser" not in sys.argv:
-        threading.Timer(1.5, webbrowser.open, args=(url,)).start()
-
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    from nc.app import create_app
-    app = create_app(cfg)
-    uv_config = uvicorn.Config(app, host=cfg.server.host, port=cfg.server.port)
-    # Erst nach uvicorn.Config (das richtet die Logger ein): ?token=... nicht im Klartext loggen.
-    from nc.core import logfilter
-    logfilter.install()
-    server = uvicorn.Server(uv_config)
-
-    use_tray = "--no-tray" not in sys.argv
-    if use_tray:
+    if "--window" in sys.argv:
+        # Fenster-Prozess (P15): kein Server, keine DB - nur die Web-Ansicht.
+        from nc.desktop import window
+        sys.exit(window.main())
+    argv = sys.argv[1:]
+    if argv[:1] == ["service"]:
+        from nc.launch import elevate, service_admin
+        elevate.attach_parent_console()
+        elevate.utf8_output()
         try:
-            import pystray
-            from ncommon.tray import make_icon_image
-        except Exception:
-            use_tray = False
-
-    if not use_tray:
-        server.run()
+            code = service_admin.main(argv[1:])
+        except BaseException as e:  # noqa: BLE001 - nie mit Fehlerdialog der EXE hängen bleiben
+            if isinstance(e, SystemExit):
+                raise
+            code = 1
+        sys.exit(code)
+    if "--service" in argv:
+        from nc.launch import winservice
+        winservice.run_dispatcher()
         return
-
-    server_thread = threading.Thread(target=server.run, daemon=True)
-    server_thread.start()
-
-    def on_open(icon, item) -> None:
-        webbrowser.open(url)
-
-    def on_quit(icon, item) -> None:
-        server.should_exit = True
-        icon.stop()
-
-    def watchdog() -> None:
-        # Stirbt der Server (z.B. Port schon belegt), darf kein verwaistes
-        # Tray-Symbol ohne laufenden Server übrig bleiben.
-        server_thread.join()
-        print("Server-Thread beendet - Tray-Symbol wird entfernt. "
-              "Falls unerwartet: Läuft bereits eine andere Instanz auf dem Port?")
-        try:
-            icon.stop()
-        except Exception:
-            pass
-
-    icon = pystray.Icon(
-        "NightmareCatcher",
-        make_icon_image(),
-        f"NightmareCatcher Server ({url})",
-        menu=pystray.Menu(
-            pystray.MenuItem("Dashboard öffnen", on_open, default=True),
-            pystray.MenuItem("Beenden", on_quit),
-        ),
-    )
-    threading.Thread(target=watchdog, daemon=True).start()
-    icon.run()  # blockiert bis "Beenden"
-    server_thread.join(timeout=10)
+    from nc.launch import desktop
+    desktop.main(argv)
 
 
 if __name__ == "__main__":

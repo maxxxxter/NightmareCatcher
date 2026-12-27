@@ -133,12 +133,34 @@ def wait_until(fn: Callable[[], object], timeout: float = 30, interval: float = 
                          + (f" – letzter Fehler: {last_exc!r}" if last_exc else "") + state)
 
 
-class Api:
-    """Kleiner Client für den laufenden Server (immer lokal = Admin erlaubt)."""
+def session_header_for_db(db_path: Path) -> dict:
+    """Legt in der DB eines laufenden Servers eine lokale Sitzung an (wie es /session/start
+    täte) und gibt den Header dafür zurück (P11, core.session)."""
+    import hashlib
+    import json
+    import secrets
+    import sqlite3
+    secret = secrets.token_urlsafe(32)
+    con = sqlite3.connect(str(db_path), timeout=10)
+    try:
+        row = con.execute("SELECT value FROM settings WHERE key = 'ui_session_hashes'").fetchone()
+        entries = json.loads(row[0]) if row else []
+        entries.append({"h": hashlib.sha256(secret.encode()).hexdigest(), "ts": time.time()})
+        con.execute("INSERT INTO settings (key, value) VALUES ('ui_session_hashes', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (json.dumps(entries[-8:]),))
+        con.commit()
+    finally:
+        con.close()
+    return {"X-NC-Session": secret}
 
-    def __init__(self, base: str):
+
+class Api:
+    """Kleiner Client für den laufenden Server (lokal mit Sitzungs-Token = Admin erlaubt)."""
+
+    def __init__(self, base: str, db_path: Optional[Path] = None):
         self.base = base
-        self.http = httpx.Client(base_url=base, timeout=15, trust_env=False)
+        headers = session_header_for_db(db_path) if db_path else {}
+        self.http = httpx.Client(base_url=base, timeout=15, trust_env=False, headers=headers)
 
     def get(self, path: str, **kw) -> httpx.Response:
         return self.http.get(path, **kw)
@@ -158,12 +180,14 @@ class Api:
         self.http.close()
 
 
-def start_new_server(tmp: Path, db_path: Path, port: int, log_dir: Path, name: str = "server") -> Proc:
-    """Neuer Server (server/run.py) als echter Prozess auf 127.0.0.1:port mit eigener DB."""
+def start_new_server(tmp: Path, db_path: Path, port: int, log_dir: Path, name: str = "server",
+                     host: str = "127.0.0.1", extra_env: Optional[dict] = None) -> Proc:
+    """Neuer Server (server/run.py) als echter Prozess auf 127.0.0.1:port mit eigener DB.
+    host = server.host aus config.yaml (LAN-Bindung mit Server-Modul; 0.0.0.0 wie ab Werk)."""
     cfg = tmp / f"{name}-config.yaml"
-    cfg.write_text(yaml.safe_dump({"server": {"host": "127.0.0.1", "port": port},
+    cfg.write_text(yaml.safe_dump({"server": {"host": host, "port": port},
                                    "database": {"path": str(db_path)}}), encoding="utf-8")
-    env = safe_env(tmp, {"NETDIAG_CONFIG": str(cfg)})
+    env = safe_env(tmp, {"NETDIAG_CONFIG": str(cfg), **(extra_env or {})})
     proc = Proc(name, [sys.executable, str(ROOT / "server" / "run.py"), "--no-browser", "--no-tray"],
                 cwd=tmp, env=env, log_dir=log_dir)
     wait_for_http(f"http://127.0.0.1:{port}/api/ping", proc)
@@ -204,7 +228,9 @@ def agent_config(path: Path, *, name: str, floor: str, server_url: str, gateway:
 
 def start_agent(tmp: Path, log_dir: Path, cfg_path: Path, name: str, *, agent_dir: Path = ROOT / "agent",
                 mac: Optional[str] = None, wlan: Optional[dict] = None, wrapper: bool = True) -> Proc:
-    env = safe_env(tmp)
+    # Jeder Test-Agent bekommt eine eigene Geräte-ID: alle laufen auf demselben PC wie der
+    # Server, der diesen PC selbst misst (sonst antwortet er "duplicate").
+    env = safe_env(tmp, {"NC_DEVICE_ID": f"e2e-agent-{name}"})
     if wrapper:
         cmd = [sys.executable, str(FAKES / "run_agent.py"), "--agent-dir", str(agent_dir),
                "--outbox", str(tmp / f"{name}-outbox.db")]

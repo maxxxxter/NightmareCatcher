@@ -257,9 +257,70 @@ def _m2_v20_model(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE measurements ADD COLUMN {col} {typ}")
 
 
+V21_ROLE_SCHEMA = """
+-- Rollenwechsel (P14, Konzept 2.1 Regel 2). Auf dem PC, der Agent eines anderen
+-- Servers wird: Rolle, Server-Adresse, Agent-Token, Stand des Hochladens.
+CREATE TABLE IF NOT EXISTS role_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+-- Auf dem Server: übernommene Historie je Quell-PC (feste Geräte-ID) ...
+CREATE TABLE IF NOT EXISTS history_import_sources (
+    source_id TEXT PRIMARY KEY,
+    source_name TEXT,
+    started_ts REAL NOT NULL,
+    finished_ts REAL
+);
+-- ... und je Tabelle: höchste übernommene Quell-rowid (macht Wiederholungen harmlos).
+CREATE TABLE IF NOT EXISTS history_import_progress (
+    source_id TEXT NOT NULL,
+    tbl TEXT NOT NULL,
+    last_rowid INTEGER NOT NULL DEFAULT 0,
+    last_ts REAL,                                  -- Zeit der Zeile mit last_rowid (erkennt neu vergebene rowids)
+    imported INTEGER NOT NULL DEFAULT 0,
+    skipped INTEGER NOT NULL DEFAULT 0,
+    gap_min_ts REAL,                               -- Lückenfüller: Zeitraum der von dieser Quelle
+    gap_max_ts REAL,                               -- übernommenen Werte (andere Quellen füllen ihn nicht)
+    PRIMARY KEY (source_id, tbl)
+);
+-- Feste Zuordnung Quell-ID -> Server-ID je Quell-PC (Störungsfälle: ihr Titel ändert sich,
+-- taugt also nicht als Schlüssel; Verweise der Ereignisse werden hierüber aufgelöst).
+CREATE TABLE IF NOT EXISTS history_import_ids (
+    source_id TEXT NOT NULL,
+    tbl TEXT NOT NULL,
+    src_id INTEGER NOT NULL,
+    dst_id INTEGER NOT NULL,
+    PRIMARY KEY (source_id, tbl, src_id)
+);
+-- Lückenfüller-Grenze je Tabelle, für alle Quellen gleich: erster eigener Wert des
+-- Servers, ermittelt vor dem ersten Import in diese Tabelle (also ohne übernommene Zeilen).
+-- NULL = Server hatte noch nichts; beim ersten Abschluss eines Uploads wird sie fest.
+CREATE TABLE IF NOT EXISTS history_gapfill_bounds (
+    tbl TEXT PRIMARY KEY,
+    own_from REAL
+);
+"""
+
+
+def _m3_v21_role_change(conn: sqlite3.Connection) -> None:
+    conn.executescript(V21_ROLE_SCHEMA)
+    # Von einem anderen PC übernommene Ereignisse (P14): zählen nicht für Diagnose und Mail-Bericht.
+    # Ebenso übernommene Messwerte, Durchsatz und Internet-Kontext: Verlauf ja, aber kein
+    # aktueller Zustand für die Diagnose.
+    for tbl in ("events", "measurements", "lan_throughput", "wan_context"):
+        if "imported" not in _columns(conn, tbl):
+            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN imported INTEGER NOT NULL DEFAULT 0")
+    # Schlüssel-Abgleich beim Übernehmen (Messungen: Gerät + Ziel + Zeit; ohne ts im Index
+    # würde jede Zeile alle Messungen dieses Paars durchsuchen).
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_measurements_key ON measurements(device_name, target_label, ts)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_incidents_opened ON incidents(opened_ts)")
+
+
 MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [
     _m1_v14_schema,
     _m2_v20_model,
+    _m3_v21_role_change,
 ]
 
 LATEST_VERSION = len(MIGRATIONS)

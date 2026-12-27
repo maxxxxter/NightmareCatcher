@@ -230,16 +230,23 @@ export function createBackupCard({ admin, form, onImported }) {
       else say('error', e.message);
     }
   } });
+  // Zugangsdaten nur nach ausdrücklicher Bestätigung (Konzept 2.1, Regel 4; POST mit confirm).
+  const withSecrets = h('input', { type: 'checkbox', id: uid('secrets') });
   const exportBtn = h('button', { type: 'button', class: 'btn', onclick: async () => {
     try {
-      const data = await admin.get('/api/v2/admin/settings/export');
+      const data = withSecrets.checked
+        ? await admin.post('/api/v2/admin/settings/export', { include_secrets: true, confirm: true })
+        : await admin.get('/api/v2/admin/settings/export');
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const a = h('a', { href: URL.createObjectURL(blob), download: `nightmarecatcher-einstellungen-${new Date().toISOString().slice(0, 10)}.json` });
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      say('warning', 'Sicherung heruntergeladen. Sie enthält Passwörter und Tokens im Klartext, bitte sicher aufbewahren.');
+      if (data.secrets_included) say('warning', 'Sicherung heruntergeladen. Sie enthält Passwörter und Tokens im Klartext, bitte sicher aufbewahren.');
+      else say('ok', `Sicherung heruntergeladen, ohne Zugangsdaten${data.secrets_omitted && data.secrets_omitted.length ? ` (${data.secrets_omitted.length} nach dem Einspielen neu eingeben)` : ''}.`);
+      withSecrets.checked = false;
     } catch (e) { say('error', e.message); }
   } }, 'Sicherung herunterladen');
+  const secretsLabel = h('label', { for: withSecrets.id, class: 'muted' }, withSecrets, ' Zugangsdaten im Klartext mitspeichern');
   const importBtn = h('label', { class: 'btn', for: file.id, tabindex: '0', role: 'button',
     onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); } } }, 'Sicherung einspielen …');
   const thresholdKeys = [...form.specs.values()].filter(s => s.threshold).map(s => s.key);
@@ -249,8 +256,9 @@ export function createBackupCard({ admin, form, onImported }) {
     say(n ? 'warning' : 'ok', n ? `${n} Werte auf Empfehlung gesetzt. Zum Übernehmen unten „Speichern“.` : 'Alle Schwellwerte entsprechen schon der Empfehlung.');
   } }, 'Alle Schwellwerte auf Empfehlung');
   card.setBody(
-    h('p', { class: 'muted pg-settings-card__text' }, 'Die Sicherung enthält alle Einstellungen und die Etagen-Zuordnung, nicht das Admin-Passwort.'),
+    h('p', { class: 'muted pg-settings-card__text' }, 'Die Sicherung enthält alle Einstellungen und die Etagen-Zuordnung, nicht das Admin-Passwort und nicht die Rolle als Heimnetz-Server. Passwörter und Tokens nur, wenn du es unten ausdrücklich ankreuzt.'),
     h('div', { class: 'pg-settings-test' }, exportBtn, importBtn, file),
+    h('div', { class: 'pg-settings-test' }, secretsLabel),
     h('div', { class: 'pg-settings-test' }, resetBtn, h('span', { class: 'muted' }, `${thresholdKeys.length} Schwellwerte und Intervalle`)),
     msg);
   return card;
@@ -264,7 +272,7 @@ export function createLoopsCard({ admin }) {
   const table = createTable({
     columns: [
       { key: 'name', label: 'Dienst', sortable: true },
-      { key: 'running', label: 'Zustand', format: (v) => createChip({ level: v ? 'ok' : 'error', label: v ? 'läuft' : 'gestoppt' }).el },
+      { key: 'running', label: 'Zustand', format: (v, r) => (r && r.paused ? createChip({ level: 'unknown', label: 'ruht' }).el : createChip({ level: v ? 'ok' : 'error', label: v ? 'läuft' : 'gestoppt' }).el) },
       { key: 'restarts', label: 'Neustarts', align: 'right', sortable: true },
       { key: 'last_error', label: 'Letzter Fehler', format: (v, r) => (v ? h('span', null, v, r.last_error_ts ? h('span', { class: 'muted' }, ` · ${fmtDateTime(r.last_error_ts * 1000)}`) : null) : DASH) },
     ],
@@ -277,7 +285,7 @@ export function createLoopsCard({ admin }) {
     try {
       const rows = await admin.get('/api/v2/admin/loops');
       table.update({ rows: rows || [] });
-      const bad = (rows || []).filter(r => !r.running).length;
+      const bad = (rows || []).filter(r => !r.running && !r.paused).length;
       card.update({ status: { level: bad ? 'error' : (rows || []).some(r => r.restarts) ? 'warning' : 'ok', label: bad ? `${bad} gestoppt` : 'alle laufen' } });
     } catch (e) { card.setBody(createEmpty({ icon: 'error', compact: true, title: 'Nicht geladen', text: e.message }).el); }
   }

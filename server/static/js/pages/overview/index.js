@@ -7,6 +7,7 @@ import { h, replace } from '../../core/dom.js';
 import { pageHeader } from '../../core/page.js';
 import { fmtTime, fmtRelative, fmtNumber, deviceTypeLabel, levelLabel, DASH } from '../../core/format.js';
 import { createCard, createLights, createEventList, createEmpty, createChip, createGauge } from '../../components/index.js';
+import { getCapabilities } from '../../core/capabilities.js';
 import { createDiagnosis, createMarkButton, demoTime, uiLevel, useStyle } from './shared.js';
 import { confidenceInfo, incidentFloor, incidentLevel, topUplinks, throughputKey, trafficStatus, worstIncidentLevel } from './logic.js';
 
@@ -128,7 +129,11 @@ function renderDiagnosis(ov, err, health, healthErr) {
     return;
   }
   s.diagCard.update({ status: { level: 'unknown', label: 'Keine Daten' } });
-  s.diag.update(null, { note: 'Noch keine Messwerte. Läuft mindestens ein Agent?' });
+  // Stufe 1 (P15-Wunsch): Hier misst der PC selbst, Agenten gibt es nicht.
+  const local = (getCapabilities() || {}).stage === 'local';
+  s.diag.update(null, { note: local
+    ? 'Noch keine Messwerte. Die Messung an diesem PC startet gleich nach dem Start; sie lässt sich unter Einstellungen → Messung und Schwellwerte prüfen.'
+    : 'Noch keine Messwerte. Läuft mindestens ein Agent, oder misst der Server selbst?' });
 }
 
 // ---------- Bereiche ----------

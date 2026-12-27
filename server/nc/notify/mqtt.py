@@ -155,7 +155,7 @@ def build_state(s: dict, now: float | None = None) -> dict:
     """Heimnetz-Zustand für Home Assistant: schlimmste Schwere der letzten 15 Minuten
     je Bereich, offene Störungsfälle, letztes Ereignis."""
     now = now or time.time()
-    recent = [e for e in repo_events.since(now - RECENT_SECONDS)
+    recent = [e for e in repo_events.since(now - RECENT_SECONDS, live_only=True)
               if e.get("category") not in policy.NEVER_NOTIFY
               and policy.event_qualifies(e, {**s, "notify_min_severity": "info"})]
     areas = {a: "ok" for a in AREAS if a not in ("user", "system")}

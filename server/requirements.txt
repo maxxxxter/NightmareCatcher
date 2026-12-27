@@ -4,3 +4,7 @@ httpx>=0.27
 pyyaml>=6.0
 pystray>=0.19
 pillow>=10.0
+pywin32>=306; sys_platform == "win32"   # Windows-Dienst (P16)
+# Eigenes Fenster (P15): pywebview mit WebView2, nur Windows. Fehlt es, öffnet sich der Browser.
+pywebview>=6.2; sys_platform == "win32"
+zeroconf>=0.132

@@ -133,6 +133,7 @@ function inputType(key) {
 
 const CHOICE_LABELS = {
   theme: { unifi: 'UniFi (dunkel)', hell: 'Hell', radler: 'Radler Labs' },
+  ui_open_mode: { window: 'Eigenem Fenster', browser: 'Browser' },
   notify_min_severity: { info: 'Allen Meldungen', warning: 'Warnungen und kritischen', critical: 'Nur kritischen' },
 };
 export function choiceLabel(key, c) { return (CHOICE_LABELS[key] && CHOICE_LABELS[key][c]) || c; }
