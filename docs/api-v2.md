@@ -288,6 +288,15 @@ Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert. Die v1-Aliase
 | POST | `/api/v2/notify/test` | Admin | P5 | `ResultOut` |
 | POST | `/api/v2/notify/mqtt/publish` | Admin | P5 | `ResultOut` |
 | GET | `/api/v2/local/status` | offen | P12 | `LocalStatusOut`, siehe 5.9 |
+| GET | `/api/v2/role` | offen | P14 | `RoleOut` (`nc/api/role.py`), siehe 5.12 |
+| POST | `/api/v2/role/check` | Admin | P14 | `RoleCheckOut` |
+| POST | `/api/v2/role/agent` | Admin | P14 | `RoleOut`, 409 `role_change_refused` |
+| POST | `/api/v2/role/standalone` | Admin | P14 | `RoleOut` |
+| POST | `/api/v2/role/upload/retry` | Admin | P14 | `RoleOut` |
+| GET | `/api/v2/migration/history?source=` | Agent | P14 | `HistoryStatusOut` (`nc/api/migration.py`) |
+| POST | `/api/v2/migration/history/batch` | Agent | P14 | `HistoryBatchOut` |
+| POST | `/api/v2/migration/history/finish` | Agent | P14 | `HistoryStatusOut` |
+| GET | `/api/v2/migration/imports` | offen | P14 | `list[HistoryStatusOut]` |
 | GET | `/api/v2/admin/pairing` | Admin | P13 | `PairingStateOut`, siehe 5.10 |
 | POST | `/api/v2/admin/pairing/code` | Admin + Server-Modul | P13 | `PairingStateOut` |
 | DELETE | `/api/v2/admin/pairing/code` | Admin | P13 | `PairingStateOut` |
@@ -1153,6 +1162,55 @@ Python-Seite für andere Pakete: `capabilities.stage()`, `status(id)`,
   `ui.desktop`: ein Desktop-Startadapter (Tray) läuft in diesem Prozess. `ui.window_supported`:
   pywebview ist installiert (ob WebView2 vorhanden ist, zeigt erst das Fenster).
 - Start des Fensters und Protokoll: [desktop-fenster.md](desktop-fenster.md).
+
+### 5.12 Rollenwechsel (P14, Konzept 2.1 Regel 1 und 2)
+
+Ablauf und Regeln: [rollenwechsel.md](rollenwechsel.md). Kurz: Wird ein anderer PC
+Heimnetz-Server, wechselt der bisher lokale PC mit `POST /api/v2/role/agent` zur
+Rolle `agent`, lädt seine Historie einmalig hoch und fragt UniFi nicht mehr ab.
+
+`GET /api/v2/role` (am PC selbst; das Agent-Token wird nie zurückgegeben):
+
+```json
+{
+  "role": "agent",                         // "standalone" | "agent"
+  "stage": "local", "server_module_enabled": false,
+  "unifi_poller": false,                   // Regel 1: fragt diese Instanz UniFi ab?
+  "upstream": {"url": "http://192.168.1.10:8000", "name": null, "token_set": true},
+  "last_upstream": null,                   // nach Rückkehr zu standalone: der frühere Server
+  "switched_ts": 1766800000.0,
+  "upload": {"state": "done",              // none | pending | running | done | failed
+             "error": null, "attempts": 1, "finished_ts": 1766800042.0,
+             "progress": {"measurements": {"total": 1200, "sent": 1200, "imported": 1198,
+                                           "skipped": 2, "remaining": 0}}},
+  "paused_loops": ["bridge_prometheus", "diagnosis", "local_measure", "mail_report",
+                   "notify_dispatch", "notify_mqtt", "server_ping", "unifi_poll"]
+}
+```
+
+`POST /api/v2/role/agent` `{"server_url": "192.168.1.10:8000", "agent_token": "…",
+"server_name": null}`: Adresse ohne Schema wird `http://…`; Pfad, Parameter und
+Zugangsdaten in der Adresse werden abgelehnt (409 `role_change_refused`), ebenso der
+Wechsel, solange hier das Server-Modul an ist. `POST /api/v2/role/check` mit
+demselben Körper prüft nur (Server erreichbar, Stufe 2, Token passt) und antwortet
+`{"ok", "reachable", "server_module", "token_ok", "version", "message"}`.
+
+Server-Seite (`require_agent`, nur Stufe 2), Quelle = feste Geräte-ID (`nc1-…`):
+
+```
+GET  /api/v2/migration/history?source=nc1-…
+  -> {"source_id", "source_name", "started_ts", "finished_ts",
+      "tables": {"measurements": {"last_rowid": 1200, "imported": 1198, "skipped": 2}}}
+POST /api/v2/migration/history/batch
+  {"source": "nc1-…", "source_name": "Buero", "table": "measurements",
+   "rows": [{"_rowid": 1, "ts": …, "device_name": "Buero", …}]}      // höchstens 500 Zeilen
+  -> {"imported": 1, "skipped": 0, "last_rowid": 1}
+POST /api/v2/migration/history/finish  {"source": "nc1-…", "source_name": "Buero"}
+```
+
+Zeilen mit `_rowid` bis zur übernommenen Marke werden übersprungen (Wiederholungen
+sind harmlos). Tabellen und Übernahmeart: `nc/migration/tables.py`. Unbekannte
+Tabelle oder Quelle mit unerlaubten Zeichen: 422.
 
 ## 6. Modell-Index (`server/nc/api/models.py`)
 

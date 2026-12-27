@@ -197,6 +197,9 @@ select.pg-settings-input { padding-right: 4px; }
   .pg-settings-bar__text { font-size: var(--fs-range); }
 }
 
+/* Rollenwechsel (P14) */
+.pg-settings-role__error { color: var(--c-error); }
+.pg-settings-role__list { margin: 0; padding-left: 1.2em; }
 /* P15: Ausbaustufe in der Karte „Server-Modul“ */
 .pg-settings-stage { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .pg-settings-stage__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

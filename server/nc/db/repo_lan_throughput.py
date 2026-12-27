@@ -32,7 +32,7 @@ def utilization_pct(rx_bps: Optional[float], tx_bps: Optional[float], link_mbps:
     return round(max(rx_bps or 0, tx_bps or 0) / (link_mbps * 1e6) * 100, 1)
 
 
-def latest(device_mac: Optional[str] = None, uplinks_only: bool = False) -> list[dict]:
+def latest(device_mac: Optional[str] = None, uplinks_only: bool = False, live_only: bool = False) -> list[dict]:
     """Letzter Wert je (Gerät, Port).
 
     Index-freundlich ("loose index scan" über idx_lan_throughput): Geräte und
@@ -65,10 +65,11 @@ def latest(device_mac: Optional[str] = None, uplinks_only: bool = False) -> list
                     ports.append(row[0])
                     row = conn.execute("SELECT MIN(port_idx) FROM lan_throughput "
                                        "WHERE device_mac = ? AND port_idx > ?", (mac, row[0])).fetchone()
+            live = " AND imported = 0" if live_only else ""   # P14: übernommene Historie überspringen
             for port in ports:
                 out.extend(dict(r) for r in conn.execute(
-                    """SELECT * FROM lan_throughput WHERE device_mac = ? AND port_idx IS ? AND ts =
-                           (SELECT MAX(ts) FROM lan_throughput WHERE device_mac = ? AND port_idx IS ?)""",
+                    f"""SELECT * FROM lan_throughput WHERE device_mac = ? AND port_idx IS ?{live} AND ts =
+                           (SELECT MAX(ts) FROM lan_throughput WHERE device_mac = ? AND port_idx IS ?{live})""",
                     (mac, port, mac, port)))
     return out
 
@@ -125,10 +126,16 @@ def compact(now: Optional[float] = None) -> int:
         cur = c.execute(
             f"""INSERT INTO lan_throughput_5m
                 (ts, device_mac, port_idx, rx_avg_bps, tx_avg_bps, rx_max_bps, tx_max_bps, link_mbps)
-                SELECT CAST(ts / {BUCKET} AS INTEGER) * {BUCKET} AS b, device_mac, port_idx,
-                       AVG(rx_bps), AVG(tx_bps), MAX(rx_bps), MAX(tx_bps), MAX(link_mbps)
-                FROM lan_throughput WHERE ts >= ? AND ts < ?
-                GROUP BY b, device_mac, port_idx""", (start, until))
+                SELECT b, device_mac, port_idx, rx_avg, tx_avg, rx_max, tx_max, link FROM (
+                    SELECT CAST(ts / {BUCKET} AS INTEGER) * {BUCKET} AS b, device_mac, port_idx,
+                           AVG(rx_bps) AS rx_avg, AVG(tx_bps) AS tx_avg, MAX(rx_bps) AS rx_max,
+                           MAX(tx_bps) AS tx_max, MAX(link_mbps) AS link
+                    FROM lan_throughput WHERE ts >= ? AND ts < ?
+                    GROUP BY b, device_mac, port_idx) agg
+                -- schon vorhandene Buckets (z. B. beim Rollenwechsel mit der Historie eines
+                -- anderen PCs übernommen) nicht doppelt anlegen
+                WHERE NOT EXISTS (SELECT 1 FROM lan_throughput_5m f WHERE f.device_mac = agg.device_mac
+                                  AND f.port_idx IS agg.port_idx AND f.ts = agg.b)""", (start, until))
         added = cur.rowcount
     repo_settings.set(_MARK_KEY, until)
     return added

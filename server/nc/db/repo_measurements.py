@@ -26,24 +26,28 @@ def insert(ts: float, device_name: str, floor: str, target_label: str, target_ip
         )
 
 
-def latest_per_device_target() -> list[dict]:
+def latest_per_device_target(live_only: bool = False) -> list[dict]:
+    """Letzte Messung je Gerät und Ziel. ``live_only``: übernommene Historie (P14,
+    ``imported``) zählt nicht, auch wenn sie jünger ist als der letzte echte Report."""
+    cond = "WHERE imported = 0" if live_only else ""
     rows = query(
-        """SELECT m.* FROM measurements m
+        f"""SELECT m.* FROM measurements m
            JOIN (SELECT device_name, target_label, MAX(ts) AS max_ts
-                 FROM measurements GROUP BY device_name, target_label) latest
+                 FROM measurements {cond} GROUP BY device_name, target_label) latest
            ON m.device_name = latest.device_name AND m.target_label = latest.target_label
-              AND m.ts = latest.max_ts
+              AND m.ts = latest.max_ts {"AND m.imported = 0" if live_only else ""}
            ORDER BY m.device_name, m.target_label"""
     )
     return [dict(r) for r in rows]
 
 
 def device_status(stale_after_seconds: int, loss_warn: float, loss_crit: float,
-                  jitter_warn: float, jitter_crit: float) -> list[dict]:
-    """Letzter Stand je Agent und Ziel mit Ampel (wie v1.4 /api/status)."""
+                  jitter_warn: float, jitter_crit: float, live_only: bool = True) -> list[dict]:
+    """Letzter Stand je Agent und Ziel mit Ampel (wie v1.4 /api/status). Aktueller
+    Zustand: übernommene Historie (P14) zählt standardmäßig nicht."""
     now = time.time()
     result = []
-    for r in latest_per_device_target():
+    for r in latest_per_device_target(live_only=live_only):
         age = now - r["ts"]
         jitter = r["jitter_ms"] or 0
         if age > stale_after_seconds:

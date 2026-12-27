@@ -32,14 +32,14 @@ def current(now: Optional[float] = None) -> Optional[dict]:
     ``age_s`` und ``up_source`` (woher der WAN-Status stammt)."""
     now = now or time.time()
     chosen = None
-    sm = repo_wan_context.latest("speed_monitor")
+    sm = repo_wan_context.latest("speed_monitor", live_only=True)
     if sm and now - sm["ts"] <= speed_monitor_max_age():
         chosen = dict(sm)
     else:
-        gw = repo_wan_context.latest("unifi_gateway")
+        gw = repo_wan_context.latest("unifi_gateway", live_only=True)
         if gw and now - gw["ts"] <= GATEWAY_MAX_AGE_S:
             chosen = dict(gw)
-    wh = repo_wan_context.latest("webhook")
+    wh = repo_wan_context.latest("webhook", live_only=True)
     if chosen is None:
         if wh and wh["up"] is not None and now - wh["ts"] <= GATEWAY_MAX_AGE_S:
             chosen = dict(wh)

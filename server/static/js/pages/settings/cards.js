@@ -272,7 +272,7 @@ export function createLoopsCard({ admin }) {
   const table = createTable({
     columns: [
       { key: 'name', label: 'Dienst', sortable: true },
-      { key: 'running', label: 'Zustand', format: (v) => createChip({ level: v ? 'ok' : 'error', label: v ? 'läuft' : 'gestoppt' }).el },
+      { key: 'running', label: 'Zustand', format: (v, r) => (r && r.paused ? createChip({ level: 'unknown', label: 'ruht' }).el : createChip({ level: v ? 'ok' : 'error', label: v ? 'läuft' : 'gestoppt' }).el) },
       { key: 'restarts', label: 'Neustarts', align: 'right', sortable: true },
       { key: 'last_error', label: 'Letzter Fehler', format: (v, r) => (v ? h('span', null, v, r.last_error_ts ? h('span', { class: 'muted' }, ` · ${fmtDateTime(r.last_error_ts * 1000)}`) : null) : DASH) },
     ],
@@ -285,7 +285,7 @@ export function createLoopsCard({ admin }) {
     try {
       const rows = await admin.get('/api/v2/admin/loops');
       table.update({ rows: rows || [] });
-      const bad = (rows || []).filter(r => !r.running).length;
+      const bad = (rows || []).filter(r => !r.running && !r.paused).length;
       card.update({ status: { level: bad ? 'error' : (rows || []).some(r => r.restarts) ? 'warning' : 'ok', label: bad ? `${bad} gestoppt` : 'alle laufen' } });
     } catch (e) { card.setBody(createEmpty({ icon: 'error', compact: true, title: 'Nicht geladen', text: e.message }).el); }
   }

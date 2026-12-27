@@ -236,7 +236,7 @@ def _wan_ctx_up_ts(sources: tuple[str, ...]) -> float:
     """Zeitpunkt der letzten Meldung "Internet wieder da" (wan_context up=true) der Quellen, sonst 0."""
     best = 0.0
     for src in sources:
-        w = repo_wan_context.latest(src)
+        w = repo_wan_context.latest(src, live_only=True)   # übernommene Historie hebt nichts auf
         if w and w.get("up") is True:
             best = max(best, float(w["ts"] or 0))
     return best
@@ -297,7 +297,9 @@ def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot
         ports[link["child_mac"]] = link["port"]
 
     # Ereignisse im Fenster (mit detail, aufsteigend)
-    events = list(reversed(repo_events.search(since_ts, until_ts=now, limit=2000)))
+    # Übernommene Historie (P14, imported) ist kein aktuelles Geschehen: schon in der Abfrage
+    # ausgeschlossen, damit sie das Limit nicht aufbraucht.
+    events = list(reversed(repo_events.search(since_ts, until_ts=now, limit=2000, live_only=True)))
     events = [e for e in events if e["category"] not in DERIVED_CATEGORIES]
     cleared = recovered_wan_event_ids(events)
     events = [e for e in events if e["id"] not in cleared]
@@ -307,7 +309,8 @@ def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot
 
     # Agenten: letzter Stand je Ziel
     stale_after = s["stale_after_seconds"]
-    for row in repo_measurements.latest_per_device_target():
+    # übernommene Historie (P14) zählt nicht, auch wenn sie jünger ist als der letzte Report
+    for row in repo_measurements.latest_per_device_target(live_only=True):
         name = row["device_name"]
         agent = snap.agents.get(name)
         age = now - row["ts"]
@@ -339,7 +342,7 @@ def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot
         agent.switch_port = client.get("switch_port")
 
     # Interner Durchsatz: frische Uplink-Werte
-    for row in repo_lan_throughput.latest(uplinks_only=True):
+    for row in repo_lan_throughput.latest(uplinks_only=True, live_only=True):
         if now - row["ts"] > LAN_MAX_AGE:
             continue
         util = repo_lan_throughput.utilization_pct(row["rx_bps"], row["tx_bps"], row["link_mbps"])
@@ -381,7 +384,7 @@ def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot
 
     # Internet-Kontext (Speed-Monitor bevorzugt)
     for source in ("speed_monitor", "webhook", "unifi_gateway"):
-        w = repo_wan_context.latest(source)
+        w = repo_wan_context.latest(source, live_only=True)
         if w and now - w["ts"] <= 300:
             snap.wan = w
             break
