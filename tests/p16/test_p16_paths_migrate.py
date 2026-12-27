@@ -246,3 +246,33 @@ def test_migrate_uses_explicit_db_and_config(tmp_path):
     assert _marker(dst / "netdiag.db") == "netdiag-config"
     assert "8111" in (dst / "config.yaml").read_text()
     assert (elsewhere / "echt.db.im-dienst").exists()
+
+
+def test_tray_client_spawns_no_window_when_service_login_fails(monkeypatch):
+    """Schlägt die Anmeldung beim Dienst fehl, startet kein Fenster-Prozess (Codex-Fund)."""
+    from nc.desktop import launcher as launcher_mod
+    from nc.launch import desktop, uikey
+    spawned = []
+    monkeypatch.setattr(launcher_mod.subprocess, "Popen", lambda *a, **k: spawned.append(a) or None)
+
+    def fail(_d):
+        raise uikey.LaunchError("Dienst gestoppt")
+    monkeypatch.setattr(uikey, "launch_url_from", fail)
+    monkeypatch.setattr(desktop.winservice, "query_state", lambda: "stopped")
+    client = desktop.TrayClient([])
+    notes = []
+    monkeypatch.setattr(client, "_notify", notes.append)
+    client.open_ui()
+    assert spawned == [] and notes and "nicht erreichbar" in notes[0]
+
+
+def test_tray_client_uses_prefetched_url_once(monkeypatch):
+    from nc.launch import desktop, uikey
+    urls = iter(["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"])
+    monkeypatch.setattr(uikey, "launch_url_from", lambda _d: next(urls))
+    client = desktop.TrayClient(["--browser"])
+    seen = []
+    monkeypatch.setattr(client.launcher, "open", lambda mode=None: seen.append(client.launcher._launch_url()))
+    client.open_ui()
+    assert seen == ["http://127.0.0.1:1/a"]
+    assert client._launch_url() == "http://127.0.0.1:1/b"   # danach frisch geholt

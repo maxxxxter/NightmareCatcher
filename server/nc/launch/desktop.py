@@ -283,8 +283,15 @@ class TrayClient:
         force_browser = "--browser" in argv
         # Die Einstellung ui_open_mode liegt in der DB des Dienstes; ohne Zugriff gilt der
         # Standard (eigenes Fenster), --browser erzwingt den Browser.
-        self.launcher = UiLauncher(lambda: uikey.launch_url_from(self.data_dir),
+        self._prefetched: str | None = None
+        self.launcher = UiLauncher(self._launch_url,
                                    mode=lambda: MODE_BROWSER if force_browser else None)
+
+    def _launch_url(self) -> str:
+        # Einmal-Adresse aus open_ui zuerst verwenden; später (z. B. Browser-Ersatz, wenn das
+        # Fenster nicht startet) eine frische holen, weil Start-Token nur einmal gelten.
+        url, self._prefetched = self._prefetched, None
+        return url if url is not None else uikey.launch_url_from(self.data_dir)
 
     def state_label(self) -> str:
         state = winservice.query_state()
@@ -300,9 +307,13 @@ class TrayClient:
             pass
 
     def open_ui(self) -> None:
+        # Erst beim Dienst anmelden, dann das Fenster starten: schlägt die Anmeldung fehl,
+        # bleibt kein wartender Fenster-Prozess zurück.
         try:
+            self._prefetched = uikey.launch_url_from(self.data_dir)
             self.launcher.open()
         except uikey.LaunchError as e:
+            self._prefetched = None
             self._notify(f"Oberfläche nicht erreichbar: {e} ({self.state_label()})")
 
     def _quit(self, icon) -> None:
