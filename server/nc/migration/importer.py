@@ -257,6 +257,45 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
     return {"imported": imported, "skipped": skipped, "last_rowid": last}
 
 
+def _compact_imported_throughput(source_id: str) -> int:
+    """Übernommene Rohwerte des internen Durchsatzes in die 5-min-Verdichtung bringen.
+
+    Die Verdichtung des Servers (``repo_lan_throughput.compact``) arbeitet nur ab ihrer
+    Marke; übernommene ältere Rohwerte würde sie nie sehen, und nach drei Tagen löscht
+    die Aufbewahrung sie. Deshalb hier: jeder 5-min-Bucket unterhalb der Marke im
+    Zeitraum dieser Quelle, für den es noch keine Verdichtung gibt (weder vom Server
+    noch mitgeliefert), wird aus den Rohwerten gebildet. Wiederholbar: vorhandene
+    Buckets bleiben, wie sie sind. Läuft beim Abschluss, wenn alle Stapel da sind."""
+    from nc.db import repo_lan_throughput as lt
+    from nc.db import repo_settings
+    mark = repo_settings.get(lt._MARK_KEY)
+    if mark is None:
+        return 0   # Server hat noch nie verdichtet: compact() beginnt beim ältesten Rohwert
+    rng = query_one("SELECT gap_min_ts, gap_max_ts FROM history_import_progress WHERE source_id = ? AND tbl = ?",
+                    (source_id, "lan_throughput"))
+    if not rng or rng["gap_min_ts"] is None:
+        return 0
+    lo = (int(rng["gap_min_ts"]) // lt.BUCKET) * lt.BUCKET
+    hi = min(float(mark), float(rng["gap_max_ts"]) + 1)
+    if hi <= lo:
+        return 0
+    b = lt.BUCKET
+    with tx() as c:
+        cur = c.execute(
+            f"""INSERT INTO lan_throughput_5m
+                (ts, device_mac, port_idx, rx_avg_bps, tx_avg_bps, rx_max_bps, tx_max_bps, link_mbps)
+                SELECT bk, device_mac, port_idx, rx_avg, tx_avg, rx_max, tx_max, link FROM (
+                    SELECT CAST(ts / {b} AS INTEGER) * {b} AS bk, device_mac, port_idx,
+                           AVG(rx_bps) AS rx_avg, AVG(tx_bps) AS tx_avg, MAX(rx_bps) AS rx_max,
+                           MAX(tx_bps) AS tx_max, MAX(link_mbps) AS link
+                    FROM lan_throughput WHERE ts >= ? AND ts < ?
+                    GROUP BY bk, device_mac, port_idx) agg
+                WHERE bk + {b} <= ? AND NOT EXISTS (
+                    SELECT 1 FROM lan_throughput_5m f WHERE f.ts = agg.bk AND f.device_mac = agg.device_mac
+                    AND f.port_idx IS agg.port_idx)""", (lo, hi, float(mark)))
+        return cur.rowcount
+
+
 def finish(source_id: str, source_name: str) -> dict:
     """Abschluss: Zeitpunkt merken und einmal im Ereignisprotokoll vermerken."""
     st = status(source_id)
@@ -266,6 +305,7 @@ def finish(source_id: str, source_name: str) -> dict:
                       "VALUES (?, ?, ?)", (source_id, source_name, time.time()))
     first = st["finished_ts"] is None
     now = time.time()
+    _compact_imported_throughput(source_id)
     with tx() as c:
         # Lückenfüller ohne Grenze (Server hatte vor dem ersten Import noch nichts): ab jetzt
         # ist der Server für diese Zeitreihen zuständig. Spätere Uploads (dieser oder anderer

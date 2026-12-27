@@ -513,3 +513,28 @@ def test_gapfill_bound_ignores_earlier_imports(nc_db, server_db):
     assert b == {"imported": 1, "skipped": 2, "last_rowid": 3}
     ts = sorted(r["ts"] for r in server_rows(server_db, "SELECT ts FROM ping_history"))
     assert ts == [NOW - 6000, NOW - 5000, NOW - 3000, NOW - 1000]
+
+
+def test_imported_raw_throughput_is_compacted_below_server_mark(nc_db, server_db):
+    """Server hat schon über die übernommenen Rohwerte hinaus verdichtet: beim Abschluss
+    entsteht ihre 5-min-Verdichtung trotzdem (sonst wären sie nach drei Tagen weg);
+    mitgelieferte Verdichtungen bleiben, wie sie sind."""
+    from nc.db import repo_lan_throughput as lt
+    from nc.migration import importer
+    base = (int(NOW - 7200) // 300) * 300
+    server_db.execute("INSERT INTO lan_throughput (ts, device_mac, rx_bps, tx_bps) VALUES (?, 'f0:00:00:00:00:01', 1, 1)",
+                      (NOW - 600,))
+    server_db.commit()
+    with use(server_db):
+        lt.compact(NOW)                       # Marke liegt jetzt bei NOW (abgerundet)
+        importer.import_batch(SRC, "Buero", "lan_throughput_5m",
+                              [{"_rowid": 1, "ts": base, "device_mac": "f0:00:00:00:00:02", "rx_avg_bps": 777.0}])
+        importer.import_batch(SRC, "Buero", "lan_throughput", [
+            {"_rowid": 1, "ts": base + 10, "device_mac": "f0:00:00:00:00:02", "rx_bps": 100.0, "tx_bps": 1.0},
+            {"_rowid": 2, "ts": base + 310, "device_mac": "f0:00:00:00:00:02", "rx_bps": 200.0, "tx_bps": 1.0},
+            {"_rowid": 3, "ts": base + 320, "device_mac": "f0:00:00:00:00:02", "rx_bps": 400.0, "tx_bps": 1.0}])
+        importer.finish(SRC, "Buero")
+        importer.finish(SRC, "Buero")         # wiederholt: nichts doppelt
+    rows = server_rows(server_db, "SELECT ts, rx_avg_bps FROM lan_throughput_5m WHERE device_mac = "
+                                  "'f0:00:00:00:00:02' ORDER BY ts")
+    assert [(r["ts"], r["rx_avg_bps"]) for r in rows] == [(base, 777.0), (base + 300, 300.0)]
