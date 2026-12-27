@@ -32,7 +32,7 @@ def utilization_pct(rx_bps: Optional[float], tx_bps: Optional[float], link_mbps:
     return round(max(rx_bps or 0, tx_bps or 0) / (link_mbps * 1e6) * 100, 1)
 
 
-def latest(device_mac: Optional[str] = None, uplinks_only: bool = False) -> list[dict]:
+def latest(device_mac: Optional[str] = None, uplinks_only: bool = False, live_only: bool = False) -> list[dict]:
     """Letzter Wert je (Gerät, Port).
 
     Index-freundlich ("loose index scan" über idx_lan_throughput): Geräte und
@@ -65,10 +65,11 @@ def latest(device_mac: Optional[str] = None, uplinks_only: bool = False) -> list
                     ports.append(row[0])
                     row = conn.execute("SELECT MIN(port_idx) FROM lan_throughput "
                                        "WHERE device_mac = ? AND port_idx > ?", (mac, row[0])).fetchone()
+            live = " AND imported = 0" if live_only else ""   # P14: übernommene Historie überspringen
             for port in ports:
                 out.extend(dict(r) for r in conn.execute(
-                    """SELECT * FROM lan_throughput WHERE device_mac = ? AND port_idx IS ? AND ts =
-                           (SELECT MAX(ts) FROM lan_throughput WHERE device_mac = ? AND port_idx IS ?)""",
+                    f"""SELECT * FROM lan_throughput WHERE device_mac = ? AND port_idx IS ?{live} AND ts =
+                           (SELECT MAX(ts) FROM lan_throughput WHERE device_mac = ? AND port_idx IS ?{live})""",
                     (mac, port, mac, port)))
     return out
 

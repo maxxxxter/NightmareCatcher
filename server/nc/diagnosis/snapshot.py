@@ -308,9 +308,8 @@ def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot
 
     # Agenten: letzter Stand je Ziel
     stale_after = s["stale_after_seconds"]
-    for row in repo_measurements.latest_per_device_target():
-        if row.get("imported"):
-            continue   # übernommene Historie (P14): erst ein echter Report zählt
+    # übernommene Historie (P14) zählt nicht, auch wenn sie jünger ist als der letzte Report
+    for row in repo_measurements.latest_per_device_target(live_only=True):
         name = row["device_name"]
         agent = snap.agents.get(name)
         age = now - row["ts"]
@@ -342,8 +341,8 @@ def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot
         agent.switch_port = client.get("switch_port")
 
     # Interner Durchsatz: frische Uplink-Werte
-    for row in repo_lan_throughput.latest(uplinks_only=True):
-        if now - row["ts"] > LAN_MAX_AGE or row.get("imported"):
+    for row in repo_lan_throughput.latest(uplinks_only=True, live_only=True):
+        if now - row["ts"] > LAN_MAX_AGE:
             continue
         util = repo_lan_throughput.utilization_pct(row["rx_bps"], row["tx_bps"], row["link_mbps"])
         snap.uplinks.append({**row, "utilization_pct": util,
@@ -384,8 +383,8 @@ def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot
 
     # Internet-Kontext (Speed-Monitor bevorzugt)
     for source in ("speed_monitor", "webhook", "unifi_gateway"):
-        w = repo_wan_context.latest(source)
-        if w and now - w["ts"] <= 300 and not w.get("imported"):
+        w = repo_wan_context.latest(source, live_only=True)
+        if w and now - w["ts"] <= 300:
             snap.wan = w
             break
     return snap

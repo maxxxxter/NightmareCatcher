@@ -26,13 +26,16 @@ def insert(ts: float, device_name: str, floor: str, target_label: str, target_ip
         )
 
 
-def latest_per_device_target() -> list[dict]:
+def latest_per_device_target(live_only: bool = False) -> list[dict]:
+    """Letzte Messung je Gerät und Ziel. ``live_only``: übernommene Historie (P14,
+    ``imported``) zählt nicht, auch wenn sie jünger ist als der letzte echte Report."""
+    cond = "WHERE imported = 0" if live_only else ""
     rows = query(
-        """SELECT m.* FROM measurements m
+        f"""SELECT m.* FROM measurements m
            JOIN (SELECT device_name, target_label, MAX(ts) AS max_ts
-                 FROM measurements GROUP BY device_name, target_label) latest
+                 FROM measurements {cond} GROUP BY device_name, target_label) latest
            ON m.device_name = latest.device_name AND m.target_label = latest.target_label
-              AND m.ts = latest.max_ts
+              AND m.ts = latest.max_ts {"AND m.imported = 0" if live_only else ""}
            ORDER BY m.device_name, m.target_label"""
     )
     return [dict(r) for r in rows]

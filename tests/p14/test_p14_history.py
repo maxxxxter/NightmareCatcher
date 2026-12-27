@@ -634,3 +634,27 @@ def test_imported_recent_rows_are_not_live_state(nc_db, server_db):
         snap = snapshot.build(now)
     assert "Buero" not in snap.agents
     assert snap.uplinks == [] and snap.wan is None
+
+
+def test_imported_newer_sample_does_not_hide_live_report(nc_db, server_db):
+    """Ein übernommener, jüngerer Messwert verdrängt den noch frischen echten Report nicht."""
+    import time as _t
+
+    from nc.diagnosis import snapshot
+    from nc.migration import importer
+    now = _t.time()
+    server_db.execute("""INSERT INTO measurements (ts, device_name, floor, target_label, target_ip, sent_count,
+                         received_count, loss_percent) VALUES (?, 'Buero', 'EG', 'Gateway', '192.168.1.1', 8, 4, 50)""",
+                      (now - 20,))
+    server_db.execute("INSERT INTO wan_context (ts, source, up) VALUES (?, 'unifi_gateway', 1)", (now - 20,))
+    server_db.commit()
+    with use(server_db):
+        importer.import_batch(SRC, "Buero", "measurements", [
+            {"_rowid": 1, "ts": now - 10, "device_name": "Buero", "floor": "EG", "target_label": "Gateway",
+             "target_ip": "192.168.1.1", "sent_count": 8, "received_count": 8, "loss_percent": 0.0}])
+        importer.import_batch(SRC, "Buero", "wan_context", [
+            {"_rowid": 1, "ts": now - 10, "source": "unifi_gateway", "up": 0}])
+        snap = snapshot.build(now)
+    t = snap.agents["Buero"].targets[0]
+    assert t.loss_percent == 50.0
+    assert snap.wan is not None and snap.wan["up"] is True
