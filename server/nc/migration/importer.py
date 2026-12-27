@@ -251,6 +251,13 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
             if spec.mode == "merge":
                 if spec.name == "clients":
                     ok = _merge_client(c, row)
+                elif spec.name == "unifi_devices":
+                    # Nur der Bestand (Name, Typ, Modell, IP), nicht der Betriebszustand des
+                    # alten PCs: sonst hielte die Diagnose einen damals offline gemeldeten
+                    # Switch für gerade ausgefallen. Den Zustand liefert die eigene Abfrage.
+                    for col in ("state", "uptime", "satisfaction", "num_sta"):
+                        row[col] = None
+                    ok = _insert(c, spec, row, ignore=True) > 0
                 else:
                     ok = _insert(c, spec, row, ignore=True) > 0
             elif spec.mode == "dedupe":

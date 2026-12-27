@@ -596,3 +596,17 @@ def test_event_references_are_remapped_to_server_ids(nc_db, server_db):
         server_db, "SELECT category, detail_json FROM events WHERE imported = 1")}
     assert det["traceroute"]["traceroute_id"] == new_tr
     assert det["diagnosis"] == {"incident_id": new_inc}
+
+
+def test_imported_device_inventory_carries_no_live_state(nc_db, server_db):
+    """Ein übernommenes Gerät, das der Server noch nicht kennt, darf keinen „gerade offline“-
+    Befund auslösen: Bestand ja, Betriebszustand nein."""
+    from nc.migration import importer
+    rows = [{"_rowid": 1, "device_mac": "f0:00:00:00:00:07", "ts": NOW - 10, "device_name": "Switch OG",
+             "device_type": "usw", "state": 0, "model": "US8", "uptime": 5, "satisfaction": 10.0, "num_sta": 3}]
+    with use(server_db):
+        importer.import_batch(SRC, "Buero", "unifi_devices", rows)
+    d = server_rows(server_db, "SELECT * FROM unifi_devices WHERE device_mac = 'f0:00:00:00:00:07'")[0]
+    assert (d["device_name"], d["model"]) == ("Switch OG", "US8")
+    # state None: rules.rule_device_offline wertet das Gerät nicht als offline
+    assert (d["state"], d["uptime"], d["satisfaction"], d["num_sta"]) == (None, None, None, None)
