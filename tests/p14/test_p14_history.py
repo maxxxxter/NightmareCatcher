@@ -778,3 +778,27 @@ def test_incident_title_change_keeps_one_server_incident(nc_db, server_db, fixed
     assert [r["title"] for r in rows] == ["Uplink 96 %"]
     n = server_rows(server_db, "SELECT COUNT(*) AS n FROM incident_events WHERE incident_id = ?", (rows[0]["id"],))[0]["n"]
     assert n == 2
+
+
+def test_imported_recent_event_does_not_change_live_states(nc_db, server_db):
+    """Ein Minuten altes übernommenes kritisches Ereignis färbt weder MQTT/Home Assistant
+    noch die Ampel noch den Heimnetz-Zustand rot."""
+    import time as _t
+
+    from nc.api.dashboard import compute_health_summary
+    from nc.bridge import home_health
+    from nc.migration import importer
+    from nc.notify import mqtt
+    from nc.settings import store
+    now = _t.time()
+    with use(server_db):
+        before = (mqtt.build_state(store.get_all(mask_secrets=False), now)["status"],
+                  home_health.compute(now)["level"])
+        importer.import_batch(SRC, "Buero", "events", [
+            {"_rowid": 1, "ts": now - 60, "source": "agent", "severity": "critical", "category": "packet_loss",
+             "device_name": "Buero", "message": "Paketverlust 80 %"}])
+        st = mqtt.build_state(store.get_all(mask_secrets=False), now)
+        assert st["status"] == before[0] == "ok" and st["problem"] is False
+        assert "Paketverlust 80 %" not in compute_health_summary()["reasons"]
+        hh = home_health.compute(now)
+        assert hh["level"] == before[1] and "Paketverlust 80 %" not in " ".join(hh["reasons"])

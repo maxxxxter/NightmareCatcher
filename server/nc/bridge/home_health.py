@@ -110,7 +110,7 @@ def compute(now: Optional[float] = None) -> dict:
         incidents.append({"id": inc["id"], "title": inc["title"], "opened_ts": inc["opened_ts"]})
         bump(lvl, inc["title"])
 
-    events = repo_events.search(now - EVENT_WINDOW_S, limit=MAX_EVENTS)    # neueste zuerst, mit detail
+    events = repo_events.search(now - EVENT_WINDOW_S, limit=MAX_EVENTS, live_only=True)    # neueste zuerst, mit detail
     for e in events:
         if e["category"] in _IGNORED_CATEGORIES or _is_outside_event(e, s):
             continue

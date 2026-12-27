@@ -31,7 +31,8 @@ def send_report(s: dict, now: float) -> None:
     # Nach id statt Zeitstempel, damit nachgelieferte Agent-Meldungen mitkommen.
     last_id = repo_settings.get("mail_last_report_event_id")
     max_id = repo_events.max_id()
-    events = repo_events.since(since) if last_id is None else repo_events.after_id(int(last_id))
+    events = (repo_events.since(since, live_only=True) if last_id is None
+              else repo_events.after_id(int(last_id), live_only=True))
     # Übernommene Historie eines anderen PCs (P14) gehört nicht in den Bericht.
     events = [e for e in events if e["id"] <= max_id and not e.get("imported")]
     subject, body = mailer.build_report(events, since_ts=since, now_ts=now)

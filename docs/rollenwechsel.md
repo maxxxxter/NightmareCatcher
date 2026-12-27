@@ -70,7 +70,10 @@ Nicht hochgeladen: Einstellungen (Zugangsdaten, gehören zum PC), Agent-Aufträg
 Benachrichtigungs-Protokoll, alte Speedtest-Tabelle.
 
 Übernommene Ereignisse tragen `events.imported = 1` (Feld `imported` in den
-Ereignis-Antworten). Ebenso `measurements`, `lan_throughput` und `wan_context`:
+Ereignis-Antworten). Alles, was den aktuellen Zustand zeigt, lässt sie weg
+(`live_only` in `repo_events`): Diagnose, MQTT/Home Assistant, Ampel
+(`/api/health-summary`), Heimnetz-Zustand für den Speed-Monitor, Mail-Bericht. Im
+Verlauf und in den Mustern bleiben sie. Ebenso `measurements`, `lan_throughput` und `wan_context`:
 Diese Zeilen erscheinen im Verlauf, zählen für die Diagnose aber nicht als aktueller
 Zustand, auch wenn sie nur Minuten alt sind. Sie lösen keine Benachrichtigung aus, die Diagnose und der
 Mail-Bericht lassen sie aus. Offene

@@ -64,18 +64,22 @@ def with_correlation(limit: int, window_seconds: int) -> list[dict]:
     return result
 
 
-def since(ts: float, until_ts: Optional[float] = None) -> list[dict]:
+def since(ts: float, until_ts: Optional[float] = None, live_only: bool = False) -> list[dict]:
+    """Ereignisse ab ``ts``. ``live_only``: ohne übernommene Historie (P14, ``imported``),
+    für alles, was den aktuellen Zustand zeigt (Diagnose, MQTT, Ampel, Heimnetz-Zustand)."""
+    live = " AND imported = 0" if live_only else ""
     if until_ts is None:
-        rows = query("SELECT * FROM events WHERE ts >= ? ORDER BY ts ASC", (ts,))
+        rows = query(f"SELECT * FROM events WHERE ts >= ?{live} ORDER BY ts ASC", (ts,))
     else:
-        rows = query("SELECT * FROM events WHERE ts >= ? AND ts <= ? ORDER BY ts ASC", (ts, until_ts))
+        rows = query(f"SELECT * FROM events WHERE ts >= ? AND ts <= ?{live} ORDER BY ts ASC", (ts, until_ts))
     return [_row(r, with_detail=False) for r in rows]
 
 
-def after_id(last_id: int) -> list[dict]:
+def after_id(last_id: int, live_only: bool = False) -> list[dict]:
     """Nach last_id gespeicherte Ereignisse - auch nachgelieferte mit altem Zeitstempel."""
+    live = " AND imported = 0" if live_only else ""
     return [_row(r, with_detail=False)
-            for r in query("SELECT * FROM events WHERE id > ? ORDER BY ts ASC", (last_id,))]
+            for r in query(f"SELECT * FROM events WHERE id > ?{live} ORDER BY ts ASC", (last_id,))]
 
 
 def max_id() -> int:
