@@ -47,6 +47,8 @@ def chip(s: dict) -> tuple[str, str]:
         return "Server offline", "error"
     if server == "unknown":
         return "Startet …", "muted"
+    if server == "duplicate":
+        return "Server misst diesen PC", "warning"
     levels = [m.get("level") for m in s.get("measurements", [])]
     if "critical" in levels:
         return "Störung", "error"
@@ -62,6 +64,7 @@ def server_lines(s: dict, now: Optional[float] = None) -> list[tuple[str, str, s
         "ok": ("verbunden", "ok"),
         "offline": ("nicht erreichbar", "error"),
         "auth": ("Agent-Token abgelehnt", "error"),
+        "duplicate": ("verbunden, Server misst diesen PC schon selbst", "warning"),
     }.get(server, ("noch keine Verbindung", "muted"))
     since = s.get("server_since")
     state_text = state[0] + (f" ({ago(since, now)})" if since and server != "ok" else "")
