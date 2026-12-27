@@ -222,3 +222,26 @@ def test_parse_sc_query():
     assert winservice.parse_sc_query(out, 0) == "running"
     assert winservice.parse_sc_query("", 1060) is None
     assert winservice.parse_sc_query(out.replace("4  RUNNING", "1  STOPPED"), 0) == "stopped"
+
+
+def test_uninstall_restores_to_recorded_effective_db(tmp_path, monkeypatch):
+    state = {"up": False}
+    monkeypatch.setattr(sa, "port_answers", lambda port, timeout=1.0: state["up"])
+    src, exe = _desktop(tmp_path)
+    other = tmp_path / "anderswo"
+    other.mkdir()
+    (src / "netdiag.db").replace(other / "custom.db")      # Desktop lief per NETDIAG_CONFIG mit anderer DB
+    runner = FakeRunner()
+    ctx = _ctx(tmp_path, runner)
+    orig = runner.run
+
+    def run(cmd, check=True):
+        if cmd[:2] == ["sc", "start"]:
+            state["up"] = True
+        return orig(cmd, check)
+    runner.run = run
+    sa.install(ctx, src, None, source_exe=exe, frozen=True, from_db=other / "custom.db")
+    assert sa.read_record(ctx.data_dir)["source_db"] == str((other / "custom.db").resolve())
+    sa.uninstall(ctx)
+    assert (other / "custom.db").exists() and not (other / "custom.db.im-dienst").exists()
+    assert not (src / "netdiag.db").exists()

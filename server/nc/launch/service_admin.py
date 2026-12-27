@@ -286,7 +286,8 @@ def install(ctx: Ctx, from_dir: Optional[Path], ui_user: Optional[str], account_
         ctx.say(note)
 
     try:
-        record = _register(ctx, bin_path, account, exists, exe, from_dir, ui_user, firewall, do_start)
+        record = _register(ctx, bin_path, account, exists, exe, from_dir, ui_user, firewall, do_start,
+                           source_db=res.source_db if res.copied_db else None)
     except Exception:
         _rollback(ctx, res, created=not exists)
         raise
@@ -312,7 +313,8 @@ def _rollback(ctx: Ctx, res: migrate.MigrationResult, created: bool) -> None:
 
 
 def _register(ctx: Ctx, bin_path: str, account: str, exists: bool, exe: Path, from_dir: Optional[Path],
-              ui_user: Optional[str], firewall: bool, do_start: bool) -> dict:
+              ui_user: Optional[str], firewall: bool, do_start: bool,
+              source_db: Optional[Path] = None) -> dict:
     # 3. Dienst anlegen bzw. anpassen
     ctx.say("Lege Dienst an …")
     for cmd in create_commands(bin_path, account, exists):
@@ -341,6 +343,7 @@ def _register(ctx: Ctx, bin_path: str, account: str, exists: bool, exe: Path, fr
 
     record = {"installed_at": int(time.time()), "exe": str(exe), "account": account,
               "source_dir": str(Path(from_dir).resolve()) if from_dir else None,
+              "source_db": str(Path(source_db).resolve()) if source_db else None,
               "ui_user": ui_user, "firewall": firewall, "port": port}
     (ctx.data_dir / RECORD_FILE).write_text(json.dumps(record, indent=2), encoding="utf-8")
 
@@ -365,7 +368,8 @@ def uninstall(ctx: Ctx, keep_data: bool = False) -> None:
     back = record.get("source_dir")
     if back and not keep_data:
         try:
-            restored = migrate.restore(ctx.data_dir, Path(back))
+            src_db = record.get("source_db")
+            restored = migrate.restore(ctx.data_dir, Path(back), Path(src_db) if src_db else None)
         except Exception as e:  # noqa: BLE001
             restored = None
             ctx.say(f"Daten konnten nicht zurückkopiert werden: {e}")

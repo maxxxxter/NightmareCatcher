@@ -249,7 +249,16 @@ class DesktopApp:
                     self.icon.title = "NightmareCatcher (Dienst)"
                     self.icon.update_menu()
                 self._notify("NightmareCatcher läuft jetzt als Dienst – auch ohne Anmeldung.")
-                threading.Timer(1.0, self.open_ui).start()
+                if self.icon is not None:
+                    threading.Timer(1.0, self.open_ui).start()
+                elif "--no-browser" not in self.argv:
+                    # Ohne Tray endet dieser Prozess gleich: Browser statt Fenster (das Fenster
+                    # endete mit ihm, siehe TrayClient.run).
+                    from nc.desktop.launcher import MODE_BROWSER
+                    try:
+                        self.client.launcher.open(mode=MODE_BROWSER)
+                    except uikey.LaunchError as e:
+                        self._notify(f"Oberfläche nicht erreichbar: {e}")
                 return True
             reason = ("Administratorrechte abgelehnt" if code is None
                       else f"Fehler {code}, Details in {paths.program_data_dir() / 'service-admin.log'}")

@@ -194,14 +194,17 @@ def migrate_into(source_dir: Optional[Path], target_dir: Path, retire_source: bo
     return res
 
 
-def restore(target_dir: Path, back_to: Path) -> Optional[Path]:
+def restore(target_dir: Path, back_to: Path, dest_db: Optional[Path] = None) -> Optional[Path]:
     """Beim Entfernen des Dienstes: aktuelle DB zurück in den alten Desktop-Ordner.
     Gibt den Zielpfad zurück oder None, wenn nichts zu tun war."""
     src = Path(target_dir) / DB_NAME
     back_to = Path(back_to)
     if not src.is_file() or not back_to.is_dir():
         return None
-    dst = source_db_path(back_to)
+    # dest_db: beim Einrichten festgehaltener tatsächlicher Pfad (z. B. per NETDIAG_CONFIG)
+    dst = Path(dest_db) if dest_db else source_db_path(back_to)
+    if not dst.parent.is_dir():
+        return None
     if dst.exists():
         old = dst.with_name(dst.name + ".vor-dienst-entfernen")
         if old.exists():
@@ -212,7 +215,7 @@ def restore(target_dir: Path, back_to: Path) -> Optional[Path]:
     for p in [moved] + [Path(str(moved) + sfx) for sfx in WAL_SUFFIXES]:
         if p.exists():
             p.unlink()
-    note = back_to / NOTE_NAME
-    if note.exists():
-        note.unlink()
+    for note in {back_to / NOTE_NAME, dst.parent / NOTE_NAME}:
+        if note.exists():
+            note.unlink()
     return dst
