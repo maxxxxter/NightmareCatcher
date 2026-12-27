@@ -685,3 +685,40 @@ def test_second_upload_adds_new_incident_links(nc_db, server_db, monkeypatch):
                                "WHERE i.title = 'WLAN schwach'")[0]["n"]
     assert n == 2
     assert server_rows(server_db, "SELECT COUNT(*) AS n FROM incidents WHERE title = 'WLAN schwach'")[0]["n"] == 1
+
+
+def test_large_incident_keeps_all_event_links(nc_db, server_db, fixed_identity):
+    """Ein langer Störungsfall mit mehr als 1000 Ereignissen: alle Verknüpfungen kommen an."""
+    from nc.db.conn import tx
+    from nc.migration import uploader
+    with tx() as c:
+        inc = c.execute("INSERT INTO incidents (opened_ts, status, title) VALUES (?, 'closed', 'Lang')",
+                        (NOW - 9000,)).lastrowid
+        for i in range(1200):
+            ev = c.execute("INSERT INTO events (ts, source, severity, category, message) VALUES (?, 'agent', "
+                           "'warning', 'packet_loss', ?)", (NOW - 8000 + i, f"Verlust {i}")).lastrowid
+            c.execute("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", (inc, ev))
+    switch_to_agent()
+    uploader.run_once(BridgeTransport(server_db))
+    n = server_rows(server_db, "SELECT COUNT(*) AS n FROM incident_events ie JOIN incidents i ON i.id = ie.incident_id "
+                               "WHERE i.title = 'Lang'")[0]["n"]
+    assert n == 1200
+
+
+def test_snapshot_limit_counts_live_events_only(nc_db, server_db):
+    """Viele übernommene Ereignisse verdrängen ein echtes Ereignis nicht aus dem Diagnose-Fenster."""
+    import time as _t
+
+    from nc.diagnosis import snapshot
+    from nc.migration import importer
+    now = _t.time()
+    server_db.execute("INSERT INTO events (ts, source, severity, category, message) VALUES (?, 'bridge', 'critical', "
+                      "'bridge_alert', 'WAN1 offline')", (now - 600,))
+    server_db.commit()
+    rows = [{"_rowid": i + 1, "ts": now - 300 + i * 0.1, "source": "agent", "severity": "info", "category": "system",
+             "message": f"alt {i}"} for i in range(2100)]
+    with use(server_db):
+        for k in range(0, len(rows), 500):
+            importer.import_batch(SRC, "Buero", "events", rows[k:k + 500])
+        snap = snapshot.build(now)
+    assert any(e["message"] == "WAN1 offline" for e in snap.events)

@@ -195,10 +195,23 @@ def _resolve_pending_incident(c, incident_id: int, opened_ts: Any, title: Any) -
         (incident_id, opened_ts, title))
 
 
+def _link_event_to_incidents(c, event_id: int, incident_keys: Any) -> None:
+    """Fall-Verknüpfungen eines Ereignisses (``_incidents``: Schlüssel opened_ts/Titel)."""
+    if not isinstance(incident_keys, list):
+        return
+    for key in incident_keys[:50]:
+        if not isinstance(key, list) or len(key) != 2:
+            continue
+        r = c.execute("SELECT id FROM incidents WHERE opened_ts = ? AND title = ? LIMIT 1", tuple(key)).fetchone()
+        if r:
+            c.execute("INSERT OR IGNORE INTO incident_events (incident_id, event_id) VALUES (?, ?)",
+                      (r["id"], event_id))
+
+
 def _link_incident(c, incident_id: int, event_keys: Any) -> None:
     if not isinstance(event_keys, list):
         return
-    for key in event_keys[:500]:
+    for key in event_keys:
         if not isinstance(key, list) or len(key) != 5:
             continue
         ts, source, category, message, device = key
@@ -268,6 +281,8 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
                 existing = c.execute(f"SELECT rowid AS id FROM {spec.name} WHERE {where} LIMIT 1", params).fetchone()
                 if existing:
                     ok = False
+                    if spec.name == "events":
+                        _link_event_to_incidents(c, existing["id"], raw.get("_incidents"))
                     if spec.name == "incidents":
                         # Fall schon da (früherer Upload): neue Verknüpfungen nachtragen
                         _link_incident(c, existing["id"], raw.get("_events"))
@@ -283,6 +298,8 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
                     cur = c.execute(
                         f"INSERT INTO {spec.name} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                         tuple(row.values()))
+                    if spec.name == "events":
+                        _link_event_to_incidents(c, cur.lastrowid, raw.get("_incidents"))
                     if spec.name == "incidents":
                         _link_incident(c, cur.lastrowid, raw.get("_events"))
                         _resolve_pending_incident(c, cur.lastrowid, row["opened_ts"], row["title"])

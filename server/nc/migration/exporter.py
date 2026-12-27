@@ -22,6 +22,12 @@ def _event_keys(incident_id: int) -> list[list]:
     return [[r["ts"], r["source"], r["category"], r["message"], r["device_name"]] for r in rows]
 
 
+def _incident_keys_of_event(event_id: int) -> list[list]:
+    rows = query("""SELECT i.opened_ts, i.title FROM incident_events ie JOIN incidents i ON i.id = ie.incident_id
+                    WHERE ie.event_id = ?""", (event_id,))
+    return [[r["opened_ts"], r["title"]] for r in rows]
+
+
 def count_between(spec: TableSpec, after_rowid: int, upto_rowid: int) -> int:
     """Zeilen mit after_rowid < rowid <= upto_rowid."""
     if upto_rowid <= after_rowid:
@@ -52,6 +58,8 @@ def _event_refs(row: dict) -> None:
             row["_incident_key"] = [r[0]["opened_ts"], r[0]["title"]]
 
 
+INCIDENT_EVENT_KEYS = 1000   # höchstens so viele Ereignis-Schlüssel je Störungsfall-Zeile (Stapelgröße)
+
 ROLE_EVENT_MARK = "local_role_change"   # Ereignisse über den Wechsel selbst: nicht hochladen
 
 
@@ -80,7 +88,8 @@ def read_batch(spec: TableSpec, after_rowid: int, limit: int = MAX_BATCH_ROWS,
                max_bytes: int = TARGET_BATCH_BYTES, upto_rowid: Optional[int] = None) -> list[dict]:
     """Nächster Stapel nach ``after_rowid`` (höchstens ``limit`` Zeilen, ungefähr
     ``max_bytes`` JSON). ``upto_rowid``: nur bis zu dieser rowid (Stand beim Start).
-    Jede Zeile trägt ``_rowid``; Störungsfälle zusätzlich ``_events`` (Schlüssel der
+    Jede Zeile trägt ``_rowid``; Ereignisse ggf. ``_incidents`` (Schlüssel ihrer Störungsfälle),
+    Störungsfälle ``_events`` (Schlüssel der jüngsten
     verknüpften Ereignisse)."""
     cols = ", ".join(spec.columns)
     sql = f"SELECT rowid AS _rowid, {cols} FROM {spec.name} WHERE rowid > ?"
@@ -98,9 +107,15 @@ def read_batch(spec: TableSpec, after_rowid: int, limit: int = MAX_BATCH_ROWS,
     for r in query(sql, tuple(params)):
         row = {k: r[k] for k in r.keys()}
         if spec.name == "incidents":
-            row["_events"] = _event_keys(row["_rowid"])
+            # Verknüpfungen kommen vollständig über die Ereignisse (``_incidents``); hier nur
+            # die jüngsten als Nachtrag für Ereignisse, die schon früher übernommen wurden.
+            keys = _event_keys(row["_rowid"])
+            row["_events"] = keys[-INCIDENT_EVENT_KEYS:]
         elif spec.name == "events":
             _event_refs(row)
+            inc = _incident_keys_of_event(row["_rowid"])
+            if inc:
+                row["_incidents"] = inc
         # UTF-8-Bytes zählen (so geht es übers Netz), nicht Zeichen.
         n = len(json.dumps(row, ensure_ascii=False, default=str).encode("utf-8")) + 2
         if n > max_bytes:

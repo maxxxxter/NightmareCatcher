@@ -297,9 +297,10 @@ def build(now: Optional[float] = None, window: int = WINDOW_SECONDS) -> Snapshot
         ports[link["child_mac"]] = link["port"]
 
     # Ereignisse im Fenster (mit detail, aufsteigend)
-    events = list(reversed(repo_events.search(since_ts, until_ts=now, limit=2000)))
-    # Übernommene Historie (P14, imported) ist kein aktuelles Geschehen.
-    events = [e for e in events if e["category"] not in DERIVED_CATEGORIES and not e.get("imported")]
+    # Übernommene Historie (P14, imported) ist kein aktuelles Geschehen: schon in der Abfrage
+    # ausgeschlossen, damit sie das Limit nicht aufbraucht.
+    events = list(reversed(repo_events.search(since_ts, until_ts=now, limit=2000, live_only=True)))
+    events = [e for e in events if e["category"] not in DERIVED_CATEGORIES]
     cleared = recovered_wan_event_ids(events)
     events = [e for e in events if e["id"] not in cleared]
 

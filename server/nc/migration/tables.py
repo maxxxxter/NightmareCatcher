@@ -57,9 +57,9 @@ class TableSpec:
         return "opened_ts" if self.name == "incidents" else self.ts_column
 
 
-# Reihenfolge = Upload-Reihenfolge: Bestand zuerst, Traceroutes vor Ereignissen (die per
-# traceroute_id auf sie verweisen), Ereignisse vor Störungsfällen (die auf Ereignisse
-# verweisen), große Zeitreihen zuletzt.
+# Reihenfolge = Upload-Reihenfolge: Bestand zuerst, Traceroutes und Störungsfälle vor den
+# Ereignissen (die auf sie verweisen und ihre Fall-Verknüpfungen mitbringen), große
+# Zeitreihen zuletzt.
 TABLES: tuple[TableSpec, ...] = (
     TableSpec("unifi_devices", "merge",
               ("device_mac", "ts", "device_name", "device_type", "state", "model", "uptime", "satisfaction",
@@ -71,12 +71,12 @@ TABLES: tuple[TableSpec, ...] = (
     TableSpec("topology_links", "merge", ("child_mac", "parent_mac", "port", "ts"), key=("child_mac",)),
     TableSpec("traceroutes", "dedupe", ("ts", "device_name", "target", "trigger", "hops_json"),
               key=("ts", "device_name", "target")),
-    TableSpec("events", "dedupe",
-              ("ts", "source", "severity", "category", "device_name", "floor", "message", "detail_json"),
-              key=("ts", "source", "category", "message", "device_name")),
     TableSpec("incidents", "dedupe",
               ("opened_ts", "closed_ts", "status", "title", "cause_rule", "confidence", "scope_json"),
               key=("opened_ts", "title")),
+    TableSpec("events", "dedupe",
+              ("ts", "source", "severity", "category", "device_name", "floor", "message", "detail_json"),
+              key=("ts", "source", "category", "message", "device_name")),
     TableSpec("measurements", "dedupe",
               ("ts", "device_name", "floor", "target_label", "target_ip", "sent_count", "received_count",
                "loss_percent", "avg_latency_ms", "jitter_ms", "connection_type", "wlan_signal_percent",

@@ -85,10 +85,13 @@ def max_id() -> int:
 
 def search(since_ts: float, until_ts: Optional[float] = None, severity: Optional[list[str]] = None,
            category: Optional[list[str]] = None, device_name: Optional[str] = None,
-           floor: Optional[str] = None, limit: int = 500) -> list[dict]:
-    """Gefilterte Ereignisliste, neueste zuerst."""
+           floor: Optional[str] = None, limit: int = 500, live_only: bool = False) -> list[dict]:
+    """Gefilterte Ereignisliste, neueste zuerst. ``live_only``: ohne übernommene Historie
+    (P14, ``imported``), schon vor dem ``LIMIT``."""
     sql = "SELECT * FROM events WHERE ts >= ?"
     params: list = [since_ts]
+    if live_only:
+        sql += " AND imported = 0"
     if until_ts is not None:
         sql += " AND ts <= ?"
         params.append(until_ts)
