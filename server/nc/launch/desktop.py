@@ -232,6 +232,11 @@ class DesktopApp:
                     thread.join(timeout=20)
                 runner.close()
             args = ["service", "install", "--from-dir", str(self.data_dir)]
+            if runner is not None and runner.cfg is not None:
+                # tatsächlich genutzte Dateien (NETDIAG_CONFIG kann woanders hinzeigen)
+                args += ["--from-db", str(Path(runner.cfg.database.path).resolve())]
+                if Path(runner.config_path).is_file():
+                    args += ["--from-config", str(Path(runner.config_path).resolve())]
             user = elevate.current_user()
             if user:
                 args += ["--ui-user", user]
@@ -306,9 +311,14 @@ class TrayClient:
 
     def run(self) -> None:
         if "--no-tray" in self.argv or not _tray_available():
-            # Ohne Tray: nur die Oberfläche des Dienstes öffnen und beenden.
+            # Ohne Tray: nur die Oberfläche des Dienstes öffnen und beenden. Immer im Browser:
+            # Ein Fenster-Prozess endete mit diesem Prozess (stdin zu).
             if "--no-browser" not in self.argv:
-                self.open_ui()
+                from nc.desktop.launcher import MODE_BROWSER
+                try:
+                    self.launcher.open(mode=MODE_BROWSER)
+                except uikey.LaunchError as e:
+                    self._notify(f"Oberfläche nicht erreichbar: {e}")
             return
         if "--no-browser" not in self.argv:
             threading.Timer(0.5, self.open_ui).start()

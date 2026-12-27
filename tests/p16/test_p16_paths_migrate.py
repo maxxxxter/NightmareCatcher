@@ -1,6 +1,7 @@
 """P16: Datenordner je Startart und Umzug bestehender Daten."""
 import sqlite3
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -195,6 +196,8 @@ def test_desktop_without_tray_survives_failed_handover(tmp_path, monkeypatch):
 
         def __init__(self, mode, data_dir):
             self.stopped = threading.Event()
+            self.cfg = types.SimpleNamespace(database=types.SimpleNamespace(path=str(data_dir / "anders.db")))
+            self.config_path = str(data_dir / "eigene.yaml")
             FakeRunner.instances.append(self)
 
         def prepare(self):
@@ -211,14 +214,35 @@ def test_desktop_without_tray_survives_failed_handover(tmp_path, monkeypatch):
 
     monkeypatch.setattr(desktop, "CoreRunner", FakeRunner)
     monkeypatch.setattr(desktop.elevate, "is_windows", lambda: False)
-    monkeypatch.setattr(desktop.elevate, "run_elevated", lambda args, wait_seconds=300: None)   # UAC abgelehnt
+    seen = []
+    monkeypatch.setattr(desktop.elevate, "run_elevated",
+                        lambda args, wait_seconds=300: seen.append(list(args)))   # UAC abgelehnt -> None
+    (tmp_path / "eigene.yaml").write_text("{}")
     app = desktop.DesktopApp(["--no-tray", "--no-browser"], tmp_path)
     t = threading.Thread(target=app.run, daemon=True)
     t.start()
     _time.sleep(0.2)
     assert app.handover_to_service() is False
+    # Einrichtung bekommt die tatsächlich genutzte DB und config (NETDIAG_CONFIG)
+    assert seen and seen[0][seen[0].index("--from-db") + 1] == str((tmp_path / "anders.db").resolve())
+    assert seen[0][seen[0].index("--from-config") + 1] == str((tmp_path / "eigene.yaml").resolve())
     _time.sleep(0.3)
     assert t.is_alive() and len(FakeRunner.instances) == 2      # Ersatzkern läuft, Prozess lebt
     FakeRunner.instances[-1].stop()
     t.join(3)
     assert not t.is_alive()
+
+
+def test_migrate_uses_explicit_db_and_config(tmp_path):
+    src, dst = tmp_path / "desktop", tmp_path / "data"
+    src.mkdir()
+    elsewhere = tmp_path / "woanders"
+    elsewhere.mkdir()
+    _make_db(elsewhere / "echt.db", "netdiag-config")
+    cfg = elsewhere / "meine.yaml"
+    cfg.write_text(yaml.safe_dump({"server": {"port": 8111}}))
+    res = migrate.migrate_into(src, dst, source_db=elsewhere / "echt.db", source_config=cfg)
+    assert res.copied_db and res.copied_config
+    assert _marker(dst / "netdiag.db") == "netdiag-config"
+    assert "8111" in (dst / "config.yaml").read_text()
+    assert (elsewhere / "echt.db.im-dienst").exists()

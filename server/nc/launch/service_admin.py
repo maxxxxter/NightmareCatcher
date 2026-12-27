@@ -237,7 +237,8 @@ def start(ctx: Ctx, wait_http: bool = True) -> None:
 
 def install(ctx: Ctx, from_dir: Optional[Path], ui_user: Optional[str], account_name: str = "virtual",
             firewall: bool = True, do_start: bool = True, source_exe: Optional[Path] = None,
-            frozen: Optional[bool] = None) -> dict:
+            frozen: Optional[bool] = None, from_db: Optional[Path] = None,
+            from_config: Optional[Path] = None) -> dict:
     frozen = getattr(sys, "frozen", False) if frozen is None else frozen
     source_exe = Path(source_exe or sys.executable)
     account = account_for(account_name)
@@ -246,8 +247,12 @@ def install(ctx: Ctx, from_dir: Optional[Path], ui_user: Optional[str], account_
 
     ctx.say(f"Einrichten: Dienstzustand {state or 'nicht eingerichtet'}, Konto {account}.")
     # Läuft noch ein Desktop-Kern auf dem Port, gäbe es zwei Instanzen auf einer DB.
-    port_cfg_dir = from_dir if from_dir and (Path(from_dir) / paths.CONFIG_NAME).is_file() else ctx.data_dir
-    port = configured_port(port_cfg_dir)
+    if from_config and Path(from_config).is_file():
+        from nc.core.config import load_config
+        port = load_config(str(from_config)).server.port
+    else:
+        port_cfg_dir = from_dir if from_dir and (Path(from_dir) / paths.CONFIG_NAME).is_file() else ctx.data_dir
+        port = configured_port(port_cfg_dir)
     if state != "running" and port_answers(port):
         raise AdminError(f"Auf Port {port} läuft noch ein NightmareCatcher (Desktop/Tray). "
                          "Bitte dort erst „Beenden“ wählen und dann erneut einrichten.", EXIT_BUSY)
@@ -270,7 +275,9 @@ def install(ctx: Ctx, from_dir: Optional[Path], ui_user: Optional[str], account_
 
     # 2. Daten umziehen
     ctx.say(f"Übernehme Daten aus {from_dir or '-'} nach {ctx.data_dir} …")
-    res = migrate.migrate_into(Path(from_dir) if from_dir else None, ctx.data_dir)
+    res = migrate.migrate_into(Path(from_dir) if from_dir else None, ctx.data_dir,
+                               source_db=Path(from_db) if from_db else None,
+                               source_config=Path(from_config) if from_config else None)
     if res.copied_db:
         ctx.say(f"Datenbank übernommen: {res.source_db} → {res.target_db}")
     if res.copied_config:
@@ -395,6 +402,8 @@ def main(argv: Sequence[str], ctx: Optional[Ctx] = None) -> int:
                                      description="NightmareCatcher als Windows-Dienst verwalten")
     parser.add_argument("action", choices=["install", "uninstall", "start", "stop", "restart", "status"])
     parser.add_argument("--from-dir", help="alter Desktop-Ordner mit config.yaml/netdiag.db (Umzug)")
+    parser.add_argument("--from-db", help="Datenbank des Desktop-Kerns, falls nicht laut config.yaml im Ordner")
+    parser.add_argument("--from-config", help="config.yaml des Desktop-Kerns, falls nicht im Ordner (NETDIAG_CONFIG)")
     parser.add_argument("--ui-user", help="Nutzer, dessen Tray/Fenster den Dienst ansprechen darf")
     parser.add_argument("--account", default="virtual", help="virtual (Standard) oder local-system")
     parser.add_argument("--no-firewall", action="store_true")
@@ -410,7 +419,9 @@ def main(argv: Sequence[str], ctx: Optional[Ctx] = None) -> int:
         if args.action == "install":
             install(ctx, Path(args.from_dir) if args.from_dir else None,
                     args.ui_user or elevate.current_user(), args.account,
-                    firewall=not args.no_firewall, do_start=not args.no_start)
+                    firewall=not args.no_firewall, do_start=not args.no_start,
+                    from_db=Path(args.from_db) if args.from_db else None,
+                    from_config=Path(args.from_config) if args.from_config else None)
         elif args.action == "uninstall":
             uninstall(ctx, keep_data=args.keep_data)
         elif args.action == "start":

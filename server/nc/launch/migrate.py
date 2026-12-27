@@ -149,7 +149,10 @@ def undo_retire(db: Path) -> None:
         pass
 
 
-def migrate_into(source_dir: Optional[Path], target_dir: Path, retire_source: bool = True) -> MigrationResult:
+def migrate_into(source_dir: Optional[Path], target_dir: Path, retire_source: bool = True,
+                 source_db: Optional[Path] = None, source_config: Optional[Path] = None) -> MigrationResult:
+    """source_db/source_config: tatsächlich vom Desktop-Kern genutzte Dateien (z. B. per
+    NETDIAG_CONFIG abweichend); ohne Angabe gilt config.yaml im source_dir."""
     res = MigrationResult()
     target_dir = Path(target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -162,12 +165,13 @@ def migrate_into(source_dir: Optional[Path], target_dir: Path, retire_source: bo
         res.notes.append("Alter und neuer Datenordner sind gleich; nichts zu verschieben.")
         return res
 
-    src_cfg, dst_cfg = source_dir / CONFIG_NAME, target_dir / CONFIG_NAME
+    src_cfg = Path(source_config) if source_config else source_dir / CONFIG_NAME
+    dst_cfg = target_dir / CONFIG_NAME
     if src_cfg.is_file() and not dst_cfg.exists():
         shutil.copy2(src_cfg, dst_cfg)
         res.copied_config = True
 
-    src_db = source_db_path(source_dir)
+    src_db = Path(source_db) if source_db else source_db_path(source_dir)
     res.source_db = src_db
     if not src_db.is_file():
         res.notes.append(f"Keine Datenbank in {source_dir} gefunden; der Dienst startet mit leerer Datenbank.")
