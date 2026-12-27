@@ -59,7 +59,9 @@ export function createRoleCard({ admin }) {
       try { list = await admin.get('/api/v2/role/discover'); } catch (e) { msg.textContent = e.message; return; }
       found.replaceChildren(...list.map(e => h('button', { type: 'button', class: 'btn', onclick: () => { url.value = e.url; code.focus(); } },
         `${e.name} (${e.url.replace(/^https?:\/\//, '')})`)));
-      msg.textContent = list.length ? 'Server auswählen, dann den Kopplungscode eingeben.' : 'Kein Server gefunden. Adresse bitte von Hand eingeben.';
+      if (list.length === 1 && !url.value.trim()) url.value = list[0].url;   // genau einer: gleich eintragen
+      msg.textContent = list.length === 1 ? `Server „${list[0].name}“ gefunden. Jetzt den Kopplungscode eingeben.`
+        : list.length ? 'Server auswählen, dann den Kopplungscode eingeben.' : 'Kein Server gefunden. Adresse bitte von Hand eingeben.';
     } }, 'Server im Heimnetz suchen');
     const checkBtn = h('button', { type: 'button', class: 'btn', onclick: async () => {
       const r = await act('/api/v2/role/check', payload(), msg);
