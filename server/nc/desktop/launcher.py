@@ -190,13 +190,19 @@ class UiLauncher:
             self.last_result = MODE_WINDOW
             log.info("Eigenes Fenster geöffnet")
             return
+        with self._lock:
+            # close() (Tray „Beenden“) hat den Prozess schon abgemeldet: absichtlich beendet,
+            # kein Browser als Ersatz.
+            intentional = self._proc is not proc
+            if not intentional:
+                self._proc = None
+        if proc.poll() is None:
+            proc.kill()
+        if intentional:
+            self.last_result = "closed"
+            return
         why = reason[0] if reason else ("Fenster-Prozess beendet" if done.is_set() else "keine Antwort")
         self.last_result = f"fail {why}"
         log.warning("Eigenes Fenster nicht verfügbar (%s) - öffne Browser", why)
-        if proc.poll() is None:
-            proc.kill()
-        with self._lock:
-            if self._proc is proc:
-                self._proc = None
         self._window_failed = True
         self.open_browser()

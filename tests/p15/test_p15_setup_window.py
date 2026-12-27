@@ -150,6 +150,17 @@ def test_window_timeout_falls_back(tmp_path, monkeypatch):
     assert not lch.window_open()
 
 
+def test_close_during_startup_opens_no_browser(tmp_path, monkeypatch):
+    """Tray „Beenden“, während das Fenster noch startet: kein Browser als Ersatz (Codex)."""
+    lch, opened, _ = _launcher(tmp_path, monkeypatch, "wait_quit")
+    assert lch.open() == "window"
+    time.sleep(0.3)
+    lch.close()
+    assert _wait(lambda: lch.last_result == "closed")
+    time.sleep(0.2)
+    assert opened == []
+
+
 def test_browser_mode_and_missing_executable(tmp_path, monkeypatch):
     from nc.desktop import launcher
     lch, opened, log = _launcher(tmp_path, monkeypatch, "ready", mode=lambda: "browser")

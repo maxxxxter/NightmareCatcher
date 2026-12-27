@@ -22,5 +22,9 @@ elif mode == "fail":
     print("fail no_webview2", flush=True)
 elif mode == "exit":
     sys.exit(3)
+elif mode == "wait_quit":
+    for line in sys.stdin:           # erst nach quit beenden, nie "ready"
+        if json.loads(line).get("cmd") == "quit":
+            break
 elif mode == "hang":
     time.sleep(30)
