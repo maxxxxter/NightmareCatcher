@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import uuid
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
@@ -176,12 +177,17 @@ def switch_to_agent(url: str, agent_token: str = "", server_name: Optional[str] 
         "upstream_name": (server_name or "").strip()[:80] or None,
         "switched_ts": time.time(),
     }
-    if not same_server:
-        # Neuer Server: Hochladen beginnt von vorn (der Server meldet, was er schon hat).
+    was_agent = prev.get("role") == ROLE_AGENT
+    if not (same_server and was_agent and prev.get("upload_state") == "done"):
+        # Neuer Server oder Rückkehr aus der eigenen Auswertung: Hochladen läuft neu an
+        # (der Server meldet, was er schon hat; neue Historie seit dem letzten Mal kommt dazu).
+        # Nur ein wiederholter Aufruf in derselben Agent-Sitzung lässt "fertig" stehen.
         changes.update({"upload_state": "pending", "upload_error": None, "upload_finished_ts": None,
                         "upload_progress": None, "upload_attempts": 0})
-    elif prev.get("upload_state") != "done":
-        changes.update({"upload_state": "pending", "upload_error": None})
+    if not (same_server and was_agent):
+        # Neue Upload-Sitzung: ein noch laufender Versuch zum alten Ziel bricht ab und
+        # schreibt seinen Zustand nicht mehr (nc.migration.uploader.attempt).
+        changes["upload_session"] = uuid.uuid4().hex
     _save(changes)
     from nc.core.events import emit
     emit("server", "info", "system",
@@ -195,7 +201,7 @@ def switch_to_standalone() -> dict:
     """Zurück zur eigenen Auswertung. Hochgeladene Daten bleiben auf beiden Seiten."""
     if _load().get("role") != ROLE_AGENT:
         return state()
-    _save({"role": ROLE_STANDALONE, "switched_ts": time.time()})
+    _save({"role": ROLE_STANDALONE, "switched_ts": time.time(), "upload_session": uuid.uuid4().hex})
     from nc.core.events import emit
     emit("server", "info", "system", "Dieser PC wertet wieder selbst aus (nicht mehr Agent eines Servers).")
     return state()

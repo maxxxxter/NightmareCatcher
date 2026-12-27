@@ -133,7 +133,10 @@ async def _run_gated(info: LoopInfo) -> None:
         await task
     finally:
         if not task.done():
+            # Beenden der App: Kind-Loop abbrechen und auf sein Aufräumen warten, damit
+            # Shutdown-Hooks erst danach laufen (z. B. local_measure wartet auf seinen Thread).
             task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 async def supervise(info: LoopInfo, min_backoff: float = 5.0, max_backoff: float = 300.0) -> None:

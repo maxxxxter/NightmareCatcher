@@ -312,3 +312,69 @@ def test_check_server(local_pc):
         raise httpx.ConnectError("nein")
     off = check_server("192.168.1.10:8000", "", client=httpx.Client(transport=httpx.MockTransport(down)))
     assert not off["ok"] and off["reachable"] is False
+
+
+# ------------------------------------------------------------------ Codex-Funde (PR 22)
+
+def test_return_to_same_server_uploads_again(local_pc):
+    """Fertig, zurück zur eigenen Auswertung, wieder Agent desselben Servers: neue
+    Historie seit dem letzten Mal muss auch hoch."""
+    from nc.core import role
+    role.switch_to_agent("192.168.1.10:8000", "tok")
+    role.set_values(upload_state="done")
+    assert role.switch_to_agent("192.168.1.10:8000", "tok")["upload"]["state"] == "done"   # gleiche Sitzung
+    role.switch_to_standalone()
+    assert role.switch_to_agent("192.168.1.10:8000", "tok")["upload"]["state"] == "pending"
+
+
+def test_stale_attempt_does_not_overwrite_new_target(local_pc, server_db, monkeypatch):  # noqa: F811
+    """Wechselt das Ziel während eines laufenden Versuchs, bricht der alte ab und
+    schreibt weder Fortschritt noch "fertig" in den Zustand des neuen Ziels."""
+    from nc.core import role
+    from nc.migration import uploader
+    monkeypatch.setattr(uploader, "source_identity", lambda: (SRC, "Buero"))
+    seed_local()
+    role.switch_to_agent("192.168.1.10:8000", "tok")
+
+    class SwitchMidway(BridgeTransport):
+        def batch(self, payload):
+            res = super().batch(payload)
+            if self.calls == 1:
+                role.switch_to_agent("192.168.1.99:8000", "tok2")   # Nutzer wählt anderen Server
+            return res
+    monkeypatch.setattr(uploader, "HttpTransport", lambda url, token: SwitchMidway(server_db))
+    assert uploader.attempt() is False
+    st = role.state()
+    assert st["upstream"]["url"] == "http://192.168.1.99:8000"
+    assert st["upload"]["state"] == "pending" and st["upload"]["progress"] == {} and st["upload"]["error"] is None
+
+
+def test_supervise_awaits_child_cleanup_on_shutdown(monkeypatch):
+    from nc.core import registry
+    monkeypatch.setattr(registry, "GATE_CHECK_S", 0.05)
+    order = []
+
+    async def loop_fn():
+        try:
+            while True:
+                await asyncio.sleep(0.01)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.05)      # Aufräumen dauert (wie local_measure: Thread beenden)
+            order.append("child-cleaned")
+            raise
+
+    info = registry.LoopInfo(name="x", fn=loop_fn, module="t")
+    registry.set_loop_gate(None)
+
+    async def scenario():
+        task = asyncio.create_task(registry.supervise(info))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        order.append("supervisor-done")
+    try:
+        asyncio.run(scenario())
+    finally:
+        from nc.core import role
+        registry.set_loop_gate(role.loop_allowed)
+    assert order == ["child-cleaned", "supervisor-done"]

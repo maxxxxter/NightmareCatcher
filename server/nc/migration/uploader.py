@@ -143,23 +143,39 @@ def run_once(transport=None, stop: Optional[Callable[[], bool]] = None,
 
 def attempt(cancelled: Optional[Callable[[], bool]] = None) -> bool:
     """Ein Versuch mit Zustandspflege in ``role_state``. True = fertig.
-    ``cancelled``: liefert True, wenn der Versuch abbrechen soll (Beenden der App)."""
+    ``cancelled``: liefert True, wenn der Versuch abbrechen soll (Beenden der App).
+
+    Der Versuch gehört zur Upload-Sitzung beim Start (``upload_session``, neu bei jedem
+    Wechsel des Ziels oder der Rolle). Wechselt sie unterwegs, bricht er ab und schreibt
+    weder Fortschritt noch Ergebnis, damit er den Zustand des neuen Ziels nicht überschreibt."""
+    session = role.get("upload_session")
+    if role.get("upload_state") != "pending":
+        return False
+
+    def current() -> bool:
+        return role.is_agent() and role.get("upload_session") == session
+
     attempts = int(role.get("upload_attempts") or 0) + 1
     role.set_values(upload_state="running", upload_attempts=attempts, upload_error=None)
 
     def save_progress(p: dict) -> None:
-        role.set_values(upload_progress=p)
+        if current():
+            role.set_values(upload_progress=p)
 
     try:
-        progress = run_once(stop=lambda: (not role.is_agent()) or bool(cancelled and cancelled()),
+        progress = run_once(stop=lambda: (not current()) or bool(cancelled and cancelled()),
                             on_progress=save_progress)
     except UploadError as e:
-        role.set_values(upload_state="failed" if e.permanent else "pending", upload_error=str(e))
+        if current():
+            role.set_values(upload_state="failed" if e.permanent else "pending", upload_error=str(e))
         log.warning("Hochladen der Historie fehlgeschlagen (Versuch %d): %s", attempts, e)
         return False
     except Exception as e:  # noqa: BLE001 - unerwartet: später erneut versuchen
-        role.set_values(upload_state="pending", upload_error=f"{type(e).__name__}: {e}")
+        if current():
+            role.set_values(upload_state="pending", upload_error=f"{type(e).__name__}: {e}")
         log.exception("Hochladen der Historie fehlgeschlagen")
+        return False
+    if not current():
         return False
     role.set_values(upload_state="done", upload_progress=progress, upload_finished_ts=time.time(),
                     upload_error=None)
