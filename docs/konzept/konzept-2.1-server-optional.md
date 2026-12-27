@@ -1,6 +1,6 @@
 # NightmareCatcher 2.1: Ein Kern, drei Ausbaustufen (Server optional)
 
-Stand 27.12.2026. Baut auf Konzept 2.0 (PR 16) und der Prüfung in Abschnitt 12 von nightmarecatcher-2-konzept.md auf. Geht auf Marcs Vorschlag ein: Server optional, der Nutzer entscheidet. An zwei Stellen weicht es begründet ab (siehe „Abweichungen“).
+Stand 27.12.2026. Baut auf Konzept 2.0 (PR 16) und der Prüfung in Abschnitt 12 von nightmarecatcher-2-konzept.md auf. Geht auf Marcs Vorschlag ein: Server optional, der Nutzer entscheidet. Die zwei Abweichungen hat Marc am 27.12. bestätigt (siehe „Entscheidungen“).
 
 ## Leitsatz
 Ein Programm, das ohne Einrichtung auf einem PC sofort nützt und mit einem Schalter zum Heimnetz-Server wird. Kein zweites Produkt, kein zweiter Code-Pfad.
@@ -45,9 +45,10 @@ Ein Programm, das ohne Einrichtung auf einem PC sofort nützt und mit einem Scha
 - **P15 Oberfläche:** Hinweise „Volle Funktion mit Server-Modul“, Einrichtungsassistent beim ersten Start (Stufe wählen).
 - **Im Speed-Monitor-Projekt:** Karte „Heimnetz“ (dort zu entscheiden).
 
-## Offene Fragen an Marc
-- Einverstanden mit den zwei Abweichungen?
-- Soll Stufe 1 ein eigenes Fenster bekommen (eingebettete Web-Ansicht) oder reicht der Browser?
+## Entscheidungen (Marc, 27.12.)
+- Server-Modul als Schalter im selben Programm: **ja**.
+- Ohne Server nur sperren, was technisch nicht geht, alles andere eingeschränkt anbieten: **ja**.
+- Stufe 1 bekommt ein **eigenes Fenster** (eingebettete Web-Ansicht der vorhandenen Oberfläche, z. B. über WebView2; Browser bleibt als Alternative). Gehört zu P15; das Fenster bekommt das Sitzungs-Token aus Regel 4 direkt übergeben.
 
 ## Abstimmung mit Codex (27.12., PR 17)
 Codex hat vier Einwände erhoben, alle eingearbeitet: lokaler Zugriffsschutz trotz Loopback (Regel 4), Dauerdienst als eigenes Paket (P16), eigene Messung auch in Stufe 2 (P12), Abfrager-Regel nur innerhalb von NightmareCatcher (Regel 1). Keine Einwände gegen „ein Kern mit Rollen-Schalter“ und gegen die Grenze der drei hart gebundenen Funktionen.
