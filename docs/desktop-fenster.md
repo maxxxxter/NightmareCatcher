@@ -56,7 +56,10 @@ pywebview 6.2.1 + pythonnet 3.2 + clr_loader + bottle + proxy_tools: rund 1,2 MB
 4,3 MB entpackt (gemessen am 27.12.2026, win_amd64/py3.12). Der Windows-Build gibt die
 EXE-Größe aus und probiert das Fenster (Schritt „Eigenes Fenster probieren“, nur Info).
 
+Erster Windows-Build (GitHub, windows-latest, 27.12.2026): Server-EXE 27,3 MB, der
+Fenster-Prozess der gebauten EXE meldet `ready` (WebView2 lädt).
+
 ## Ungetestet
 
-Auf echtem Windows noch nicht ausprobiert: WebView2 im gebauten EXE, Verhalten ohne
+Am echten PC noch nicht ausprobiert: Bedienung des Fensters, Verhalten ohne
 WebView2-Laufzeit, MSIX-Paket, Fokus/Vordergrund beim zweiten Öffnen.

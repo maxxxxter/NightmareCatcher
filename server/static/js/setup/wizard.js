@@ -12,7 +12,7 @@
 //   POST /api/v2/meta/setup       {completed: true, choice}
 // „Später einrichten“ speichert nur {completed: true, choice: "skipped"}.
 import { h, uid } from '../core/dom.js';
-import { api } from '../core/api.js';
+import { api, DEMO } from '../core/api.js';
 import { refreshCapabilities } from '../core/capabilities.js';
 
 const CSS_ID = 'nc-setup-css';
@@ -78,7 +78,7 @@ export function openSetupWizard({ caps, onDone } = {}) {
   }
 
   function render() {
-    setMsg('');
+    setMsg(DEMO ? 'Beispieldaten: Der Assistent speichert hier nichts.' : '', 'info');
     const o = order();
     steps.replaceChildren(...o.map((id, i) => h('li', { class: ['setup__step', id === step && 'is-current', o.indexOf(step) > i && 'is-done'], 'aria-current': id === step ? 'step' : null },
       h('span', { class: 'setup__step-num' }, String(i + 1)), LABELS[id])));
@@ -154,7 +154,8 @@ export function openSetupWizard({ caps, onDone } = {}) {
       if (!payload.unifi_controller_url) { out.textContent = 'Bitte zuerst die Controller-Adresse eintragen.'; return; }
       testBtn.disabled = true; out.className = 'setup-test muted'; out.textContent = 'Prüfe …';
       try {
-        const r = await client.post('/api/v2/admin/test/unifi', payload);
+        if (DEMO) throw new Error('Mit Beispieldaten wird nichts geprüft.');
+        const r = await client.post('/api/v2/admin/test/unifi', payload, { timeout: 45000 });  // zwei Logins à 10 s
         out.className = `setup-test ${r.success ? 'setup-test--ok' : 'setup-test--error'}`;
         out.textContent = r.message || (r.success ? 'Verbindung klappt.' : 'Verbindung klappt nicht.');
       } catch (e) { out.className = 'setup-test setup-test--error'; out.textContent = e.message; }
@@ -217,6 +218,7 @@ export function openSetupWizard({ caps, onDone } = {}) {
   // ---------- Speichern ----------
   async function finish() {
     if (busy) return;
+    if (DEMO) { close(false); return; }   // Beispieldaten (?demo=1): nichts speichern
     busy = true; render();
     try {
       // Der Stufenwechsel kommt zuletzt: Danach bindet der Server binnen Sekunden neu
@@ -242,6 +244,7 @@ export function openSetupWizard({ caps, onDone } = {}) {
   }
 
   async function skip() {
+    if (DEMO) { close(false); return; }
     try { await client.post('/api/v2/meta/setup', { completed: true, choice: 'skipped' }); } catch { /* nächstes Mal wieder */ }
     close(true, 'skipped');
   }

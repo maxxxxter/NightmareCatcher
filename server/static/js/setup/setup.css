@@ -69,3 +69,4 @@
   .setup { padding: 14px; }
   .setup__foot { flex-wrap: wrap; }
 }
+.setup__msg--info { background: var(--c-accent-bg); border: 1px solid var(--c-accent); }

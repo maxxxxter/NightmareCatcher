@@ -82,6 +82,22 @@ const assert = (cond, msg) => { if (!cond) { console.error('FEHLER:', msg); proc
   await page.waitForTimeout(300);
   await shot(page, `7-assistent-handy-${theme}`);
 
+  // Beispieldaten (?demo=1): Assistent speichert nichts (Codex)
+  await page.setViewportSize({ width: 1280, height: 860 });
+  const before = await page.evaluate(() => fetch('/api/v2/meta/capabilities', { credentials: 'same-origin' }).then(r => r.json()));
+  await page.goto(base + '/?demo=1#/overview');
+  await page.waitForSelector('#status-stage:has-text("Nur dieser PC")');
+  await page.click('#menu-btn');
+  await page.click('text=Einrichtungsassistent …');
+  await page.waitForSelector('.setup');
+  assert((await page.textContent('.setup__msg')).includes('Beispieldaten'), 'Demo-Hinweis im Assistenten');
+  await page.click('.setup-choice:has-text("Heimnetz-Server")');
+  for (let i = 0; i < 3; i++) await page.click('.setup__foot >> text=Weiter');
+  await page.click('.setup__foot >> text=Einrichtung abschließen');
+  await page.waitForSelector('.setup', { state: 'detached' });
+  const after = await page.evaluate(() => fetch('/api/v2/meta/capabilities', { credentials: 'same-origin' }).then(r => r.json()));
+  assert(after.stage === 'local' && JSON.stringify(after.setup) === JSON.stringify(before.setup), 'Demo speichert nichts');
+
   assert(errors.length === 0, `keine Skriptfehler (${errors.join(' | ')})`);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
