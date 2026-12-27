@@ -30,6 +30,8 @@ from pathlib import Path
 import httpx
 import yaml
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # CI-Konsole ist sonst cp1252
+sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 EXE = Path(sys.argv[1]).resolve()
 SRC = Path(sys.argv[2]).resolve()
 DATA = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "NightmareCatcher"
@@ -56,7 +58,7 @@ def sh(*cmd, check=True, timeout=300):
     Kindprozess, der eine geerbte Pipe offen hält; bei Zeitüberschreitung hinge das
     Auslesen sonst ewig. Bei Zeitüberschreitung wird der ganze Prozessbaum beendet."""
     import tempfile
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     with tempfile.TemporaryFile() as out_f:
         p = subprocess.Popen(list(cmd), stdout=out_f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
         try:
@@ -65,7 +67,11 @@ def sh(*cmd, check=True, timeout=300):
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
             code = None
         out_f.seek(0)
-        out = out_f.read().decode("utf-8", errors="replace")
+        raw = out_f.read()
+        try:
+            out = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            out = raw.decode("cp1252", errors="replace")
     print(f"$ {' '.join(map(str, cmd))} -> {code}\n{out.strip()}", flush=True)
     if code is None:
         fail(f"{cmd} hängt (über {timeout} s)")
