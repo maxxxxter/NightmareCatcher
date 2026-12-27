@@ -86,10 +86,12 @@ def test_zusammenspiel_21(tmp_path):
     s_db, a_db = tmp_path / "s.db", tmp_path / "a.db"
     s_port, a_port = free_port(), free_port()
     s = start_new_server(tmp_path, s_db, s_port, logs, name="p17-server", host="0.0.0.0")
-    a = start_new_server(tmp_path, a_db, a_port, logs, name="p17-pc-a")
+    a = start_new_server(tmp_path, a_db, a_port, logs, name="p17-pc-a",
+                         extra_env={"NC_SERVER_DISCOVERY_SECONDS": "5"})
     s_url = f"http://127.0.0.1:{s_port}"
     api_s, api_a = Api(s_url, s_db), Api(f"http://127.0.0.1:{a_port}", a_db)
     bare = httpx.Client(base_url=s_url, timeout=10, trust_env=False)
+    bare_a = httpx.Client(base_url=f"http://127.0.0.1:{a_port}", timeout=10, trust_env=False)
     agent = None
     try:
         # 1. Erststart -------------------------------------------------------------
@@ -160,6 +162,11 @@ def test_zusammenspiel_21(tmp_path):
         r = api_a.put("/api/v2/admin/settings", json={"local_device_name": "PC-A"})
         assert r.status_code == 200, r.text
         if _zeroconf():   # mDNS ist optional (CI ohne zeroconf: Adresse wird eingegeben)
+            # Regel 1: A's Hintergrund-Suche meldet S als Hinweis, schaltet aber nicht um
+            hint = wait_until(lambda: [e for e in bare_a.get("/api/v2/meta/capabilities").json()["network_servers"]
+                                       if e["url"].endswith(f":{s_port}")], 30, what="Hinweis „Server gefunden“ an A")
+            assert hint[0]["name"] and api_a.json("/api/v2/role")["role"] == "standalone"
+            assert bare.get("/api/v2/meta/capabilities").json()["network_servers"] == [], "Server sucht nicht"
             found = wait_until(lambda: [e for e in api_a.json("/api/v2/role/discover")
                                         if e["url"].endswith(f":{s_port}")], 20, what="A findet S per mDNS")
             assert found[0]["version"]
@@ -181,6 +188,7 @@ def test_zusammenspiel_21(tmp_path):
                                   switched), 40, what="A meldet live an S",
                    show=lambda: api_a.json("/api/v2/local/status")["log"][-6:])
         assert api_a.json("/api/v2/role")["unifi_poller"] is False, "Regel 1: nur S fragt UniFi ab"
+        assert bare_a.get("/api/v2/meta/capabilities").json()["network_servers"] == [], "als Agent kein Hinweis mehr"
 
         # 5. Agent entfernen -------------------------------------------------------
         keller = next(x for x in api_s.json("/api/v2/admin/pairing")["agents"] if x["device_name"] == "Agent-Keller")
@@ -196,6 +204,7 @@ def test_zusammenspiel_21(tmp_path):
         assert s.alive() and a.alive() and agent.alive()
     finally:
         bare.close()
+        bare_a.close()
         api_s.close()
         api_a.close()
         for p in (agent, a, s):

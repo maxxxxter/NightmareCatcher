@@ -256,7 +256,8 @@ def get_discover() -> list[dict]:
     from ncommon.discovery import discover
     if role._server_module_on():
         return []
-    return [{"name": e["name"], "url": e["url"], "version": e.get("version") or ""} for e in discover(3.0)]
+    from nc.collectors import mdns
+    return mdns.remember_found(discover(3.0))
 
 
 @router.post("/api/v2/role/standalone", response_model=RoleOut, dependencies=[Depends(require_admin)])

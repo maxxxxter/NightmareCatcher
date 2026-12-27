@@ -9,6 +9,7 @@
 import { h } from '../../core/dom.js';
 import { fmtDateTime } from '../../core/format.js';
 import { createCard, createEmpty } from '../../components/index.js';
+import { getCapabilities } from '../../core/capabilities.js';
 
 const UPLOAD_LABEL = {
   none: 'nichts hochzuladen', pending: 'wartet', running: 'lädt hoch', done: 'fertig', failed: 'gestoppt',
@@ -53,12 +54,13 @@ export function createRoleCard({ admin }) {
     let armed = false;
     const payload = () => ({ server_url: url.value.trim(), pairing_code: code.value.trim(), agent_token: token.value.trim() });
     const found = h('div', { class: 'row' });
+    const showFound = (list) => found.replaceChildren(...list.map(e => h('button', { type: 'button', class: 'btn', onclick: () => { url.value = e.url; code.focus(); } },
+      `${e.name} (${e.url.replace(/^https?:\/\//, '')})`)));
     const findBtn = h('button', { type: 'button', class: 'btn btn--flat', onclick: async () => {
       msg.textContent = 'Suche im Heimnetz …';
       let list = [];
       try { list = await admin.get('/api/v2/role/discover'); } catch (e) { msg.textContent = e.message; return; }
-      found.replaceChildren(...list.map(e => h('button', { type: 'button', class: 'btn', onclick: () => { url.value = e.url; code.focus(); } },
-        `${e.name} (${e.url.replace(/^https?:\/\//, '')})`)));
+      showFound(list);
       if (list.length === 1 && !url.value.trim()) url.value = list[0].url;   // genau einer: gleich eintragen
       msg.textContent = list.length === 1 ? `Server „${list[0].name}“ gefunden. Jetzt den Kopplungscode eingeben.`
         : list.length ? 'Server auswählen, dann den Kopplungscode eingeben.' : 'Kein Server gefunden. Adresse bitte von Hand eingeben.';
@@ -78,6 +80,12 @@ export function createRoleCard({ admin }) {
       armed = false; goBtn.textContent = 'An Server übergeben';
       if (r) render(r);
     } }, 'An Server übergeben');
+    // P17: Hat die Hintergrund-Suche schon einen Server gefunden, gleich anbieten.
+    const known = ((getCapabilities() || {}).network_servers) || [];
+    if (known.length) {
+      showFound(known);
+      if (known.length === 1) { url.value = known[0].url; msg.textContent = `Server „${known[0].name}“ im Heimnetz gefunden. Jetzt den Kopplungscode eingeben.`; }
+    }
     return h('div', { class: 'pg-settings-role' },
       h('p', { class: 'muted pg-settings-card__text' },
         'Wird ein anderer PC der Heimnetz-Server, lädt dieser PC seine bisherige Historie einmalig dorthin hoch und meldet danach als Agent. '

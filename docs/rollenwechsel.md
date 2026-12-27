@@ -30,6 +30,13 @@ Server-Modul an, gilt immer `standalone`, auch wenn noch `agent` gespeichert ist
 
 ## Regel 1: ein UniFi-Abfrager
 
+Hinweis statt Automatik (P17): In Stufe 1 sucht der Loop `server_discovery` alle 5 Minuten
+per mDNS nach einem Heimnetz-Server (`ncommon.discovery`). Gefundene Server stehen in
+`GET /api/v2/meta/capabilities` unter `network_servers`; die Oberfläche zeigt dann
+„Heimnetz-Server gefunden“ mit „Anschließen …“ (Einstellungen → Server-Modul →
+Rollenwechsel, Adresse vorausgefüllt). Ohne Bestätigung fragen bis dahin beide UniFi ab.
+Mit Server-Modul oder als Agent wird nicht gesucht.
+
 Als `agent` ruhen alle Hintergrund-Loops außer `prune`, `update_check`,
 `history_upload` und `local_measure`: UniFi-Abfrage, Dauerping, Diagnose,
 Benachrichtigungen, Mail-Berichte, MQTT und Speed-Monitor-Brücke. Durchgesetzt

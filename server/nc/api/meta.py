@@ -27,6 +27,12 @@ def get_capabilities(request: Request) -> dict:
     for fid, entry in data["features"].items():
         entry["local_status"] = capabilities.BY_ID[fid].local
     data["setup"] = setup.state()
+    # P17, Regel 1: in Stufe 1 per mDNS gefundene Heimnetz-Server (Hinweis „Anschließen“).
+    try:
+        from nc.collectors import mdns
+        data["network_servers"] = mdns.found_servers()
+    except Exception:  # noqa: BLE001
+        data["network_servers"] = []
     data["ui"] = _ui_info()
     return data
 

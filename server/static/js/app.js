@@ -169,12 +169,24 @@ function renderHints(page = current ? current.id : parseHash().page) {
   const hidden = hiddenHints();
   const ids = (PAGE_FEATURES[page] || []).filter(id => caps && caps.features && caps.features[id]
     && caps.features[id].status !== 'full' && !hidden.has(id));
-  hintsEl.replaceChildren(...ids.map(id => createServerHint({
+  // P17, Regel 1: Läuft im Heimnetz schon ein Server, Anschließen anbieten (nie automatisch).
+  const found = ((caps && caps.network_servers) || []).filter(sv => !hidden.has(`server-found:${sv.url}`));
+  const foundEls = found.slice(0, 1).map(sv => {
+    const el = h('div', { class: 'server-hint server-hint--found', role: 'note' },
+      h('span', { class: 'server-hint__icon', 'aria-hidden': 'true' }, 'ⓘ'),
+      h('span', { class: 'server-hint__text' },
+        h('strong', null, 'Heimnetz-Server gefunden: '),
+        h('span', null, `„${sv.name || sv.url}“ läuft im Netz. Dieser PC kann sich anschließen: Er lädt seine Historie dorthin hoch und misst als Agent weiter, damit nur ein Gerät UniFi abfragt.`)),
+      h('button', { type: 'button', class: 'btn server-hint__more', onclick: () => navigate('settings', ['server']) }, 'Anschließen …'),
+      h('button', { type: 'button', class: 'btn btn--flat server-hint__close', 'aria-label': 'Hinweis zum gefundenen Server ausblenden', title: 'Ausblenden', onclick: () => hideHint(`server-found:${sv.url}`) }, '×'));
+    return el;
+  });
+  hintsEl.replaceChildren(...foundEls, ...ids.map(id => createServerHint({
     feature: caps.features[id],
     onMore: () => navigate('settings', ['server']),
     onDismiss: () => hideHint(id),
   }).el));
-  hintsEl.hidden = !ids.length;
+  hintsEl.hidden = !ids.length && !foundEls.length;
 }
 
 function renderStage(caps) {

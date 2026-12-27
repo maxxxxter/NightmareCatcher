@@ -5,6 +5,10 @@ Heimnetz als ``_nmcatcher._tcp.local.``, damit Agenten ihn beim Koppeln
 von selbst finden (``agent/pairing.py``). In Stufe 1 (nur 127.0.0.1) und mit
 ausgeschaltetem Schalter ``agent_mdns_enabled`` wird nichts angekündigt.
 
+Außerdem sucht eine App in Stufe 1 alle paar Minuten nach einem Server im
+Heimnetz (Regel 1, P17). Findet sie einen, zeigt die Oberfläche einen Hinweis
+mit „Anschließen“ (Rollenwechsel). Umgeschaltet wird nur nach Bestätigung.
+
 TXT-Einträge: ``app=NightmareCatcher``, ``version``, ``pairing_api``, ``name``
 (Rechnername), ``path=/``.
 
@@ -15,7 +19,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import socket
+import time
 from typing import Callable, Optional
 
 from ncommon.version import APP_VERSION
@@ -145,5 +151,62 @@ async def mdns_loop() -> None:
         await announcer.stop()
 
 
+# --- Server im Heimnetz suchen (Stufe 1, Regel 1) ---------------------------------
+
+def _discovery_interval() -> float:
+    try:   # nur für Tests verkürzbar
+        return max(5.0, float(os.environ.get("NC_SERVER_DISCOVERY_SECONDS", "300")))
+    except ValueError:
+        return 300.0
+
+
+DISCOVERY_FIRST_DELAY_S = 5.0
+_found: dict = {"servers": [], "ts": None}
+
+
+def _searching_wanted() -> bool:
+    """Nur in Stufe 1 und solange dieser PC selbst auswertet (als Agent ruht der Loop
+    ohnehin über die Loop-Aufsicht)."""
+    from nc.core import role
+    return capabilities.stage() == capabilities.STAGE_LOCAL and role.current() == role.ROLE_STANDALONE
+
+
+def remember_found(entries: list[dict]) -> list[dict]:
+    """Merkt sich gefundene Server (auch aus der Suche im Rollenwechsel-Formular)."""
+    servers = [{"name": str(e.get("name") or ""), "url": str(e["url"]), "version": str(e.get("version") or "")}
+               for e in entries if e.get("url")]
+    _found.update(servers=servers, ts=time.time())
+    return servers
+
+
+def found_servers() -> list[dict]:
+    """Zuletzt gefundene Heimnetz-Server; leer außerhalb von Stufe 1 / als Agent."""
+    try:
+        if not _searching_wanted():
+            return []
+    except Exception:  # noqa: BLE001 - DB noch nicht offen
+        return []
+    return list(_found["servers"])
+
+
+@register_loop("server_discovery")
+async def discovery_loop() -> None:
+    if not _zeroconf_available():
+        while True:
+            await asyncio.sleep(3600)
+    from ncommon.discovery import discover
+    await asyncio.sleep(DISCOVERY_FIRST_DELAY_S)
+    while True:
+        try:
+            if _searching_wanted():
+                remember_found(await asyncio.to_thread(discover, 3.0))
+            else:
+                _found.update(servers=[], ts=None)
+        except Exception as e:  # noqa: BLE001 - kein Netz o. Ä.: beim nächsten Mal
+            log.debug("mDNS-Suche: %s", e)
+        await asyncio.sleep(_discovery_interval())
+
+
 def reset() -> None:
     _state.update(active=False, detail=None, announced=None)
+    _found.update(servers=[], ts=None)

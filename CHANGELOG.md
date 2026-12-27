@@ -43,6 +43,10 @@ Schalter, Agenten per Code. Update von 2.0: [docs/migration-2.0-nach-2.1.md](doc
 - **Rollenwechsel per Kopplungscode**: Der bisherige PC findet den neuen Server per
   mDNS („Server im Heimnetz suchen“) und übergibt mit dessen 6-stelligem Code, ohne
   ein Agent-Token abzutippen. Der Code wird erst beim Übergeben eingelöst.
+- **Hinweis „Heimnetz-Server gefunden“** (Konzept Regel 1): Ohne Server-Modul sucht
+  das Programm alle 5 Minuten per mDNS nach einem Server im Heimnetz. Findet es einen,
+  zeigt die Oberfläche oben einen ausblendbaren Hinweis mit „Anschließen …“, der zum
+  vorausgefüllten Rollenwechsel führt. Umgeschaltet wird nur nach Bestätigung.
 - **Schlanker Agent**: Gekoppelt übernimmt der Agent Messtakt, Ziele und Schwellen
   vom Server; in seinen Einstellungen bleiben Gerätename, Etage und Etagen-Switch.
 
