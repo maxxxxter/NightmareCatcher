@@ -266,6 +266,11 @@ class DesktopApp:
                     except uikey.LaunchError as e:
                         self._notify(f"Oberfläche nicht erreichbar: {e}")
                 return True
+            if code == elevate.STILL_RUNNING:
+                # Einrichter läuft noch (zieht ggf. die DB um): keinen Ersatzkern starten.
+                self._notify("Einrichtung läuft noch – bitte warten und NightmareCatcher danach neu starten. "
+                             f"Details in {paths.program_data_dir() / 'service-admin.log'}")
+                return False
             reason = ("Administratorrechte abgelehnt" if code is None
                       else f"Fehler {code}, Details in {paths.program_data_dir() / 'service-admin.log'}")
             self._notify(f"Dienst nicht eingerichtet ({reason}). NightmareCatcher läuft weiter wie bisher.")

@@ -29,7 +29,10 @@ def self_command() -> list[str]:
     return [sys.executable, str(run_py)]
 
 
-def run_elevated(args: Sequence[str], wait_seconds: float = 300) -> Optional[int]:
+STILL_RUNNING = -259   # Wartezeit abgelaufen, der erhöhte Prozess läuft noch
+
+
+def run_elevated(args: Sequence[str], wait_seconds: Optional[float] = None) -> Optional[int]:
     """Startet das eigene Programm mit Administratorrechten (UAC-Abfrage) und wartet.
 
     Gibt den Exit-Code zurück, None wenn der Nutzer die UAC-Abfrage abgelehnt hat
@@ -63,8 +66,13 @@ def run_elevated(args: Sequence[str], wait_seconds: float = 300) -> Optional[int
     if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)) or not info.hProcess:
         return None                                   # abgelehnt (ERROR_CANCELLED) o. Ä.
     kernel32 = ctypes.windll.kernel32
+    INFINITE, WAIT_OBJECT_0 = 0xFFFFFFFF, 0
+    timeout = INFINITE if wait_seconds is None else int(wait_seconds * 1000)
     try:
-        kernel32.WaitForSingleObject(info.hProcess, int(wait_seconds * 1000))
+        # Ohne Frist warten: Die Einrichtung zieht die DB um; wer vorher aufhört zu warten,
+        # darf den Desktop-Kern nicht neu starten (der Einrichter arbeitet noch).
+        if kernel32.WaitForSingleObject(info.hProcess, wintypes.DWORD(timeout)) != WAIT_OBJECT_0:
+            return STILL_RUNNING
         code = wintypes.DWORD()
         if not kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code)):
             return None

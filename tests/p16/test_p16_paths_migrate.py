@@ -226,7 +226,7 @@ def test_desktop_without_tray_survives_failed_handover(tmp_path, monkeypatch):
     monkeypatch.setattr(desktop.elevate, "is_windows", lambda: False)
     seen = []
     monkeypatch.setattr(desktop.elevate, "run_elevated",
-                        lambda args, wait_seconds=300: seen.append(list(args)))   # UAC abgelehnt -> None
+                        lambda args, wait_seconds=None: seen.append(list(args)))   # UAC abgelehnt -> None
     (tmp_path / "eigene.yaml").write_text("{}")
     app = desktop.DesktopApp(["--no-tray", "--no-browser"], tmp_path)
     t = threading.Thread(target=app.run, daemon=True)
@@ -242,6 +242,59 @@ def test_desktop_without_tray_survives_failed_handover(tmp_path, monkeypatch):
     FakeRunner.instances[-1].stop()
     t.join(3)
     assert not t.is_alive()
+
+
+def test_handover_starts_no_core_while_installer_still_runs(tmp_path, monkeypatch):
+    """Wartezeit abgelaufen, Einrichter läuft noch: kein Ersatzkern auf der alten DB (Codex-Fund)."""
+    import threading
+    import time as _time
+    from nc.launch import desktop
+
+    class FakeRunner:
+        instances = []
+
+        def __init__(self, mode, data_dir):
+            self.stopped = threading.Event()
+            self.finished = threading.Event()
+            self.finished.set()
+            self.closed_before_finished = False
+            self.cfg = types.SimpleNamespace(database=types.SimpleNamespace(path=str(data_dir / "anders.db")))
+            self.config_path = str(data_dir / "eigene.yaml")
+            FakeRunner.instances.append(self)
+
+        def prepare(self):
+            pass
+
+        def serve(self):
+            self.finished.clear()
+            self.stopped.wait()
+            _time.sleep(0.3)                 # Lifespan-Aufräumen (Mess-Schleifen) dauert
+            self.finished.set()
+
+        def wait_finished(self, timeout=20.0):
+            return self.finished.wait(timeout)
+
+        def stop(self):
+            self.stopped.set()
+
+        def close(self):
+            if not self.finished.is_set():
+                self.closed_before_finished = True
+
+    monkeypatch.setattr(desktop, "CoreRunner", FakeRunner)
+    monkeypatch.setattr(desktop.elevate, "is_windows", lambda: False)
+    seen = []
+    monkeypatch.setattr(desktop.elevate, "run_elevated",
+                        lambda args, wait_seconds=None: seen.append(list(args)) or desktop.elevate.STILL_RUNNING)
+    (tmp_path / "eigene.yaml").write_text("{}")
+    app = desktop.DesktopApp(["--no-tray", "--no-browser"], tmp_path)
+    t = threading.Thread(target=app.run, daemon=True)
+    t.start()
+    _time.sleep(0.2)
+    assert app.handover_to_service() is False
+    assert not FakeRunner.instances[0].closed_before_finished   # DB erst nach serve()-Ende zu
+    t.join(3)
+    assert len(FakeRunner.instances) == 1 and not t.is_alive()   # kein Ersatzkern, Prozess endet
 
 
 def test_core_runner_finished_event_tracks_serve(tmp_path):
