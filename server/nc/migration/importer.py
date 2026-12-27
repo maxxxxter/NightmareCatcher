@@ -233,7 +233,7 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
                       (source_name, source_id))
         prog = c.execute("SELECT last_rowid FROM history_import_progress WHERE source_id = ? AND tbl = ?",
                          (source_id, table)).fetchone()
-        reset = 1 if (restart or spec.mode == "merge") else 0
+        reset = 1 if (restart or spec.always_full) else 0
         last = 0 if (reset or not prog) else int(prog["last_rowid"])
         gapfill = spec.mode == "gapfill"
         own_from = _own_from(c, spec) if gapfill else None
@@ -269,6 +269,8 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
                 if existing:
                     ok = False
                     if spec.name == "incidents":
+                        # Fall schon da (früherer Upload): neue Verknüpfungen nachtragen
+                        _link_incident(c, existing["id"], raw.get("_events"))
                         _resolve_pending_incident(c, existing["id"], row["opened_ts"], row["title"])
                 else:
                     if spec.name in LIVE_EXCLUDED:

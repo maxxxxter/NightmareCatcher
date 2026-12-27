@@ -158,8 +158,10 @@ def test_second_upload_adds_nothing(nc_db, server_db, fixed_identity):
     uploader.run_once(transport=BridgeTransport(server_db))
     tr = BridgeTransport(server_db)
     uploader.run_once(transport=tr)
-    # Bestand wird jedes Mal ganz geschickt (klein, Merge); sonst meldet der Server alles als vorhanden
-    assert {t for t, _ in tr.batches} <= {"unifi_devices", "device_floor_map", "clients", "topology_links"}
+    # Bestand und Störungsfälle werden jedes Mal ganz geschickt (klein, wiederholbar); sonst meldet
+    # der Server alles als vorhanden
+    assert {t for t, _ in tr.batches} <= {"unifi_devices", "device_floor_map", "clients", "topology_links",
+                                          "incidents"}
     assert server_rows(server_db, "SELECT COUNT(*) AS n FROM clients")[0]["n"] == 2
     assert server_rows(server_db, "SELECT COUNT(*) AS n FROM measurements")[0]["n"] == 5
     assert server_rows(server_db, "SELECT COUNT(*) AS n FROM events WHERE category = 'system'")[0]["n"] == 1
@@ -658,3 +660,28 @@ def test_imported_newer_sample_does_not_hide_live_report(nc_db, server_db):
     t = snap.agents["Buero"].targets[0]
     assert t.loss_percent == 50.0
     assert snap.wan is not None and snap.wan["up"] is True
+
+
+def test_second_upload_adds_new_incident_links(nc_db, server_db, monkeypatch):
+    """Nach einer Zeit mit eigener Auswertung hängen am selben Störungsfall neue Ereignisse:
+    der zweite Upload trägt deren Verknüpfungen am schon übernommenen Fall nach."""
+    from nc.db.conn import tx
+    from nc.migration import uploader
+    monkeypatch.setattr(uploader, "source_identity", lambda: (SRC, "Buero"))
+    with tx() as c:
+        inc = c.execute("INSERT INTO incidents (opened_ts, status, title) VALUES (?, 'open', 'WLAN schwach')",
+                        (NOW - 900,)).lastrowid
+        ev = c.execute("INSERT INTO events (ts, source, severity, category, message) VALUES (?, 'agent', 'warning', "
+                       "'packet_loss', 'Verlust 1')", (NOW - 890,)).lastrowid
+        c.execute("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", (inc, ev))
+    switch_to_agent()
+    uploader.run_once(BridgeTransport(server_db))
+    with tx() as c:
+        ev2 = c.execute("INSERT INTO events (ts, source, severity, category, message) VALUES (?, 'agent', 'warning', "
+                        "'packet_loss', 'Verlust 2')", (NOW - 500,)).lastrowid
+        c.execute("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", (inc, ev2))
+    uploader.run_once(BridgeTransport(server_db))
+    n = server_rows(server_db, "SELECT COUNT(*) AS n FROM incident_events ie JOIN incidents i ON i.id = ie.incident_id "
+                               "WHERE i.title = 'WLAN schwach'")[0]["n"]
+    assert n == 2
+    assert server_rows(server_db, "SELECT COUNT(*) AS n FROM incidents WHERE title = 'WLAN schwach'")[0]["n"] == 1

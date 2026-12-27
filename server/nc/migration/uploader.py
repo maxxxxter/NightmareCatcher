@@ -114,8 +114,8 @@ def run_once(transport=None, stop: Optional[Callable[[], bool]] = None,
             info = remote.get(spec.name) or {}
             after = int(info.get("last_rowid") or 0)
             restart = False
-            if spec.mode == "merge":
-                after = 0                      # Bestand: immer ganz (klein, wiederholbar)
+            if spec.always_full:
+                after = 0                      # Bestand, Störungsfälle: immer ganz (klein, wiederholbar)
             elif exporter.rowids_reused(spec, after, info.get("last_ts")):
                 after, restart = 0, True       # rowids neu vergeben: Tabelle von vorn
             upto = int(snapshot[spec.name]) if spec.name in snapshot else exporter.max_rowid(spec)

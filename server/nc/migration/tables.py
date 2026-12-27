@@ -20,7 +20,8 @@ Arten der Übernahme (``mode``):
                sie werden nur per Schlüssel entdoppelt (``gapfill_scope``).
 
 Alle Arten sind ohne die rowid-Marke wiederholbar (Schlüssel bzw. Merge); die Marke
-spart nur Arbeit. Bestand wird deshalb bei jedem Versuch ganz geschickt (klein), und
+spart nur Arbeit. Bestand und Störungsfälle werden deshalb bei jedem Versuch ganz geschickt (klein; neue
+Ereignis-Verknüpfungen eines schon übernommenen Falls kommen so nach), und
 werden rowids nach dem Leeren einer Tabelle neu vergeben, beginnt der Upload dieser
 Tabelle wieder bei 0 (``restart``).
 
@@ -43,6 +44,13 @@ class TableSpec:
     # gapfill nur für Zeilen mit dieser Spalte = Wert (z. B. UniFi-Werte); übrige Zeilen
     # dieser Tabelle (eigene Messwerte des PCs) werden nur per Schlüssel entdoppelt.
     gapfill_scope: tuple[str, str] | None = None
+
+    @property
+    def always_full(self) -> bool:
+        """Bei jedem Upload ganz schicken (ohne rowid-Marke): Bestand und Störungsfälle,
+        deren Ereignis-Verknüpfungen sich nach einem früheren Upload noch ändern können
+        (z. B. nach einer Zeit mit eigener Auswertung). Klein und wiederholbar."""
+        return self.mode == "merge" or self.name == "incidents"
 
     @property
     def order_ts(self) -> str:
