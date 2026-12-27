@@ -35,7 +35,7 @@ def install(core):
     from nc.collectors import local_measure as lm
     lm._core, lm._started_ts = core, time.time()
     core.covered_since = time.time() - 60
-    core.status["last_cycle_ts"] = time.time()
+    core.last_stored_ts, core.last_store_ok = time.time(), True
     core._set_status(running=True)
     return core
 
@@ -190,8 +190,29 @@ def test_agent_counts_again_when_local_measure_is_off_or_stale(clients):
     assert "Server-PC-Agent" in repo_measurements.devices()
     store.update({"local_measure_enabled": True})
     assert lm.owns_device(OWN_ID)
-    core.status["last_cycle_ts"] = time.time() - 3600  # hängt seit einer Stunde
+    core.last_stored_ts = time.time() - 3600  # hängt seit einer Stunde
     assert not lm.owns_device(OWN_ID)
+
+
+def test_failed_local_store_lets_agent_reports_count(clients, monkeypatch):
+    """Codex-Fund: schlägt das Speichern der eigenen Messung fehl, zählt der Agent wieder."""
+    from nc.collectors import local_measure as lm
+    remote, _local = clients
+    core = install(make_core())
+    assert lm.owns_device(OWN_ID, time.time())
+
+    original = lm.store_report
+
+    def broken(*a, **kw):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(lm, "store_report", broken)
+    assert core.cycle() and not core.last_store_ok
+    assert not lm.owns_device(OWN_ID, time.time())
+    assert remote.post("/api/report", json=_report(OWN_ID)).json()["status"] == "ok"
+    monkeypatch.setattr(lm, "store_report", original)
+    core.cycle()
+    assert lm.owns_device(OWN_ID, time.time())
+    core.close()
 
 
 def test_status_endpoint(clients):

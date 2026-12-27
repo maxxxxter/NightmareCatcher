@@ -96,6 +96,8 @@ class LocalMeasureCore(MeasureCore):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.covered_since: Optional[float] = None   # Messbeginn des ersten gespeicherten Durchlaufs
+        self.last_stored_ts: Optional[float] = None  # Zeitpunkt des letzten erfolgreich gespeicherten Reports
+        self.last_store_ok = False                   # war der letzte Speicherversuch erfolgreich?
         self._cmd_owner: dict[int, str] = {}         # Auftrags-ID -> Gerätename, unter dem er angelegt war
 
     def _names(self) -> list[str]:
@@ -119,8 +121,11 @@ class LocalMeasureCore(MeasureCore):
         try:
             store_report(ReportIn.model_validate(payload), pick_commands=False)
         except Exception as e:  # noqa: BLE001 - DB gesperrt o. Ä.: Durchlauf gilt als nicht abgeliefert
+            self.last_store_ok = False  # Lücke: Agent-Meldungen zählen wieder (owns_device)
             self.log(f"[{self._now()}] Messung konnte nicht gespeichert werden: {e}")
             return None
+        self.last_store_ok = True
+        self.last_stored_ts = time.time()
         if self.covered_since is None:
             self.covered_since = float(payload["ts"])
         return self._pick()
@@ -189,7 +194,8 @@ def owns_device(device_id: Optional[str], ts: Optional[float] = None) -> bool:
 
     Nur, solange die eigene Messung eingeschaltet ist und tatsächlich läuft: hängt
     sie (kein Durchlauf seit drei Intervallen), werden Agenten-Meldungen wieder
-    angenommen, damit der PC nicht aus der Statistik fällt. Meldungen aus der Zeit
+    angenommen, damit der PC nicht aus der Statistik fällt. Ebenso, solange das
+    Speichern der eigenen Messung zuletzt fehlschlug. Meldungen aus der Zeit
     vor dem ersten eigenen Durchlauf (z. B. nachgelieferte Meldungen aus einem
     Server-Ausfall) gelten nie als doppelt."""
     core = _core
@@ -200,9 +206,10 @@ def owns_device(device_id: Optional[str], ts: Optional[float] = None) -> bool:
             return False
     except Exception:  # noqa: BLE001 - Einstellungen noch nicht bereit
         return False
-    last = core.status.get("last_cycle_ts") or _started_ts or 0
+    if not core.last_store_ok or core.last_stored_ts is None:
+        return False
     stale_after = max(OWN_STALE_MIN_S, OWN_STALE_FACTOR * core.interval())
-    if time.time() - last > stale_after:
+    if time.time() - core.last_stored_ts > stale_after:
         return False
     if ts is not None:
         covered = core.covered_since
