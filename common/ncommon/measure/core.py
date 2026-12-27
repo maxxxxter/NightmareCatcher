@@ -358,7 +358,6 @@ class MeasureCore:
                 self.poll_commands()
 
     def run(self) -> None:
-        interval = self.interval()
         self._set_status(running=True)
         try:
             while not self.stop_event.is_set():
@@ -367,7 +366,8 @@ class MeasureCore:
                     self.cycle()
                 except Exception as e:  # ein Fehler darf die Schleife nicht beenden
                     self.log(f"[{self._now()}] Messdurchlauf fehlgeschlagen: {e}")
-                self.wait_next(started, interval)
+                # Takt je Durchlauf neu lesen: ein gekoppelter Agent übernimmt ihn vom Server (P13).
+                self.wait_next(started, self.interval())
         finally:
             self._set_status(running=False, traces_running=0)
 

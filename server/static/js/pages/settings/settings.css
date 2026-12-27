@@ -196,3 +196,8 @@ select.pg-settings-input { padding-right: 4px; }
   .pg-settings-bar { padding: 6px 8px; flex-wrap: nowrap; }
   .pg-settings-bar__text { font-size: var(--fs-range); }
 }
+
+/* Kopplungscode (P13) */
+.pg-settings-pair-code { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 10px 0 6px; }
+.pg-settings-pair-code__digits { font-family: var(--font-mono); font-size: var(--fs-big); font-weight: 600; letter-spacing: 0.12em;
+  color: var(--c-accent); font-variant-numeric: tabular-nums; }
