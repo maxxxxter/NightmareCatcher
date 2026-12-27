@@ -165,3 +165,15 @@
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .gauge__sublabel[hidden] { display: none; }
 .gauges { display: flex; flex-wrap: wrap; gap: var(--sp-col); justify-content: space-around; align-items: flex-start; }
+
+/* Hinweis „Volle Funktion mit Server-Modul“ statt gesperrter Knöpfe (P15) */
+.server-hint { display: flex; align-items: center; gap: 8px; padding: 6px var(--sp-pad); border: 1px solid var(--c-border);
+  border-left: 3px solid var(--c-accent); border-radius: var(--radius-card); background: var(--c-accent-bg); color: var(--c-text); }
+.server-hint[hidden] { display: none; }
+.server-hint--locked { border-left-color: var(--c-warning); background: var(--c-warning-bg); }
+.server-hint__icon { flex: none; font-weight: 700; color: var(--c-accent); }
+.server-hint--locked .server-hint__icon { color: var(--c-warning); }
+.server-hint__text { flex: 1 1 auto; min-width: 0; }
+.server-hint__detail { color: var(--c-muted); }
+.server-hint__more, .server-hint__close { flex: none; padding: 2px 8px; }
+.server-hint--compact { padding: 4px 8px; font-size: var(--fs-range); }

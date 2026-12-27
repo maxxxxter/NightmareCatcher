@@ -196,3 +196,10 @@ select.pg-settings-input { padding-right: 4px; }
   .pg-settings-bar { padding: 6px 8px; flex-wrap: nowrap; }
   .pg-settings-bar__text { font-size: var(--fs-range); }
 }
+
+/* P15: Ausbaustufe in der Karte „Server-Modul“ */
+.pg-settings-stage { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.pg-settings-stage__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pg-settings-stage__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.pg-settings-stage__list li { display: flex; gap: 8px; align-items: baseline; }
+.pg-settings-stage__list .chip { flex: none; min-width: 11.5em; justify-content: center; }

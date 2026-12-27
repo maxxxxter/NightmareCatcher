@@ -60,6 +60,7 @@ GROUPS = {
 }
 
 THEMES = ("unifi", "hell", "radler")
+UI_OPEN_MODES = ("window", "browser")   # P15: eigenes Fenster oder Browser
 SEVERITY_CHOICES = ("info", "warning", "critical")
 
 
@@ -70,6 +71,9 @@ def S(key, type_, default, group, label, **kw) -> Setting:  # noqa: N802 - kurze
 SETTINGS: list[Setting] = [
     # Allgemein
     S("theme", "str", "unifi", "general", "Farbschema", choices=THEMES),
+    S("ui_open_mode", "str", "window", "general", "Oberfläche öffnen in", choices=UI_OPEN_MODES,
+      help="Eigenes Fenster (WebView2) oder Standard-Browser. Fehlt die WebView2-Laufzeit, öffnet "
+           "sich der Browser. Gilt beim nächsten Öffnen über das Tray-Symbol."),
     S("correlation_window_seconds", "int", 30, "general", "Korrelationsfenster", threshold=True,
       advanced=True, min=5, max=600, unit="s"),
     S("event_cooldown_seconds", "int", 300, "general", "Wiederholungssperre für Ereignisse", threshold=True,

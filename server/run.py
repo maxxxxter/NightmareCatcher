@@ -8,12 +8,18 @@ Nutzung:
     python run.py                      # config.yaml optional (Standard: Port 8000)
     python run.py --no-browser         # ohne automatisches Browserfenster
     python run.py --no-tray            # ohne Tray-Symbol (z.B. als Dienst)
+    python run.py --browser            # Oberfläche im Browser statt im eigenen Fenster
+    python run.py --window             # nur intern: Fenster-Prozess (nc.desktop.window)
 
 Ausbaustufe (Konzept 2.1): Ab Werk bindet der Server nur an 127.0.0.1 (Stufe 1).
 Mit dem Schalter "Server-Modul" (Einstellung server_module_enabled) bindet er an
 server.host aus config.yaml (Standard 0.0.0.0) und nimmt Agenten an. Ein
 Umschalten bindet ohne Programmneustart neu. Die Oberfläche öffnet sich über
 /session/start mit einem einmaligen Start-Token (core.session).
+
+Eigenes Fenster (P15): "Dashboard öffnen" startet nach Einstellung ui_open_mode
+(Standard "window") einen zweiten Prozess derselben EXE mit --window (pywebview,
+WebView2). Fehlt das, öffnet sich der Browser. Ablauf: nc.desktop.launcher.
     NETDIAG_CONFIG=pfad.yaml python run.py
 """
 from __future__ import annotations
@@ -22,7 +28,6 @@ import os
 import sys
 import threading
 import time
-import webbrowser
 import logging
 
 import uvicorn
@@ -61,7 +66,17 @@ def _loopback_socket(host: str, port: int):
         return None
 
 
+def _window_background(theme: str) -> str:
+    """Hintergrund des Fensters bis zum ersten Zeichnen (kein weißes Aufblitzen)."""
+    return {"hell": "#eef1f5", "radler": "#080f18"}.get(theme or "", "#0b0f17")
+
+
 def main() -> None:
+    if "--window" in sys.argv:
+        # Fenster-Prozess (P15): kein Server, keine DB - nur die Web-Ansicht.
+        from nc.desktop import window
+        sys.exit(window.main())
+
     # Bei --noconsole-EXE-Builds gibt es kein stdout/stderr - Logausgaben
     # landen dann in einer Logdatei neben der EXE statt ins Leere zu laufen.
     if getattr(sys, "frozen", False) and (sys.stdout is None or sys.stderr is None):
@@ -84,9 +99,18 @@ def main() -> None:
     port = cfg.server.port
     url = f"http://127.0.0.1:{port}"     # die eigene Oberfläche läuft immer über Loopback
 
+    # Frisches Start-Token je Öffnen: nur die eigene Oberfläche bekommt die Sitzung.
+    from nc.desktop.launcher import MODE_BROWSER, UiLauncher
+    force_browser = "--browser" in sys.argv
+
+    def ui_mode() -> str:
+        return MODE_BROWSER if force_browser else store.get("ui_open_mode")
+
+    launcher = UiLauncher(lambda: session.launch_url(url), mode=ui_mode,
+                          background=_window_background(store.get("theme")))
+
     def open_ui() -> None:
-        # Frisches Start-Token je Öffnen: nur die eigene Oberfläche bekommt die Sitzung.
-        webbrowser.open(session.launch_url(url))
+        launcher.open()
 
     if "--no-browser" not in sys.argv:
         threading.Timer(1.5, open_ui).start()
@@ -147,6 +171,7 @@ def main() -> None:
 
     def on_quit(icon, item) -> None:
         state["quit"] = True
+        launcher.close()
         if state["server"] is not None:
             state["server"].should_exit = True
         icon.stop()
@@ -157,6 +182,7 @@ def main() -> None:
         server_thread.join()
         print("Server-Thread beendet - Tray-Symbol wird entfernt. "
               "Falls unerwartet: Läuft bereits eine andere Instanz auf dem Port?")
+        launcher.close()
         try:
             icon.stop()
         except Exception:

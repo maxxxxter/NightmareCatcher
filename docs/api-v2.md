@@ -253,6 +253,8 @@ Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert. Die v1-Aliase
 |---|---|---|---|---|
 | GET | `/api/v2/meta/capabilities` | offen (auch ohne Sitzung) | P11 | Stufe, Bindung, Funktionsumfang (5.9) |
 | GET | `/session/start?launch_token=…` | nur vom PC selbst | P11 | 303 auf `/`, setzt Cookie `nc_session` |
+| POST | `/api/v2/meta/setup` | Admin (lokal: Sitzung) | P15 | Zustand des Einrichtungsassistenten (5.10) |
+| POST | `/api/v2/meta/ui/open-browser` | nur vom PC selbst mit Sitzung | P15 | `{"success": true}`; 409 `no_desktop` ohne Desktop-Programm |
 
 ### Vertrags-Endpunkte der Pakete (`nc/api/_contract.py`, umgesetzt)
 
@@ -1034,6 +1036,31 @@ ist alles `full`, `hint`/`detail` sind dann `null`. Neue Funktionen nur in
 Python-Seite für andere Pakete: `capabilities.stage()`, `status(id)`,
 `is_available(id)`, `require(id)` (FastAPI-Abhängigkeit, 409
 `server_module_required`), `snapshot()`.
+
+### 5.10 Einrichtungsassistent und eigenes Fenster (P15)
+
+`GET /api/v2/meta/capabilities` (5.9) enthält zusätzlich:
+
+```json
+{
+  "features": {"agents": {"…": "…", "local_status": "unavailable"}},   // Status in Stufe 1, auch wenn Stufe 2 läuft
+  "setup": {"completed": false, "choice": null, "ts": null},          // choice: "local" | "server" | "skipped"
+  "ui": {"open_mode": "window", "desktop": true, "window_supported": true}
+}
+```
+
+- `setup.completed: false` → die Oberfläche zeigt den Assistenten (nur am PC selbst mit
+  Sitzung, `access.session`). Ohne gespeicherten Zustand gilt die Einrichtung als erledigt,
+  wenn das Server-Modul an ist (Bestands-DBs) oder eine UniFi-Adresse eingetragen ist.
+  Der Zustand (Schlüssel `ui_setup`) ist gerätebezogen: weder Export noch Import.
+- `POST /api/v2/meta/setup` `{"completed": true, "choice": "local"}` speichert; `{"completed": false}`
+  zeigt den Assistenten beim nächsten Öffnen wieder. Ungültige `choice` → 422.
+  Die Stufe selbst schaltet der Assistent über `PUT /api/v2/admin/settings`
+  (`server_module_enabled`, als letzten Schritt, weil der Server danach neu bindet).
+- `ui.open_mode` = Einstellung `ui_open_mode` (`window` | `browser`, Gruppe Allgemein).
+  `ui.desktop`: ein Desktop-Startadapter (Tray) läuft in diesem Prozess. `ui.window_supported`:
+  pywebview ist installiert (ob WebView2 vorhanden ist, zeigt erst das Fenster).
+- Start des Fensters und Protokoll: [desktop-fenster.md](desktop-fenster.md).
 
 ## 6. Modell-Index (`server/nc/api/models.py`)
 
