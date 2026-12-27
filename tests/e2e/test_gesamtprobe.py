@@ -22,6 +22,7 @@ ohne Node/Playwright werden sie übersprungen.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -101,9 +102,10 @@ def stack(tmp_path_factory):
         st.url = f"http://127.0.0.1:{port}"
         st.server = start_new_server(tmp, tmp / "nc.db", port, st.logs)
         procs.append(st.server)
-        st.api = Api(st.url)
+        st.api = Api(st.url, tmp / "nc.db")
 
         settings = {
+            "server_module_enabled": True,   # P11: Agenten nur mit Server-Modul (bindet neu, config: 127.0.0.1)
             "unifi_enabled": True, "unifi_controller_url": st.ctrl_srv.url, "unifi_username": uc.USERNAME,
             "unifi_password": uc.PASSWORD, "unifi_api_key": uc.API_KEY, "unifi_site": "default",
             "unifi_poll_interval_seconds": 10,
@@ -526,8 +528,10 @@ def test_30_screenshots(stack, stoerung):
         pytest.skip(f"Screenshot-Ordner nicht beschreibbar: {e}")
     inc_id = stack.api.json("/api/v2/overview")["diagnosis"]["incident_id"]
     script = Path(__file__).with_name("screenshots.cjs")
+    # Lokale Sitzung (P11) als Cookie für den Browser
+    env = dict(os.environ, NC_SESSION=stack.api.http.headers["X-NC-Session"])
     r = subprocess.run(["node", str(script), stack.url, str(out), str(inc_id or ""), uc.AGENT1_MAC],
-                       capture_output=True, text=True, timeout=180, cwd=str(ROOT))
+                       capture_output=True, text=True, timeout=180, cwd=str(ROOT), env=env)
     print(r.stdout[-4000:])
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
     assert "Konsolenfehler: 0" in r.stdout, r.stdout[-3000:]

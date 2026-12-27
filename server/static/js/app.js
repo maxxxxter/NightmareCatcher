@@ -113,7 +113,10 @@ poller.onStatus((meta) => {
   const errs = Object.values(meta.errors);
   const down = errs.find(e => e.status === 0);
   const auth = errs.find(e => e.unauthorized);
+  // P11: Code aus der Antwort (session_required / server_module_off) hat einen eigenen, klaren Text.
+  const access = errs.find(e => e.body && (e.body.code === 'session_required' || e.body.code === 'server_module_off'));
   if (down) showBanner('error', 'Server nicht erreichbar. Die Anzeige versucht es weiter.');
+  else if (access) showBanner('warning', access.message);
   else if (auth) showBanner('warning', 'Für diese Ansicht ist eine Anmeldung nötig.');
   else if (errs.some(e => e.status >= 500 && !e.notImplemented)) showBanner('error', 'Der Server meldet einen Fehler. Einzelne Werte fehlen.');
   else hideBanner();

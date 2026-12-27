@@ -1,7 +1,8 @@
 """Zugangsschutz.
 
 Admin-Bereich (Einstellungen, Export, Verbindungstests):
-- Vom Server-PC selbst (127.0.0.1/::1) immer erlaubt - aber nur, wenn die
+- Vom Server-PC selbst (127.0.0.1/::1) erlaubt, wenn die Anfrage das lokale
+  Sitzungs-Token trägt (core.session, Konzept 2.1 Regel 4) - und nur, wenn die
   Anfrage nicht über einen Reverse-Proxy kommt (Forwarded-/X-Forwarded-For-/
   X-Real-IP-Header). Sonst wäre über einen lokalen Proxy jeder "lokal".
   Zusätzlich muss der Host-Header localhost/127.0.0.1/[::1] sein (beliebiger
@@ -14,6 +15,7 @@ Admin-Bereich (Einstellungen, Export, Verbindungstests):
   nicht als Fehlversuch (Neuladen der Seite sperrt nicht).
 
 Agenten (POST /api/report, /api/v2/traceroute, /api/v2/agent/*):
+- Nur mit Server-Modul (core.capabilities, Funktion "agents"), sonst 409.
 - Ist in den Einstellungen ein agent_token gesetzt, müssen Agenten ihn als
   Header X-Agent-Token (oder Authorization: Bearer ...) mitschicken.
 - Ohne Token bleibt der Empfang offen (abwärtskompatibel zu v1.x-Agenten).
@@ -133,11 +135,23 @@ def reset_rate_limit() -> None:
         _failures.clear()
 
 
+def is_trusted_local(request: Request) -> bool:
+    """Vom PC selbst und mit gültigem Sitzungs-Token (eigene Oberfläche)."""
+    from nc.core import session
+    return is_local(request) and session.request_has_session(request)
+
+
 def require_admin(request: Request) -> None:
     """FastAPI-Abhängigkeit für alle geschützten Endpunkte."""
-    if is_local(request):
+    if is_trusted_local(request):
         return
     if not has_password():
+        if is_local(request):
+            raise HTTPException(
+                status_code=403,
+                detail="Keine gültige Sitzung. Bitte NightmareCatcher über das Tray-Symbol "
+                       "(„Dashboard öffnen“) oder das Startmenü neu öffnen.",
+            )
         raise HTTPException(
             status_code=403,
             detail="Einstellungen sind von anderen Geräten aus gesperrt, solange kein Admin-Passwort "
@@ -167,8 +181,12 @@ def _agent_token_from(request: Request) -> str:
 
 
 def require_agent(request: Request) -> None:
-    """FastAPI-Abhängigkeit für Agent-Endpunkte (nur wirksam, wenn agent_token gesetzt ist)."""
+    """FastAPI-Abhängigkeit für Agent-Endpunkte: nur mit Server-Modul; das Token wird
+    nur geprüft, wenn agent_token gesetzt ist."""
+    from nc.core import capabilities
     from nc.settings import store
+    if not capabilities.is_available("agents"):
+        raise capabilities.unavailable_error("agents")
     expected = store.get("agent_token") or ""
     if not expected:
         return

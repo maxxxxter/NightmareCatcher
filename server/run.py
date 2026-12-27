@@ -8,6 +8,12 @@ Nutzung:
     python run.py                      # config.yaml optional (Standard: Port 8000)
     python run.py --no-browser         # ohne automatisches Browserfenster
     python run.py --no-tray            # ohne Tray-Symbol (z.B. als Dienst)
+
+Ausbaustufe (Konzept 2.1): Ab Werk bindet der Server nur an 127.0.0.1 (Stufe 1).
+Mit dem Schalter "Server-Modul" (Einstellung server_module_enabled) bindet er an
+server.host aus config.yaml (Standard 0.0.0.0) und nimmt Agenten an. Ein
+Umschalten bindet ohne Programmneustart neu. Die Oberfläche öffnet sich über
+/session/start mit einem einmaligen Start-Token (core.session).
     NETDIAG_CONFIG=pfad.yaml python run.py
 """
 from __future__ import annotations
@@ -15,6 +21,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 import webbrowser
 import logging
 
@@ -22,6 +29,9 @@ import uvicorn
 
 import nc  # noqa: F401 - hängt common/ in sys.path ein
 from nc.core.config import load_config
+
+
+REBIND_CHECK_SECONDS = 2.0
 
 
 def main() -> None:
@@ -33,21 +43,58 @@ def main() -> None:
 
     cfg_path = os.environ.get("NETDIAG_CONFIG", "config.yaml")
     cfg = load_config(cfg_path)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-    url_host = "127.0.0.1" if cfg.server.host in ("0.0.0.0", "::") else cfg.server.host
-    url = f"http://{url_host}:{cfg.server.port}"
+    # DB vor dem Binden öffnen: die Ausbaustufe (Server-Modul an/aus) steht in den Einstellungen.
+    from nc import db
+    from nc.core import capabilities, session
+    from nc.settings import store
+    db.init(cfg.database.path)
+    store.seed_from_bootstrap(cfg)
+
+    from nc.app import create_app
+    app = create_app(cfg, init_db=False)
+    port = cfg.server.port
+    url = f"http://127.0.0.1:{port}"     # die eigene Oberfläche läuft immer über Loopback
+
+    def open_ui() -> None:
+        # Frisches Start-Token je Öffnen: nur die eigene Oberfläche bekommt die Sitzung.
+        webbrowser.open(session.launch_url(url))
 
     if "--no-browser" not in sys.argv:
-        threading.Timer(1.5, webbrowser.open, args=(url,)).start()
+        threading.Timer(1.5, open_ui).start()
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    from nc.app import create_app
-    app = create_app(cfg)
-    uv_config = uvicorn.Config(app, host=cfg.server.host, port=cfg.server.port)
-    # Erst nach uvicorn.Config (das richtet die Logger ein): ?token=... nicht im Klartext loggen.
-    from nc.core import logfilter
-    logfilter.install()
-    server = uvicorn.Server(uv_config)
+    state = {"server": None, "rebind": False, "quit": False}
+
+    def serve_forever() -> None:
+        """Bindet je nach Stufe an 127.0.0.1 oder die LAN-Adresse und bindet neu, wenn
+        sich der Schalter server_module_enabled ändert (ohne Programmneustart)."""
+        while not state["quit"]:
+            host = capabilities.desired_bind_host(cfg.server.host)
+            uv_config = uvicorn.Config(app, host=host, port=port)
+            # Erst nach uvicorn.Config (das richtet die Logger ein): Tokens nicht im Klartext loggen.
+            from nc.core import logfilter
+            logfilter.install()
+            server = uvicorn.Server(uv_config)
+            state["server"], state["rebind"] = server, False
+            capabilities.set_current_bind(host, port, cfg.server.host)
+            print(f"NightmareCatcher: {'Server-Modul an' if host != capabilities.LOOPBACK_BIND else 'nur dieser PC'}"
+                  f" - gebunden an {host}:{port}")
+            server.run()
+            capabilities.set_current_bind(None)
+            if not state["rebind"]:
+                break
+
+    def rebind_watch() -> None:
+        while not state["quit"]:
+            time.sleep(REBIND_CHECK_SECONDS)
+            server = state["server"]
+            if server is not None and server.started and capabilities.restart_required():
+                print("Server-Modul umgeschaltet - binde neu.")
+                state["rebind"] = True
+                server.should_exit = True
+
+    threading.Thread(target=rebind_watch, daemon=True).start()
 
     use_tray = "--no-tray" not in sys.argv
     if use_tray:
@@ -58,17 +105,19 @@ def main() -> None:
             use_tray = False
 
     if not use_tray:
-        server.run()
+        serve_forever()
         return
 
-    server_thread = threading.Thread(target=server.run, daemon=True)
+    server_thread = threading.Thread(target=serve_forever, daemon=True)
     server_thread.start()
 
     def on_open(icon, item) -> None:
-        webbrowser.open(url)
+        open_ui()
 
     def on_quit(icon, item) -> None:
-        server.should_exit = True
+        state["quit"] = True
+        if state["server"] is not None:
+            state["server"].should_exit = True
         icon.stop()
 
     def watchdog() -> None:
@@ -85,7 +134,7 @@ def main() -> None:
     icon = pystray.Icon(
         "NightmareCatcher",
         make_icon_image(),
-        f"NightmareCatcher Server ({url})",
+        f"NightmareCatcher ({url})",
         menu=pystray.Menu(
             pystray.MenuItem("Dashboard öffnen", on_open, default=True),
             pystray.MenuItem("Beenden", on_quit),

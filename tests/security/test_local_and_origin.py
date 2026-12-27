@@ -5,8 +5,8 @@ from fastapi.testclient import TestClient
 
 @pytest.mark.parametrize("host", ["localhost", "localhost:8000", "127.0.0.1", "127.0.0.1:1234", "[::1]",
                                   "[::1]:8000", "LOCALHOST:80"])
-def test_local_host_header_accepted(nc_app, host):
-    c = TestClient(nc_app, client=("127.0.0.1", 50000))
+def test_local_host_header_accepted(nc_app, host, session_header):
+    c = TestClient(nc_app, client=("127.0.0.1", 50000), headers=session_header)
     assert c.get("/api/v2/admin/settings", headers={"Host": host}).status_code == 200
 
 

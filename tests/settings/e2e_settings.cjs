@@ -5,14 +5,19 @@ const { chromium } = require('playwright');
 const assert = require('assert');
 
 const BASE = process.argv[2] || 'http://127.0.0.1:8765';
+const SESSION = process.argv[3] || '';   // lokales Sitzungs-Token (P11), von _serve.py
 
-async function json(url, opts) { const r = await fetch(BASE + url, opts); return { status: r.status, body: await r.json().catch(() => null) }; }
+async function json(url, opts = {}) {
+  const headers = { ...(opts.headers || {}), ...(SESSION ? { 'X-NC-Session': SESSION } : {}) };
+  const r = await fetch(BASE + url, { ...opts, headers }); return { status: r.status, body: await r.json().catch(() => null) }; }
 
 (async () => {
   const browser = await chromium.launch();
   const errors = [];
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    if (SESSION) await ctx.addCookies([{ name: 'nc_session', value: SESSION, url: BASE }]);
+    const page = await ctx.newPage();
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(`${BASE}/#/settings`);
     await page.waitForSelector('.pg-settings-section');
