@@ -94,6 +94,16 @@ jobs:
           if (-not $ok) { throw "Server-EXE hat nicht geantwortet (beendet: $($p.HasExited), Code: $($p.ExitCode))" }
           Write-Host "Server-EXE startet und antwortet."
 
+      - name: Server als Windows-Dienst (P16)
+        # Richtet die eben gestartete Server-EXE als echten Dienst ein (Umzug der Daten
+        # aus smoke-server), prüft Konto, Wiederanlauf, Start-Adresse für Tray/Fenster,
+        # Messung, Absturz-Neustart, Tray-Client und entfernt den Dienst wieder.
+        # Ein echter Windows-Neustart ohne Anmeldung ist hier nicht prüfbar.
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "smoke-server"
+          python tests/windows/service_smoke.py (Join-Path $dir "NightmareCatcher-Server.exe") $dir
+          if ($LASTEXITCODE -ne 0) { throw "Dienst-Rauchtest fehlgeschlagen" }
+
       - name: Agent-EXE starten
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "smoke-agent"

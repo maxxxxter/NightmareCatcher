@@ -1,0 +1,124 @@
+"""P16: Datenordner je Startart und Umzug bestehender Daten."""
+import sqlite3
+import sys
+from pathlib import Path
+
+import yaml
+
+from nc.launch import migrate, paths
+
+
+def test_service_uses_programdata():
+    env = {"ProgramData": r"C:\ProgramData"}
+    assert paths.data_dir(paths.MODE_SERVICE, env=env) == Path(r"C:\ProgramData") / "NightmareCatcher"
+
+
+def test_override_wins_for_both(tmp_path):
+    env = {"NC_DATA_DIR": str(tmp_path), "ProgramData": "x"}
+    assert paths.data_dir(paths.MODE_SERVICE, env=env) == tmp_path
+    assert paths.data_dir(paths.MODE_DESKTOP, env=env) == tmp_path
+
+
+def test_desktop_source_uses_cwd(tmp_path):
+    assert paths.data_dir(paths.MODE_DESKTOP, env={}, cwd=tmp_path) == tmp_path
+
+
+def test_desktop_exe_uses_exe_dir(tmp_path, monkeypatch):
+    # Autostart über den Run-Key startet oft in System32: die EXE nutzt ihren eigenen Ordner.
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "NightmareCatcher-Server.exe"))
+    assert paths.data_dir(paths.MODE_DESKTOP, env={}, cwd=Path("/somewhere/else")) == tmp_path.resolve()
+
+
+def _make_db(path: Path, marker: str, keep_open=False):
+    con = sqlite3.connect(str(path))
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("INSERT OR REPLACE INTO settings VALUES ('marker', ?)", (marker,))
+    con.commit()
+    if keep_open:
+        return con
+    con.close()
+    return None
+
+
+def _marker(path: Path):
+    con = sqlite3.connect(str(path))
+    try:
+        return con.execute("SELECT value FROM settings WHERE key='marker'").fetchone()[0]
+    finally:
+        con.close()
+
+
+def test_migrate_copies_db_and_config_and_retires_source(tmp_path):
+    src, dst = tmp_path / "desktop", tmp_path / "ProgramData" / "NightmareCatcher"
+    src.mkdir()
+    (src / "config.yaml").write_text(yaml.safe_dump({"server": {"port": 8123}}))
+    con = _make_db(src / "netdiag.db", "alt", keep_open=True)   # WAL mit offener Verbindung
+    try:
+        res = migrate.migrate_into(src, dst)
+    finally:
+        con.close()
+    assert res.copied_db and res.copied_config
+    assert _marker(dst / "netdiag.db") == "alt"
+    assert (dst / "config.yaml").read_text() == (src / "config.yaml").read_text()
+    assert not (src / "netdiag.db").exists()
+    assert (src / "netdiag.db.im-dienst").exists()
+    assert "Windows-Dienst" in (src / migrate.NOTE_NAME).read_text(encoding="utf-8")
+
+
+def test_migrate_follows_configured_db_path(tmp_path):
+    src, dst = tmp_path / "desktop", tmp_path / "data"
+    (src / "sub").mkdir(parents=True)
+    (src / "config.yaml").write_text(yaml.safe_dump({"database": {"path": "sub/meine.db"}}))
+    _make_db(src / "sub" / "meine.db", "rel")
+    res = migrate.migrate_into(src, dst)
+    assert res.copied_db and _marker(dst / "netdiag.db") == "rel"
+
+    other = tmp_path / "abs.db"
+    _make_db(other, "abs")
+    src2 = tmp_path / "desktop2"
+    src2.mkdir()
+    (src2 / "config.yaml").write_text(yaml.safe_dump({"database": {"path": str(other)}}))
+    res2 = migrate.migrate_into(src2, tmp_path / "data2")
+    assert res2.copied_db and _marker(tmp_path / "data2" / "netdiag.db") == "abs"
+
+
+def test_migrate_never_overwrites_existing_target(tmp_path):
+    src, dst = tmp_path / "desktop", tmp_path / "data"
+    src.mkdir()
+    dst.mkdir()
+    _make_db(src / "netdiag.db", "neu")
+    _make_db(dst / "netdiag.db", "dienst")
+    res = migrate.migrate_into(src, dst)
+    assert not res.copied_db
+    assert _marker(dst / "netdiag.db") == "dienst"
+    assert (src / "netdiag.db").exists()           # Quelle unangetastet
+
+
+def test_migrate_without_source(tmp_path):
+    res = migrate.migrate_into(None, tmp_path / "d")
+    assert not res.copied_db and res.notes
+    res = migrate.migrate_into(tmp_path / "leer", tmp_path / "d2")
+    assert not res.copied_db and "Keine Datenbank" in res.notes[0]
+
+
+def test_restore_and_undo(tmp_path):
+    src, dst = tmp_path / "desktop", tmp_path / "data"
+    src.mkdir()
+    _make_db(src / "netdiag.db", "alt")
+    migrate.migrate_into(src, dst)
+    _make_db(dst / "netdiag.db", "im-dienst-geändert")
+    back = migrate.restore(dst, src)
+    assert back == src / "netdiag.db"
+    assert _marker(src / "netdiag.db") == "im-dienst-geändert"
+    assert not (src / "netdiag.db.im-dienst").exists()
+    assert not (src / migrate.NOTE_NAME).exists()
+    assert (dst / "netdiag.db").exists()           # Kopie bleibt als Sicherung
+
+    src3 = tmp_path / "d3"
+    src3.mkdir()
+    _make_db(src3 / "netdiag.db", "x")
+    migrate.migrate_into(src3, tmp_path / "t3")
+    migrate.undo_retire(src3 / "netdiag.db")
+    assert _marker(src3 / "netdiag.db") == "x" and not (src3 / migrate.NOTE_NAME).exists()
