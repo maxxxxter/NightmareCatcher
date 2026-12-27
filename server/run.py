@@ -34,6 +34,28 @@ from nc.core.config import load_config
 REBIND_CHECK_SECONDS = 2.0
 
 
+def _loopback_socket(host: str, port: int):
+    """Zusätzlicher Socket auf 127.0.0.1, wenn die Bindung ihn nicht schon abdeckt.
+
+    Die Oberfläche öffnet sich immer über http://127.0.0.1 (nur dort gilt die lokale
+    Sitzung). Bindet das Server-Modul an eine konkrete LAN-Adresse oder an ::1/::,
+    fehlt sonst der Loopback-Zugang. Bei ``::`` mit Dual-Stack ist 127.0.0.1 schon
+    abgedeckt; das Binden schlägt dann fehl und wird übergangen.
+    """
+    import socket
+    if host in ("0.0.0.0", "127.0.0.1", "localhost"):
+        return None
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", port))
+        sock.listen(2048)
+        sock.set_inheritable(True)
+        return sock
+    except OSError:
+        sock.close()
+        return None
+
+
 def main() -> None:
     # Bei --noconsole-EXE-Builds gibt es kein stdout/stderr - Logausgaben
     # landen dann in einer Logdatei neben der EXE statt ins Leere zu laufen.
@@ -77,10 +99,14 @@ def main() -> None:
             logfilter.install()
             server = uvicorn.Server(uv_config)
             state["server"], state["rebind"] = server, False
+            sockets = [uv_config.bind_socket()]
+            extra = _loopback_socket(host, port)   # eigene Oberfläche bleibt über 127.0.0.1 erreichbar
+            if extra is not None:
+                sockets.append(extra)
             capabilities.set_current_bind(host, port, cfg.server.host)
             print(f"NightmareCatcher: {'Server-Modul an' if host != capabilities.LOOPBACK_BIND else 'nur dieser PC'}"
-                  f" - gebunden an {host}:{port}")
-            server.run()
+                  f" - gebunden an {host}:{port}{' und 127.0.0.1' if extra is not None else ''}")
+            server.run(sockets=sockets)
             capabilities.set_current_bind(None)
             if not state["rebind"]:
                 break

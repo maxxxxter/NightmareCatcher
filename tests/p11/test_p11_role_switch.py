@@ -316,3 +316,15 @@ def test_switch_via_settings_changes_stage(clients):
     schema = local.get("/api/v2/admin/settings/schema").json()
     spec = next(s for s in schema["settings"] if s["key"] == "server_module_enabled")
     assert spec["group"] == "server" and spec["default"] is False and schema["groups"]["server"] == "Server-Modul"
+
+
+def test_session_expires_server_side(nc_db, monkeypatch):
+    """Codex-Review: Ablauf nach 90 Tagen gilt auch für Header/nachgebaute Cookies."""
+    from nc.core import session
+    secret = session.issue_session()
+    assert session.is_valid(secret)
+    real = time.time
+    monkeypatch.setattr(session.time, "time", lambda: real() + session.COOKIE_MAX_AGE + 1)
+    assert not session.is_valid(secret)
+    fresh = session.issue_session()                 # abgelaufene fallen beim Anlegen heraus
+    assert session.is_valid(fresh) and not session.is_valid(secret)

@@ -19,7 +19,8 @@ Ablauf:
 
 Sitzungs-Geheimnisse liegen nur als SHA-256-Hash in der DB (Schlüssel außerhalb
 des Einstellungs-Schemas, also kein Export/Import). Es werden höchstens
-``MAX_SESSIONS`` gemerkt; das älteste fällt heraus. Lesezeichen funktionieren
+``MAX_SESSIONS`` gemerkt; das älteste fällt heraus. Nach 90 Tagen verfällt eine
+Sitzung auch serverseitig (nicht nur das Cookie im Browser). Lesezeichen funktionieren
 also auch nach einem Neustart, solange das Cookie gilt.
 """
 from __future__ import annotations
@@ -84,8 +85,11 @@ def reset() -> None:
 # --- Sitzungs-Geheimnis (Cookie/Header) ----------------------------------------
 
 def _stored() -> list[dict]:
+    """Gespeicherte, noch nicht abgelaufene Sitzungen (Ablauf serverseitig wie das Cookie)."""
     value = repo_settings.get(SETTING_KEY) or []
-    return [e for e in value if isinstance(e, dict) and isinstance(e.get("h"), str)]
+    oldest = time.time() - COOKIE_MAX_AGE
+    return [e for e in value if isinstance(e, dict) and isinstance(e.get("h"), str)
+            and isinstance(e.get("ts"), (int, float)) and e["ts"] >= oldest]
 
 
 def issue_session() -> str:

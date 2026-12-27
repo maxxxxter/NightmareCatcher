@@ -67,6 +67,42 @@ def _session_header(db_path):
 LAN_IP = _lan_ip()
 
 
+def _start(tmp_path, host, port, db_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(yaml.safe_dump({"server": {"host": host, "port": port}, "database": {"path": str(db_path)}}))
+    env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+    env.update(NETDIAG_CONFIG=str(cfg), NC_NO_LOOPS="1", PYTHONUNBUFFERED="1")
+    log = open(tmp_path / "server.log", "wb")
+    proc = subprocess.Popen([sys.executable, str(ROOT / "server" / "run.py"), "--no-browser", "--no-tray"],
+                            cwd=tmp_path, env=env, stdout=log, stderr=subprocess.STDOUT)
+    return proc, log
+
+
+@pytest.mark.skipif(LAN_IP is None, reason="keine Nicht-Loopback-Adresse verfügbar")
+def test_specific_lan_host_keeps_loopback(tmp_path):
+    """Codex-Review: server.host = konkrete LAN-Adresse -> Oberfläche über 127.0.0.1 bleibt erreichbar."""
+    port = _free_port()
+    db_path = tmp_path / "nc.db"
+    # Bestands-DB vortäuschen ist aufwendig; stattdessen Stufe 2 über die API einschalten
+    proc, log = _start(tmp_path, LAN_IP, port, db_path)
+    try:
+        assert _wait(lambda: _reachable("127.0.0.1", port)), (tmp_path / "server.log").read_text()
+        headers = _session_header(db_path)
+        r = httpx.put(f"http://127.0.0.1:{port}/api/v2/admin/settings", json={"server_module_enabled": True},
+                      headers=headers, trust_env=False)
+        assert r.status_code == 200, r.text
+        assert _wait(lambda: _reachable(LAN_IP, port)), (tmp_path / "server.log").read_text()
+        time.sleep(0.5)
+        assert _reachable("127.0.0.1", port), (tmp_path / "server.log").read_text()
+        caps = httpx.get(f"http://127.0.0.1:{port}/api/v2/meta/capabilities", trust_env=False).json()
+        assert caps["stage"] == "server" and caps["bind"]["host"] == LAN_IP and caps["restart_required"] is False
+        assert proc.poll() is None
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+        log.close()
+
+
 @pytest.mark.skipif(LAN_IP is None, reason="keine Nicht-Loopback-Adresse verfügbar")
 def test_run_binds_loopback_then_rebinds_to_lan(tmp_path):
     port = _free_port()
