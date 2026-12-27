@@ -45,4 +45,5 @@ export const admin = {
   get,
   put: async (url, body = {}) => (DEMO ? demoWrite('PUT', url, body) : api.put(url, body, { timeout: 20000 })),
   post: async (url, body = {}) => (DEMO ? demoWrite('POST', url, body) : api.post(url, body, { timeout: 45000 })),
+  del: async (url) => (DEMO ? demoWrite('DELETE', url) : api.del(url, { timeout: 20000 })),
 };

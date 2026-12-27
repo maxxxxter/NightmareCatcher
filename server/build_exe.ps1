@@ -6,6 +6,12 @@
 #
 # --windowed: kein Konsolenfenster - der Server lebt im Tray-Symbol,
 # Logausgaben landen in nightmarecatcher-server.log neben der EXE.
+# Dieselbe EXE läuft auch als Windows-Dienst (`service install`, P16; braucht pywin32
+# aus requirements.txt). Im Dienst liegen Daten und Log unter %ProgramData%\NightmareCatcher.
+#
+# Eigenes Fenster (P15): pywebview (+ pythonnet) kommt aus requirements.txt mit in die EXE.
+# Dieselbe EXE startet mit --window den Fenster-Prozess (siehe nc/desktop/launcher.py).
+# Die Hooks für webview und clr liefert pyinstaller-hooks-contrib.
 param(
     [string]$Python = ""
 )
@@ -30,6 +36,15 @@ if ($LASTEXITCODE -ne 0) { throw "pip install pyinstaller fehlgeschlagen" }
     --collect-submodules ncommon `
     --collect-submodules uvicorn `
     --collect-submodules pystray `
+    --hidden-import win32timezone `
+    --hidden-import servicemanager `
+    --hidden-import win32serviceutil `
+    --hidden-import win32service `
+    --hidden-import win32event `
+    --hidden-import webview `
+    --hidden-import webview.platforms.winforms `
+    --hidden-import clr `
+    --collect-submodules zeroconf `
     run.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller (Server) fehlgeschlagen" }
 Write-Host "Fertig: dist\NightmareCatcher-Server.exe"

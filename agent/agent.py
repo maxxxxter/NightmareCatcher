@@ -14,6 +14,10 @@ Server. Neu in 2.0:
   Report; bei langen Meldeintervallen fragt er zusätzlich alle 5 s
   ``GET /api/v2/agent/commands`` ab.
 - **Agent-Token:** ist eines eingestellt, geht es als ``X-Agent-Token`` mit.
+- **Kopplung (2.1, P13):** Ein per Code gekoppelter Agent (``pairing.py``) hat
+  ein eigenes Token und wertet nicht nach eigenen Regeln aus: Takt, Pings,
+  Ziele und Schwellen kommen vom Server und werden alle
+  ``CONFIG_REFRESH_SECONDS`` neu geholt (``GET /api/v2/agent/config``).
 
 Alle Ziele werden gleichzeitig gemessen, damit jedes Ziel lückenlos beobachtet
 wird. Ist der Server nicht erreichbar, werden Reports und Traceroutes
@@ -66,6 +70,9 @@ MARK_V1_PATH = "/api/mark"
 
 # Zusatzabfrage der Aufträge bei langen Meldeintervallen (gilt für den Messkern).
 COMMAND_POLL_SECONDS = measure_core.COMMAND_POLL_SECONDS
+
+# Gekoppelte Agenten holen die Vorgaben des Servers so oft neu.
+CONFIG_REFRESH_SECONDS = 300
 
 # Antwort des Servers, wenn er diesen PC schon selbst misst (gleiche Geräte-ID).
 STATUS_DUPLICATE = "duplicate"
@@ -150,7 +157,8 @@ class AgentCore(MeasureCore):
                  mac_fn: Callable[[], Optional[str]] = local_mac,
                  trace_workers: int = 2,
                  wlan_problem_fn: Optional[Callable[[], Optional[str]]] = None,
-                 device_id: Optional[str] = None) -> None:
+                 device_id: Optional[str] = None,
+                 on_config: Optional[Callable[[dict], None]] = None) -> None:
         # get_wlan_info aus diesem Modul (beim Erzeugen nachgeschlagen, damit Tests/Proben es ersetzen können)
         super().__init__(cfg, targets, log=log, on_status=on_status, trace_fn=trace_fn,
                          wlan_fn=wlan_fn or get_wlan_info,
@@ -164,8 +172,11 @@ class AgentCore(MeasureCore):
         self._poll_supported = True
         self._auth_logged = False
         self._duplicate_logged = False
+        self.paired = bool(self.a.get("paired"))
+        self.on_config = on_config
+        self._config_checked = time.time() if self.paired else 0.0
         self.status.update({
-            "server_url": self.url, "token_set": bool(self.headers),
+            "server_url": self.url, "token_set": bool(self.headers), "paired": self.paired,
             "server": "unknown",          # unknown | ok | offline | auth | duplicate
             "server_detail": "",
             "server_since": None,
@@ -227,10 +238,14 @@ class AgentCore(MeasureCore):
             resp = _post(self.client, self.url, path, payload, self.headers, self.log)
         except AuthError as e:
             if not self._auth_logged:
-                self.log(f"[{now_str}] Server lehnt das Agent-Token ab ({e}). Bitte in den Einstellungen "
-                         "das Token aus den Server-Einstellungen eintragen. Meldungen werden zwischengespeichert.")
+                hint = ("Der Agent wurde am Server wohl entfernt: bitte neu koppeln (Einstellungen → Mit Server "
+                        "koppeln)." if self.paired else
+                        "Bitte mit dem Server koppeln oder in den Einstellungen das Token aus den "
+                        "Server-Einstellungen eintragen.")
+                self.log(f"[{now_str}] Server lehnt das Agent-Token ab ({e}). {hint} "
+                         "Meldungen werden zwischengespeichert.")
                 self._auth_logged = True
-            self._server_state("auth", "Agent-Token fehlt oder ist falsch")
+            self._server_state("auth", "Neu koppeln nötig" if self.paired else "Agent-Token fehlt oder ist falsch")
             if self.outbox is not None:
                 self.outbox.put(payload, path)
                 self._set_status(outbox=self.outbox.count())
@@ -295,6 +310,52 @@ class AgentCore(MeasureCore):
             self.log(f"[{now_str}] Nachliefern unterbrochen: {e}")
         self._set_status(outbox=self.outbox.count())
         return resp
+
+    # ---------------------------------------------------- Vorgaben des Servers
+
+    def cycle(self) -> Optional[dict]:
+        self.maybe_refresh_config()
+        return super().cycle()
+
+    def maybe_refresh_config(self, now: Optional[float] = None) -> bool:
+        """Gekoppelt: alle CONFIG_REFRESH_SECONDS die Vorgaben holen und übernehmen."""
+        if not self.paired:
+            return False
+        now = time.time() if now is None else now
+        if now - self._config_checked < CONFIG_REFRESH_SECONDS:
+            return False
+        self._config_checked = now
+        import pairing
+        token = self.headers.get("X-Agent-Token", "")
+        cfg = pairing.fetch_config(self.client, self.url, token) if token else None
+        return self.apply_server_config(cfg) if cfg else False
+
+    def apply_server_config(self, sc: dict) -> bool:
+        """Übernimmt Vorgaben (Schlüssel wie GET /api/v2/agent/config) in den laufenden
+        Messkern. True, wenn sich etwas geändert hat."""
+        before = (dict(self.a), dict(self.cfg["targets"]), dict(self.cfg["anomaly"]))
+        a, t, an = self.a, self.cfg["targets"], self.cfg["anomaly"]
+        for key in ("report_interval_seconds", "ping_count"):
+            if key in sc:
+                a[key] = int(sc[key])
+        if sc.get("gateway"):
+            t["gateway"] = sc["gateway"]
+        if isinstance(sc.get("internet"), list) and sc["internet"]:
+            t["internet"] = list(sc["internet"])
+        for key in ("loss_percent_trigger", "jitter_ms_trigger", "traceroute_on_anomaly"):
+            if key in sc:
+                an[key] = sc[key]
+        if (dict(a), dict(t), dict(an)) == before:
+            return False
+        self.targets = build_targets(self.cfg)
+        self.log(f"[{self._now()}] Neue Vorgaben vom Server übernommen (Takt {a['report_interval_seconds']} s, "
+                 f"Ziele: {', '.join(label for label, _ in self.targets)})")
+        if self.on_config:
+            try:
+                self.on_config(dict(sc))
+            except Exception:  # noqa: BLE001
+                pass
+        return True
 
     # --------------------------------------------------------------- Aufträge
 
@@ -366,7 +427,12 @@ def main() -> None:
 
     outbox = Outbox(OUTBOX_PATH)
     with httpx.Client(timeout=10.0) as client:
-        core = AgentCore(cfg, targets, client, outbox=outbox, device_id=device_id_mod.device_id())
+        on_config = None
+        if len(sys.argv) < 2:
+            import agent_settings
+            on_config = agent_settings.update_server_config
+        core = AgentCore(cfg, targets, client, outbox=outbox, device_id=device_id_mod.device_id(),
+                         on_config=on_config)
         try:
             core.run()
         except KeyboardInterrupt:

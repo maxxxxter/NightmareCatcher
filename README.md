@@ -80,6 +80,12 @@ Fertige Programme liegen am GitHub-Release, Python ist dafür nicht nötig.
 
 Beide EXEs legen ihre Daten im Startordner ab (`netdiag.db` bzw. `agent.db`).
 
+**Dauerbetrieb ohne Anmeldung:** Im Tray-Menü des Servers „Als Dauerdienst
+einrichten …“ wählen (oder als Administrator `NightmareCatcher-Server.exe service
+install`). Dann läuft der Server als Windows-Dienst, startet mit Windows, auch ohne
+Anmeldung, und die Daten liegen unter `%ProgramData%\NightmareCatcher`. Details:
+[docs/dienst.md](docs/dienst.md).
+
 ## Einrichtung aus dem Quellcode
 
 Server (auf einem dauerhaft laufenden PC, Python 3.11 oder neuer):

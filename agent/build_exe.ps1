@@ -30,6 +30,7 @@ if ($LASTEXITCODE -ne 0) { throw "pip install pyinstaller fehlgeschlagen" }
     --paths ..\common `
     --collect-submodules ncommon `
     --collect-submodules pystray `
+    --collect-submodules zeroconf `
     agent_gui.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller (Agent) fehlgeschlagen" }
 Write-Host "Fertig: dist\NightmareCatcher-Agent.exe"

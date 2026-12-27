@@ -39,6 +39,8 @@ def nc_db(tmp_path, monkeypatch):
     capabilities.set_current_bind(None)
     events.reset()
     state.reset()
+    from nc.core import runtime
+    runtime.reset()                # Startart (P16): Desktop ohne Datenordner
     auth.reset_rate_limit()
     from nc.collectors import reset_all
     reset_all()                    # Zustand der UniFi-Collectors (P2)
