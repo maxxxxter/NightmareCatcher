@@ -11,9 +11,9 @@
   („Volle Funktion mit Server-Modul“ statt gesperrter Knöpfe).
 - **Rollenwechsel ohne Datenverlust** (Einstellungen → Server-Modul → Rollenwechsel):
   Wird ein anderer PC Heimnetz-Server, lädt der bisherige PC seine Historie einmalig
-  dorthin hoch (wiederaufnehmbar, ohne Doppelte) und meldet danach als Agent. Seine
-  eigene UniFi-Abfrage, Messung, Diagnose und Benachrichtigungen ruhen dann, damit
-  nur der Server UniFi abfragt. Die Daten bleiben zusätzlich auf dem alten PC.
+  dorthin hoch (wiederaufnehmbar, ohne Doppelte) und meldet danach als Agent: Seine
+  Messung läuft weiter und geht an den Server. Eigene UniFi-Abfrage, Diagnose und
+  Benachrichtigungen ruhen, damit nur der Server UniFi abfragt. Die Daten bleiben zusätzlich auf dem alten PC.
   Details: [docs/rollenwechsel.md](docs/rollenwechsel.md).
 
 ### Sicherheit

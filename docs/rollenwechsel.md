@@ -26,14 +26,19 @@ Server-Modul an, gilt immer `standalone`, auch wenn noch `agent` gespeichert ist
 
 ## Regel 1: ein UniFi-Abfrager
 
-Als `agent` ruhen alle Hintergrund-Loops außer `prune`, `update_check` und
-`history_upload`: UniFi-Abfrage, eigene Messung, Dauerping, Diagnose,
+Als `agent` ruhen alle Hintergrund-Loops außer `prune`, `update_check`,
+`history_upload` und `local_measure`: UniFi-Abfrage, Dauerping, Diagnose,
 Benachrichtigungen, Mail-Berichte, MQTT und Speed-Monitor-Brücke. Durchgesetzt
 zentral in der Loop-Aufsicht (`core/registry.py`, `set_loop_gate`), die Pakete
 selbst wissen nichts davon. Ein ruhender Loop zählt nicht als Absturz und steht in
 `GET /api/v2/admin/loops` mit `"paused": true`.
 
-Die eigene Messung dieses PCs übernimmt dann der Agent (P13: gekoppelt, schlank).
+Die Messung an diesem PC (`local_measure`) läuft weiter, meldet aber per HTTP an
+den Server (`POST /api/report` mit Agent-Token und der festen Geräte-ID, Aufträge
+über `/api/v2/agent/commands`), nicht mehr in die eigene Datenbank. Ist der Server
+kurz weg, hält sie bis zu 500 Meldungen im Speicher und liefert sie nach. Ein
+Messkern aus der Zeit vor dem Wechsel schreibt nichts mehr; der Stand fürs
+Hochladen wartet, bis er ersetzt ist (nächster Durchlauf).
 Der eigenständige Speed-Monitor fragt UniFi weiter selbst ab (WAN), die Regel gilt
 nur unter den NightmareCatcher-Instanzen.
 
@@ -59,7 +64,7 @@ stoppen bis „Erneut hochladen“.
 |---|---|---|
 | Bestand | `unifi_devices`, `device_floor_map`, `clients`, `topology_links` | fehlende kommen dazu, vorhandene behält der Server (Clients: frühestes erstes / spätestes letztes Sehen, „bekannt“ bleibt) |
 | Messreihen | `events`, `incidents` (+ Verknüpfungen), `measurements`, `traceroutes` | außer der Server hat genau diesen Eintrag schon (Zeitpunkt + Gerät + Ziel bzw. Text) |
-| Zeitreihen aus UniFi/Dauerping | `client_samples`, `wan_context`, `ping_history`, `lan_throughput`, `lan_throughput_5m` | nur die Zeit **vor** dem ersten eigenen Wert des Servers (Grenze beim ersten Stapel festgelegt), gleiche Zeile nie doppelt |
+| Zeitreihen aus UniFi/Dauerping | `client_samples`, `wan_context`, `ping_history`, `lan_throughput`, `lan_throughput_5m` | nur die Zeit **vor** dem ersten eigenen Wert des Servers und nicht in einem Zeitraum, den schon ein anderer Quell-PC gefüllt hat; gleiche Zeile nie doppelt. Die Grenze gilt je Tabelle für alle Quell-PCs (`history_gapfill_bounds`), ermittelt vor dem ersten Import (ohne übernommene Zeilen); hatte der Server noch nichts, wird sie beim ersten Abschluss fest. Eigene WLAN-Werte eines PCs (`client_samples` mit Quelle `agent`) nur per Schlüssel entdoppelt |
 
 Nicht hochgeladen: Einstellungen (Zugangsdaten, gehören zum PC), Agent-Aufträge,
 Benachrichtigungs-Protokoll, alte Speedtest-Tabelle.

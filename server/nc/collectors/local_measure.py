@@ -7,6 +7,12 @@ ohne HTTP: Reports und Traceroutes gehen direkt in die eigene Datenbank
 Läuft in Stufe 1 (lokal) und Stufe 2 (Server-Modul): Wird ein messender PC zum
 Server, misst er weiter.
 
+Rolle ``agent`` (P14, ein anderer PC ist Heimnetz-Server): der Messkern misst
+weiter, meldet aber per HTTP an den Server (:class:`UpstreamMeasureCore`, gleiche
+Geräte-ID, Agent-Token aus dem Rollenwechsel) statt in die eigene Datenbank.
+Ein kurzer Ausfall des Servers wird im Speicher überbrückt (höchstens
+``UPSTREAM_BUFFER`` Meldungen).
+
 Der PC erscheint wie ein Agent unter seinem Gerätenamen (Einstellung
 ``local_device_name``, leer = Computername). Feste Geräte-ID siehe
 ``ncommon.measure.device_id``: Meldet ein separater Agent auf demselben PC,
@@ -34,6 +40,7 @@ from ncommon.measure.core import MeasureCore
 
 from nc.api.ingest import store_report, store_traceroute
 from nc.api.models import ReportIn, TracerouteIn
+from nc.core import role
 from nc.core.registry import register_loop
 from nc.db import repo_agent_commands
 from nc.settings import store as settings
@@ -118,6 +125,8 @@ class LocalMeasureCore(MeasureCore):
     def submit_report(self, payload: dict) -> Optional[list[dict]]:
         if self.stop_event.is_set():
             return None  # nach dem Stopp nichts mehr speichern
+        if role.is_agent():
+            return None  # gerade zum Agenten gewechselt: ab jetzt meldet der Server-Weg
         try:
             store_report(ReportIn.model_validate(payload), pick_commands=False)
         except Exception as e:  # noqa: BLE001 - DB gesperrt o. Ä.: Durchlauf gilt als nicht abgeliefert
@@ -131,6 +140,8 @@ class LocalMeasureCore(MeasureCore):
         return self._pick()
 
     def submit_traceroute(self, payload: dict) -> tuple[bool, Optional[int]]:
+        if role.is_agent():
+            return False, None  # nach dem Wechsel zum Agenten nichts mehr in die eigene Datenbank
         cid = payload.get("command_id")
         owner = self._cmd_owner.get(cid) if cid is not None else None
         try:
@@ -153,12 +164,151 @@ class LocalMeasureCore(MeasureCore):
         return [] if self.stop_event.is_set() else self._pick()
 
 
+UPSTREAM_BUFFER = 500       # so viele Meldungen überbrückt der Agent-Weg im Speicher
+UPSTREAM_TIMEOUT_S = 10.0
+REPORT_PATH = "/api/report"
+TRACEROUTE_PATH = "/api/v2/traceroute"
+COMMANDS_PATH = "/api/v2/agent/commands"
+
+
+class UpstreamMeasureCore(MeasureCore):
+    """Messkern in der Rolle ``agent``: meldet an den Heimnetz-Server wie ein Agent.
+
+    Die eigene Datenbank bleibt unberührt (die Historie wurde beim Wechsel einmal
+    hochgeladen). Ist der Server kurz nicht erreichbar, bleiben Meldungen im
+    Speicher und gehen mit der nächsten erfolgreichen Meldung nach; lehnt der
+    Server eine Meldung inhaltlich ab (4xx außer Token/429), wird sie verworfen."""
+
+    delivered_word = "übertragen"
+
+    def __init__(self, *args, upstream: dict, client=None, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        import httpx
+        self.url = str(upstream["url"]).rstrip("/")
+        self.headers = {"X-Agent-Token": str(upstream.get("agent_token") or "")}
+        self.client = client or httpx.Client(timeout=UPSTREAM_TIMEOUT_S)
+        self._own_client = client is None
+        self._pending: collections.deque = collections.deque(maxlen=UPSTREAM_BUFFER)
+        self._send_lock = threading.Lock()
+        self._problem_logged = False
+        # Für owns_device: dieser Kern speichert nichts im eigenen Server.
+        self.last_store_ok = False
+        self.last_stored_ts: Optional[float] = None
+        self.covered_since: Optional[float] = None
+        self.server_state = "unknown"
+
+    # Übertragung ---------------------------------------------------------------
+
+    def _post(self, path: str, payload: dict):
+        """None = verworfen (inhaltlich abgelehnt); Exception = später erneut versuchen."""
+        resp = self.client.post(f"{self.url}{path}", json=payload, headers=self.headers)
+        if resp.status_code in (401, 403, 429) or resp.status_code >= 500:
+            raise RuntimeError(f"HTTP {resp.status_code}")
+        if resp.status_code >= 400:
+            self.log(f"[{self._now()}] Server lehnt Meldung an {path} ab (HTTP {resp.status_code}) - verworfen")
+            return None
+        return resp
+
+    @staticmethod
+    def _json(resp) -> dict:
+        try:
+            data = resp.json() if resp is not None else {}
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _commands(self, resp) -> list[dict]:
+        cmds = self._json(resp).get("commands")
+        return [c for c in cmds if isinstance(c, dict)] if isinstance(cmds, list) else []
+
+    def _fail(self, e: Exception, payload: Optional[dict] = None) -> None:
+        if payload is not None:
+            self._pending.append(payload)
+        self.server_state = "offline"
+        if not self._problem_logged:
+            self.log(f"[{self._now()}] Heimnetz-Server nicht erreichbar oder Token abgelehnt ({e}) - "
+                     f"Meldungen werden im Speicher gehalten (höchstens {UPSTREAM_BUFFER})")
+            self._problem_logged = True
+
+    def _flush(self) -> None:
+        sent = 0
+        while self._pending and not self.stop_event.is_set():
+            payload = self._pending[0]
+            try:
+                resp = self._post(REPORT_PATH, payload)
+            except Exception:  # noqa: BLE001 - beim nächsten Mal weiter
+                return
+            self._pending.popleft()
+            sent += 1
+            self._queue_commands(self._commands(resp))
+        if sent:
+            self.log(f"[{self._now()}] {sent} zwischengespeicherte Meldung(en) an den Server nachgeliefert")
+
+    def submit_report(self, payload: dict) -> Optional[list[dict]]:
+        if self.stop_event.is_set():
+            return None
+        with self._send_lock:
+            try:
+                resp = self._post(REPORT_PATH, payload)
+            except Exception as e:  # noqa: BLE001
+                self._fail(e, payload)
+                return None
+            if self._problem_logged:
+                self.log(f"[{self._now()}] Heimnetz-Server wieder erreichbar")
+            self._problem_logged = False
+            self.server_state = "ok"
+            self._flush()
+        return self._commands(resp) if resp is not None else []
+
+    def submit_traceroute(self, payload: dict) -> tuple[bool, Optional[int]]:
+        try:
+            resp = self._post(TRACEROUTE_PATH, payload)
+        except Exception as e:  # noqa: BLE001 - Traceroutes sind nur kurz von Wert: nicht puffern
+            self._fail(e)
+            return False, None
+        if resp is None:
+            return False, None
+        tr_id = self._json(resp).get("id")
+        return True, tr_id if isinstance(tr_id, int) and not isinstance(tr_id, bool) else None
+
+    def post_result(self, command_id: int, result: dict) -> bool:
+        try:
+            resp = self.client.post(f"{self.url}{COMMANDS_PATH}/{int(command_id)}/result",
+                                    json={"device_name": self.a["device_name"], "result": result},
+                                    headers=self.headers)
+            return resp.status_code < 400
+        except Exception:  # noqa: BLE001
+            return False
+
+    def can_poll(self) -> bool:
+        return self.server_state == "ok"
+
+    def fetch_commands(self) -> list[dict]:
+        if self.stop_event.is_set():
+            return []
+        try:
+            resp = self.client.get(f"{self.url}{COMMANDS_PATH}", params={"device": self.a["device_name"]},
+                                   headers=self.headers)
+        except Exception:  # noqa: BLE001
+            return []
+        return self._commands(resp) if resp.status_code < 400 else []
+
+    def close(self, *args, **kwargs) -> bool:
+        ok = super().close(*args, **kwargs)
+        if self._own_client:
+            try:
+                self.client.close()
+            except Exception:  # noqa: BLE001
+                pass
+        return ok
+
+
 # ----------------------------------------------------------------- Zustand
 
 ALIAS_TTL_S = 600   # Name eines separaten Agenten gilt so lange nach seinem letzten Report
 
 _lock = threading.Lock()
-_core: Optional[LocalMeasureCore] = None
+_core: Optional[MeasureCore] = None   # LocalMeasureCore oder (Rolle agent) UpstreamMeasureCore
 _started_ts: Optional[float] = None
 _aliases: dict[str, float] = {}
 _log_lines: collections.deque = collections.deque(maxlen=LOG_LINES)
@@ -169,7 +319,7 @@ def _log(line: str) -> None:
     log.info("%s", line)
 
 
-def current() -> Optional[LocalMeasureCore]:
+def current() -> Optional[MeasureCore]:
     return _core
 
 
@@ -199,7 +349,7 @@ def owns_device(device_id: Optional[str], ts: Optional[float] = None) -> bool:
     vor dem ersten eigenen Durchlauf (z. B. nachgelieferte Meldungen aus einem
     Server-Ausfall) gelten nie als doppelt."""
     core = _core
-    if core is None or not device_id or device_id != core.device_id:
+    if not isinstance(core, LocalMeasureCore) or not device_id or device_id != core.device_id:
         return False
     try:
         if not settings.get("local_measure_enabled"):
@@ -244,9 +394,19 @@ def status() -> dict:
     }
 
 
-def _make_core(cfg: dict) -> LocalMeasureCore:
+def with_role(cfg: dict) -> dict:
+    """Rolle ``agent``: Server-Adresse und Token in die Konfiguration, damit ein
+    Rollenwechsel den Messkern mit dem passenden Übertragungsweg neu startet."""
+    up = role.upstream() if role.is_agent() else None
+    return {**cfg, "upstream": up} if up else cfg
+
+
+def _make_core(cfg: dict) -> MeasureCore:
     from ncommon.measure import probe
     targets = probe.build_targets(cfg)
+    if cfg.get("upstream"):
+        return UpstreamMeasureCore(cfg, targets, log=_log, device_id=device_id_mod.device_id(),
+                                   upstream=cfg["upstream"])
     return LocalMeasureCore(cfg, targets, log=_log, device_id=device_id_mod.device_id())
 
 
@@ -260,7 +420,7 @@ def _stop_core_sync() -> None:
         core._set_status(running=False)
 
 
-def _ensure_core(cfg: dict) -> LocalMeasureCore:
+def _ensure_core(cfg: dict) -> MeasureCore:
     global _core, _started_ts
     with _lock:
         if _core is not None and _core.cfg == cfg:
@@ -273,7 +433,8 @@ def _ensure_core(cfg: dict) -> LocalMeasureCore:
     t = cfg["targets"]
     _log(f"[{time.strftime('%H:%M:%S')}] Messung an diesem PC gestartet: '{cfg['agent']['device_name']}', "
          f"Ziele {', '.join(label for label, _ in core.targets)}"
-         + (" (ohne Etagen-Switch)" if not t["floor_switch"] else ""))
+         + (" (ohne Etagen-Switch)" if not t["floor_switch"] else "")
+         + (f", meldet an den Heimnetz-Server {cfg['upstream']['url']}" if cfg.get("upstream") else ""))
     return core
 
 
@@ -291,7 +452,7 @@ def _run(stop: threading.Event) -> None:
                         _log(f"[{time.strftime('%H:%M:%S')}] Messung an diesem PC ausgeschaltet")
                     stop.wait(DISABLED_RECHECK_S)
                     continue
-                core = _ensure_core(build_cfg(s))
+                core = _ensure_core(with_role(build_cfg(s)))
                 if stop.is_set():
                     break
                 started = time.time()

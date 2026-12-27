@@ -33,10 +33,11 @@ def test_switch_to_agent_pauses_own_evaluation(local_pc):
     assert role.upstream() == {"url": "http://192.168.1.10:8000", "agent_token": "tok"}
     # Regel 1: als Agent fragt diese Instanz UniFi nicht ab
     assert role.unifi_poller_allowed() is False
-    for name in ("unifi_poll", "local_measure", "server_ping", "diagnosis", "notify_dispatch", "mail_report",
+    for name in ("unifi_poll", "server_ping", "diagnosis", "notify_dispatch", "mail_report",
                  "bridge_prometheus", "notify_mqtt"):
         assert role.loop_allowed(name) is False, name
-    for name in ("prune", "update_check", "history_upload"):
+    # Messung an diesem PC läuft weiter und meldet an den Server
+    for name in ("prune", "update_check", "history_upload", "local_measure"):
         assert role.loop_allowed(name) is True, name
 
 
@@ -396,7 +397,7 @@ def test_snapshot_taken_when_producers_quiet(local_pc, server_db, monkeypatch): 
         c.execute("""INSERT INTO measurements (ts, device_name, floor, target_label, target_ip, sent_count,
                      received_count, loss_percent) VALUES (?, 'Buero', 'EG', 'Internet', '1.1.1.1', 8, 8, 0)""",
                   (time.time(),))
-    info = registry.REGISTRY.loops["local_measure"]
+    info = registry.REGISTRY.loops["unifi_poll"]
     old = info.running
     info.running = True
     try:
@@ -407,3 +408,98 @@ def test_snapshot_taken_when_producers_quiet(local_pc, server_db, monkeypatch): 
     assert uploader.attempt() is True
     n = server_db.execute("SELECT COUNT(*) FROM measurements WHERE target_label = 'Internet'").fetchone()[0]
     assert n == 1
+
+
+# ------------------------------------------------- Messung als Agent (meldet an den Server)
+
+def _upstream_core(handler, results=None):
+    import httpx
+
+    from nc.collectors import local_measure as lm
+    from nc.settings import store
+    from ncommon.measure import probe
+    from tests.local.test_local_measure import _fake_measure
+    cfg = lm.with_role(lm.build_cfg(store.get_all(mask_secrets=False)))
+    assert cfg.get("upstream"), "Rolle agent erwartet"
+    return lm.UpstreamMeasureCore(cfg, probe.build_targets(cfg), log=lm._log, device_id=SRC,
+                                  measure_fn=_fake_measure(results), wlan_fn=lambda: None, mac_fn=None,
+                                  upstream=cfg["upstream"], client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_agent_role_measures_and_reports_upstream(local_pc):
+    """Als Agent misst der PC weiter und meldet an den Server (mit Token und Geräte-ID),
+    nicht in die eigene Datenbank; ein Ausfall wird überbrückt und nachgeliefert."""
+    import json as _json
+
+    import httpx
+
+    from nc.collectors import local_measure as lm
+    from nc.core import role
+    from nc.db.conn import query_one
+    role.switch_to_agent("192.168.1.10:8000", "s3cr3t-xyz", "Keller-PC")
+    assert role.loop_allowed("local_measure") is True
+    seen, down = [], {"on": True}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if down["on"]:
+            raise httpx.ConnectError("weg")
+        seen.append((req.url.path, req.headers.get("x-agent-token"), _json.loads(req.content)))
+        return httpx.Response(200, json={"status": "ok", "commands": [{"id": 7, "kind": "measure_now",
+                                                                        "payload": {}}]})
+    core = _upstream_core(handler)
+    try:
+        before = query_one("SELECT COUNT(*) AS n FROM measurements")["n"]
+        core.cycle()                     # Server weg: im Speicher
+        assert not seen and len(core._pending) == 1 and core.can_poll() is False
+        down["on"] = False
+        core.cycle()                     # wieder da: aktuelle + nachgelieferte Meldung
+        reports = [body for p, _, body in seen if p == "/api/report"]
+        assert len(reports) == 2 and all(b["device_id"] == SRC for b in reports)
+        assert all(tok == "s3cr3t-xyz" for _, tok, _ in seen)
+        assert "/api/v2/agent/commands/7/result" in [p for p, _, _ in seen]   # Auftrag vom Server erledigt
+        assert not core._pending and core.can_poll() is True
+        assert query_one("SELECT COUNT(*) AS n FROM measurements")["n"] == before   # eigene DB unberührt
+        assert lm.owns_device(SRC) is False
+    finally:
+        core.stop()
+        core.close()
+
+
+def test_make_core_follows_role(local_pc):
+    from nc.collectors import local_measure as lm
+    from nc.core import role
+    from nc.settings import store
+    cfg = lm.build_cfg(store.get_all(mask_secrets=False))
+    assert lm.with_role(cfg) is cfg
+    core = lm._make_core(lm.with_role(cfg))
+    try:
+        assert isinstance(core, lm.LocalMeasureCore)
+    finally:
+        core.close()
+    role.switch_to_agent("192.168.1.10:8000", "s3cr3t-xyz")
+    cfg2 = lm.with_role(cfg)
+    assert cfg2 != cfg and cfg2["upstream"]["url"] == "http://192.168.1.10:8000"
+    core = lm._make_core(cfg2)
+    try:
+        assert isinstance(core, lm.UpstreamMeasureCore)
+    finally:
+        core.close()
+
+
+def test_local_core_stops_writing_after_switch(local_pc):
+    """Ein Messkern aus der Zeit vor dem Wechsel schreibt nicht mehr in die eigene DB, und
+    der Stand fürs Hochladen wartet, bis er ersetzt ist."""
+    from nc.collectors import local_measure as lm
+    from nc.core import role
+    from nc.db.conn import query_one
+    from tests.local.test_local_measure import install, make_core
+    core = install(make_core())
+    try:
+        role.switch_to_agent("192.168.1.10:8000", "s3cr3t-xyz")
+        before = query_one("SELECT COUNT(*) AS n FROM measurements")["n"]
+        core.cycle()
+        assert query_one("SELECT COUNT(*) AS n FROM measurements")["n"] == before
+        assert role.producers_quiet() is False
+    finally:
+        lm.reset()
+    assert role.producers_quiet() is True

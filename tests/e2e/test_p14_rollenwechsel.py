@@ -2,8 +2,8 @@
 
 PC A misst bisher allein (Stufe 1). PC B wird Heimnetz-Server (Server-Modul an,
 Agent-Token). A übergibt an B: A prüft die Verbindung, wechselt zum Agenten, lädt
-seine Historie hoch; danach ruhen A's UniFi-Abfrage und eigene Messung (Regel 1).
-Zurück zur eigenen Auswertung laufen sie wieder an. Nichts geht ins Netz (Attrappen,
+seine Historie hoch; danach ruht A's UniFi-Abfrage (Regel 1), A's Messung läuft
+weiter und meldet an B. Zurück zur eigenen Auswertung läuft alles wieder an. Nichts geht ins Netz (Attrappen,
 siehe conftest).
 """
 from __future__ import annotations
@@ -55,9 +55,14 @@ def test_rollenwechsel_lokal_zu_agent(tmp_path):
         assert api_a.json("/api/v2/role")["role"] == "standalone"
         assert api_a.json("/api/v2/meta/capabilities")["stage"] == "local"
         _seed_history(a_db)
+        r = api_a.put("/api/v2/admin/settings", json={"local_device_name": "PC-A"})
+        assert r.status_code == 200, r.text
 
         # B wird Heimnetz-Server mit Agent-Token
-        r = api_b.put("/api/v2/admin/settings", json={"server_module_enabled": True, "agent_token": TOKEN})
+        # (B misst sich hier nicht selbst: beide Prozesse laufen auf derselben Maschine und
+        # hätten dieselbe feste Geräte-ID, B würde A's Meldungen sonst als doppelt ablehnen.)
+        r = api_b.put("/api/v2/admin/settings", json={"server_module_enabled": True, "agent_token": TOKEN,
+                                                      "local_measure_enabled": False})
         assert r.status_code == 200, r.text
         wait_until(lambda: api_b.json("/api/v2/meta/capabilities")["stage"] == "server", 20, what="B in Stufe 2")
 
@@ -68,6 +73,7 @@ def test_rollenwechsel_lokal_zu_agent(tmp_path):
         assert ok["ok"] is True, ok
 
         # Wechsel: A wird Agent von B, Historie wandert
+        switched = time.time()
         r = api_a.post("/api/v2/role/agent", json={"server_url": b_url, "agent_token": TOKEN})
         assert r.status_code == 200 and r.json()["role"] == "agent", r.text
         st = wait_until(lambda: (lambda s: s if s["upload"]["state"] == "done" else None)(api_a.json("/api/v2/role")),
@@ -85,11 +91,30 @@ def test_rollenwechsel_lokal_zu_agent(tmp_path):
         imports = api_b.json("/api/v2/migration/imports")
         assert imports and imports[0]["finished_ts"]
 
-        # Regel 1: A fragt UniFi nicht mehr ab, misst nicht mehr in die eigene DB
-        loops = wait_until(lambda: (lambda lp: lp if lp["unifi_poll"]["paused"] and lp["local_measure"]["paused"]
-                                    else None)(_loops(api_a)), 15, what="Loops ruhen", show=lambda: _loops(api_a))
+        # Regel 1: A fragt UniFi nicht mehr ab; A's Messung läuft weiter
+        loops = wait_until(lambda: (lambda lp: lp if lp["unifi_poll"]["paused"] else None)(_loops(api_a)),
+                           15, what="Loops ruhen", show=lambda: _loops(api_a))
         assert not loops["history_upload"]["paused"] and not loops["prune"]["paused"]
+        assert not loops["local_measure"]["paused"]
         assert api_a.json("/api/v2/role")["unifi_poller"] is False
+
+        # ... und meldet jetzt an B (gleicher Gerätename), nicht mehr in die eigene DB
+        def _b_live():
+            c = sqlite3.connect(str(b_db), timeout=10)
+            try:
+                return c.execute("SELECT COUNT(*) FROM measurements WHERE device_name = 'PC-A' AND ts > ?",
+                                 (switched,)).fetchone()[0] or None
+            finally:
+                c.close()
+        wait_until(_b_live, 40, what="Messung von A kommt bei B an",
+                   show=lambda: api_a.json("/api/v2/local/status")["log"][-6:])
+        con = sqlite3.connect(str(a_db), timeout=10)
+        try:
+            a_live = con.execute("SELECT COUNT(*) FROM measurements WHERE device_name = 'PC-A' AND ts > ?",
+                                 (time.time() - 5,)).fetchone()[0]
+        finally:
+            con.close()
+        assert a_live == 0
 
         # A's eigene Daten sind noch da (kein Löschen)
         con = sqlite3.connect(str(a_db), timeout=10)

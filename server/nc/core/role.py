@@ -6,7 +6,7 @@ Zwei Rollen:
   (Stufe 1) oder als Heimnetz-Server (Stufe 2) entscheidet ``core.capabilities``.
 - ``agent``: ein **anderer** PC ist Heimnetz-Server geworden, dieser PC meldet dort
   als Agent. Die eigene Auswertung ruht (keine UniFi-Abfrage, keine Messung in
-  die eigene Datenbank, keine Diagnose, keine Benachrichtigungen), damit nichts
+  die eigene Datenbank (die Messung meldet an den Server), keine Diagnose, keine Benachrichtigungen), damit nichts
   doppelt läuft. Die bisherige Historie wird einmalig zum Server hochgeladen
   (``nc.migration``) und bleibt zusätzlich hier liegen (kein Löschen).
 
@@ -40,10 +40,11 @@ from urllib.parse import urlsplit
 ROLE_STANDALONE = "standalone"
 ROLE_AGENT = "agent"
 
-# Diese Loops laufen auch als Agent weiter: Aufräumen, Update-Hinweis und das
-# Hochladen selbst. Alle anderen ruhen (UniFi, Messung, Dauerping, Diagnose,
+# Diese Loops laufen auch als Agent weiter: Aufräumen, Update-Hinweis, das
+# Hochladen selbst und die Messung an diesem PC (meldet dann per HTTP an den Server,
+# siehe collectors.local_measure). Alle anderen ruhen (UniFi, Dauerping, Diagnose,
 # Benachrichtigungen, Brücke), weil der Server sie übernimmt.
-AGENT_LOOPS = frozenset({"prune", "update_check", "history_upload"})
+AGENT_LOOPS = frozenset({"prune", "update_check", "history_upload", "local_measure"})
 
 
 
@@ -257,7 +258,15 @@ def producers_quiet() -> bool:
     """Laufen keine ruhenden Loops mehr (auch ihr Aufräumen ist fertig)? Erst dann hält
     das Hochladen den Stand fest."""
     from nc.core.registry import REGISTRY
-    return not any(i.running for n, i in REGISTRY.loops.items() if n not in AGENT_LOOPS)
+    if any(i.running for n, i in REGISTRY.loops.items() if n not in AGENT_LOOPS):
+        return False
+    # Die Messung läuft als Agent weiter, schreibt aber erst nach dem Wechsel ihres
+    # Messkerns (nächster Durchlauf) nicht mehr in die eigene Datenbank.
+    try:
+        from nc.collectors import local_measure
+    except ImportError:  # pragma: no cover
+        return True
+    return not isinstance(local_measure.current(), local_measure.LocalMeasureCore)
 
 
 def _paused_loop_names() -> set[str]:

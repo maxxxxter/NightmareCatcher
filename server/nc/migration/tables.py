@@ -11,8 +11,13 @@ Arten der Übernahme (``mode``):
                schon (gleicher Schlüssel, z. B. Zeitpunkt + Gerät + Ziel).
 - ``gapfill``  Zeitreihen, die jeder NightmareCatcher selbst aus UniFi oder dem
                Dauerping erzeugt: nur die Zeit **vor** dem ersten eigenen Wert des
-               Servers. So entsteht keine doppelte Kurve für denselben Zeitraum.
-               Eine schon vorhandene gleiche Zeile (Schlüssel) wird übersprungen.
+               Servers (Grenze je Tabelle, ermittelt vor dem ersten Import, gilt für
+               alle Quell-PCs) und nicht in einem Zeitraum, den schon ein anderer
+               Quell-PC gefüllt hat. So entsteht keine doppelte Kurve für denselben
+               Zeitraum. Eine schon vorhandene gleiche Zeile (Schlüssel) wird
+               übersprungen. WLAN-Werte, die ein PC selbst gemessen hat
+               (``client_samples`` mit Quelle ``agent``), sind keine solche Kurve:
+               sie werden nur per Schlüssel entdoppelt (``gapfill_scope``).
 
 Alle Arten sind ohne die rowid-Marke wiederholbar (Schlüssel bzw. Merge); die Marke
 spart nur Arbeit. Bestand wird deshalb bei jedem Versuch ganz geschickt (klein), und
@@ -35,6 +40,9 @@ class TableSpec:
     columns: tuple[str, ...]          # übertragene Spalten (ohne rowid/id)
     key: tuple[str, ...] = ()         # merge: Primärschlüssel; dedupe/gapfill: Vergleichsschlüssel
     ts_column: str = "ts"             # Zeitspalte (gapfill-Grenze, Erkennung wiederverwendeter rowids)
+    # gapfill nur für Zeilen mit dieser Spalte = Wert (z. B. UniFi-Werte); übrige Zeilen
+    # dieser Tabelle (eigene Messwerte des PCs) werden nur per Schlüssel entdoppelt.
+    gapfill_scope: tuple[str, str] | None = None
 
     @property
     def order_ts(self) -> str:
@@ -66,7 +74,8 @@ TABLES: tuple[TableSpec, ...] = (
     TableSpec("traceroutes", "dedupe", ("ts", "device_name", "target", "trigger", "hops_json"),
               key=("ts", "device_name", "target")),
     TableSpec("client_samples", "gapfill",
-              ("ts", "mac", "rssi", "channel", "band", "bssid", "tx_rate_mbps", "source"), key=("mac", "ts", "source")),
+              ("ts", "mac", "rssi", "channel", "band", "bssid", "tx_rate_mbps", "source"), key=("mac", "ts", "source"),
+              gapfill_scope=("source", "unifi")),
     TableSpec("wan_context", "gapfill",
               ("ts", "source", "up", "latency_ms", "down_bps", "up_bps", "loss_percent", "jitter_ms"),
               key=("ts", "source")),

@@ -470,3 +470,46 @@ def test_unlimited_cutoff_becomes_finite_after_finish(nc_db, server_db):
         res = importer.import_batch(SRC, "Buero", "wan_context",
                                     [{"_rowid": 2, "ts": later + 0.5, "source": "unifi_gateway"}])
     assert res["imported"] == 0
+
+
+def test_agent_wlan_samples_are_deduplicated_not_cut(nc_db, server_db):
+    """Eigene WLAN-Werte eines PCs (Quelle agent) sind keine UniFi-Kurve: sie kommen auch
+    nach dem ersten eigenen Wert des Servers, nur UniFi-Werte gelten als Lückenfüller."""
+    from nc.migration import importer
+    server_db.execute("INSERT INTO client_samples (ts, mac, rssi, source) VALUES (?, 'aa:aa:aa:aa:aa:09', -50, 'unifi')",
+                      (NOW - 3000,))
+    server_db.commit()
+    rows = [
+        {"_rowid": 1, "ts": NOW - 2000, "mac": "aa:aa:aa:aa:aa:01", "rssi": -61, "source": "agent"},
+        {"_rowid": 2, "ts": NOW - 2000, "mac": "aa:aa:aa:aa:aa:01", "rssi": -62, "source": "unifi"},
+        {"_rowid": 3, "ts": NOW - 4000, "mac": "aa:aa:aa:aa:aa:01", "rssi": -63, "source": "unifi"},
+    ]
+    with use(server_db):
+        res = importer.import_batch(SRC, "Buero", "client_samples", rows)
+        again = importer.import_batch(SRC, "Buero", "client_samples", rows[:1], restart=True)
+    assert res["imported"] == 2 and res["skipped"] == 1   # agent-Wert und alter UniFi-Wert
+    assert again["imported"] == 0                          # Schlüssel schon da
+    got = {(r["source"], r["rssi"]) for r in server_rows(server_db, "SELECT * FROM client_samples WHERE mac = "
+                                                                    "'aa:aa:aa:aa:aa:01'")}
+    assert got == {("agent", -61), ("unifi", -63)}
+
+
+def test_gapfill_bound_ignores_earlier_imports(nc_db, server_db):
+    """Die Grenze ist der erste EIGENE Wert des Servers, nicht der früheste übernommene;
+    den Zeitraum, den schon ein anderer PC gefüllt hat, füllt ein zweiter nicht noch einmal."""
+    from nc.migration import importer
+    other = "nc1-" + "b" * 24
+    server_db.execute("INSERT INTO ping_history (ts, target, rtt_ms) VALUES (?, '1.1.1.1', 9)", (NOW - 1000,))
+    server_db.commit()
+    with use(server_db):
+        a = importer.import_batch(SRC, "Buero", "ping_history",
+                                  [{"_rowid": 1, "ts": NOW - 6000, "target": "1.1.1.1", "rtt_ms": 10.0},
+                                   {"_rowid": 2, "ts": NOW - 5000, "target": "1.1.1.1", "rtt_ms": 10.0}])
+        b = importer.import_batch(other, "Keller", "ping_history",
+                                  [{"_rowid": 1, "ts": NOW - 5500, "target": "1.1.1.1", "rtt_ms": 20.0},   # A's Zeitraum
+                                   {"_rowid": 2, "ts": NOW - 3000, "target": "1.1.1.1", "rtt_ms": 20.0},   # Lücke
+                                   {"_rowid": 3, "ts": NOW - 500, "target": "1.1.1.1", "rtt_ms": 20.0}])   # Server
+    assert a["imported"] == 2
+    assert b == {"imported": 1, "skipped": 2, "last_rowid": 3}
+    ts = sorted(r["ts"] for r in server_rows(server_db, "SELECT ts FROM ping_history"))
+    assert ts == [NOW - 6000, NOW - 5000, NOW - 3000, NOW - 1000]

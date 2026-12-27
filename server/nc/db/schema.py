@@ -270,8 +270,7 @@ CREATE TABLE IF NOT EXISTS history_import_sources (
     source_id TEXT PRIMARY KEY,
     source_name TEXT,
     started_ts REAL NOT NULL,
-    finished_ts REAL,
-    cutoffs_json TEXT                              -- {"tabelle": ts | null}: Lückenfüller-Grenzen
+    finished_ts REAL
 );
 -- ... und je Tabelle: höchste übernommene Quell-rowid (macht Wiederholungen harmlos).
 CREATE TABLE IF NOT EXISTS history_import_progress (
@@ -281,7 +280,16 @@ CREATE TABLE IF NOT EXISTS history_import_progress (
     last_ts REAL,                                  -- Zeit der Zeile mit last_rowid (erkennt neu vergebene rowids)
     imported INTEGER NOT NULL DEFAULT 0,
     skipped INTEGER NOT NULL DEFAULT 0,
+    gap_min_ts REAL,                               -- Lückenfüller: Zeitraum der von dieser Quelle
+    gap_max_ts REAL,                               -- übernommenen Werte (andere Quellen füllen ihn nicht)
     PRIMARY KEY (source_id, tbl)
+);
+-- Lückenfüller-Grenze je Tabelle, für alle Quellen gleich: erster eigener Wert des
+-- Servers, ermittelt vor dem ersten Import in diese Tabelle (also ohne übernommene Zeilen).
+-- NULL = Server hatte noch nichts; beim ersten Abschluss eines Uploads wird sie fest.
+CREATE TABLE IF NOT EXISTS history_gapfill_bounds (
+    tbl TEXT PRIMARY KEY,
+    own_from REAL
 );
 """
 

@@ -29,14 +29,7 @@ class ImportError_(ValueError):  # noqa: N801 - eingebautes ImportError nicht ü
 
 def _source(source_id: str) -> Optional[dict]:
     r = query_one("SELECT * FROM history_import_sources WHERE source_id = ?", (source_id,))
-    if not r:
-        return None
-    d = dict(r)
-    try:
-        d["cutoffs"] = json.loads(d.get("cutoffs_json") or "{}")
-    except ValueError:
-        d["cutoffs"] = {}
-    return d
+    return dict(r) if r else None
 
 
 def status(source_id: str) -> dict:
@@ -118,18 +111,42 @@ def _merge_client(c, row: dict) -> bool:
     return False
 
 
-def _gapfill_cutoff(c, source_id: str, spec: TableSpec, cutoffs: dict) -> Optional[float]:
-    """Grenze für Lückenfüller-Tabellen: erster eigener Wert des Servers beim ersten
-    Stapel dieser Tabelle (danach fest, damit eigene neue Werte sie nicht verschieben).
-    None = Server hatte noch nichts, alles wird übernommen."""
-    if spec.name in cutoffs:
-        return cutoffs[spec.name]
-    r = c.execute(f"SELECT MIN({spec.ts_column}) AS m FROM {spec.name}").fetchone()
-    cutoff = r["m"] if r and r["m"] is not None else None
-    cutoffs[spec.name] = cutoff
-    c.execute("UPDATE history_import_sources SET cutoffs_json = ? WHERE source_id = ?",
-              (json.dumps(cutoffs), source_id))
-    return cutoff
+def _in_scope(spec: TableSpec, row: dict) -> bool:
+    """Gilt für diese Zeile die Lückenfüller-Regel (sonst nur Schlüssel-Abgleich)?"""
+    if spec.gapfill_scope is None:
+        return True
+    col, val = spec.gapfill_scope
+    return row.get(col) == val
+
+
+def _scope_sql(spec: TableSpec) -> tuple[str, tuple]:
+    if spec.gapfill_scope is None:
+        return "", ()
+    return f" WHERE {spec.gapfill_scope[0]} = ?", (spec.gapfill_scope[1],)
+
+
+def _own_from(c, spec: TableSpec) -> Optional[float]:
+    """Grenze für Lückenfüller-Tabellen, für alle Quell-PCs gleich: erster eigener Wert
+    des Servers. Ermittelt beim allerersten Import in diese Tabelle, also bevor dort
+    übernommene Zeilen liegen, und danach fest (eigene neue Werte und spätere Importe
+    verschieben sie nicht). None = Server hatte noch nichts (bis zum ersten Abschluss,
+    siehe :func:`finish`)."""
+    r = c.execute("SELECT own_from FROM history_gapfill_bounds WHERE tbl = ?", (spec.name,)).fetchone()
+    if r is not None:
+        return r["own_from"]
+    where, params = _scope_sql(spec)
+    m = c.execute(f"SELECT MIN({spec.ts_column}) AS m FROM {spec.name}{where}", params).fetchone()
+    own_from = m["m"] if m and m["m"] is not None else None
+    c.execute("INSERT INTO history_gapfill_bounds (tbl, own_from) VALUES (?, ?)", (spec.name, own_from))
+    return own_from
+
+
+def _foreign_ranges(c, source_id: str, spec: TableSpec) -> list[tuple[float, float]]:
+    """Zeiträume, die andere Quell-PCs in dieser Tabelle schon gefüllt haben."""
+    return [(r["gap_min_ts"], r["gap_max_ts"]) for r in c.execute(
+        "SELECT gap_min_ts, gap_max_ts FROM history_import_progress "
+        "WHERE tbl = ? AND source_id != ? AND gap_min_ts IS NOT NULL AND gap_max_ts IS NOT NULL",
+        (spec.name, source_id))]
 
 
 def _link_incident(c, incident_id: int, event_keys: Any) -> None:
@@ -163,22 +180,19 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
     with tx() as c:
         src = c.execute("SELECT * FROM history_import_sources WHERE source_id = ?", (source_id,)).fetchone()
         if src is None:
-            c.execute("INSERT INTO history_import_sources (source_id, source_name, started_ts, cutoffs_json) "
-                      "VALUES (?, ?, ?, '{}')", (source_id, source_name, now))
-            cutoffs: dict = {}
-        else:
-            if source_name and source_name != src["source_name"]:
-                c.execute("UPDATE history_import_sources SET source_name = ? WHERE source_id = ?",
-                          (source_name, source_id))
-            try:
-                cutoffs = json.loads(src["cutoffs_json"] or "{}")
-            except ValueError:
-                cutoffs = {}
+            c.execute("INSERT INTO history_import_sources (source_id, source_name, started_ts) VALUES (?, ?, ?)",
+                      (source_id, source_name, now))
+        elif source_name and source_name != src["source_name"]:
+            c.execute("UPDATE history_import_sources SET source_name = ? WHERE source_id = ?",
+                      (source_name, source_id))
         prog = c.execute("SELECT last_rowid FROM history_import_progress WHERE source_id = ? AND tbl = ?",
                          (source_id, table)).fetchone()
         reset = 1 if (restart or spec.mode == "merge") else 0
         last = 0 if (reset or not prog) else int(prog["last_rowid"])
-        cutoff = _gapfill_cutoff(c, source_id, spec, cutoffs) if spec.mode == "gapfill" else None
+        gapfill = spec.mode == "gapfill"
+        own_from = _own_from(c, spec) if gapfill else None
+        foreign = _foreign_ranges(c, source_id, spec) if gapfill else []
+        gap_min = gap_max = None
         for raw in rows:
             rid = raw.get("_rowid")
             if not isinstance(rid, int) or isinstance(rid, bool) or rid <= last:
@@ -213,24 +227,33 @@ def import_batch(source_id: str, source_name: str, table: str, rows: list[dict],
                         _link_incident(c, cur.lastrowid, raw.get("_events"))
                     ok = True
             else:  # gapfill
-                ok = cutoff is None or row[spec.ts_column] < cutoff
+                ts = row[spec.ts_column]
+                scoped = _in_scope(spec, row)
+                ok = not scoped or ((own_from is None or ts < own_from)
+                                    and not any(lo <= ts <= hi for lo, hi in foreign))
                 if ok:
                     where, params = _where_key(spec, row)
                     ok = c.execute(f"SELECT 1 FROM {spec.name} WHERE {where} LIMIT 1", params).fetchone() is None
                 if ok:
                     _insert(c, spec, row)
+                    if scoped:
+                        gap_min = ts if gap_min is None else min(gap_min, ts)
+                        gap_max = ts if gap_max is None else max(gap_max, ts)
             if ok:
                 imported += 1
             else:
                 skipped += 1
         c.execute(
-            """INSERT INTO history_import_progress (source_id, tbl, last_rowid, last_ts, imported, skipped)
-               VALUES (?, ?, ?, ?, ?, ?)
+            """INSERT INTO history_import_progress (source_id, tbl, last_rowid, last_ts, imported, skipped,
+                                                   gap_min_ts, gap_max_ts)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(source_id, tbl) DO UPDATE SET
                    last_ts = CASE WHEN ? OR excluded.last_rowid > last_rowid THEN excluded.last_ts ELSE last_ts END,
                    last_rowid = CASE WHEN ? THEN excluded.last_rowid ELSE MAX(last_rowid, excluded.last_rowid) END,
-                   imported = imported + excluded.imported, skipped = skipped + excluded.skipped""",
-            (source_id, table, last, last_ts, imported, skipped, reset, reset))
+                   imported = imported + excluded.imported, skipped = skipped + excluded.skipped,
+                   gap_min_ts = MIN(COALESCE(gap_min_ts, excluded.gap_min_ts), COALESCE(excluded.gap_min_ts, gap_min_ts)),
+                   gap_max_ts = MAX(COALESCE(gap_max_ts, excluded.gap_max_ts), COALESCE(excluded.gap_max_ts, gap_max_ts))""",
+            (source_id, table, last, last_ts, imported, skipped, gap_min, gap_max, reset, reset))
     return {"imported": imported, "skipped": skipped, "last_rowid": last}
 
 
@@ -239,25 +262,18 @@ def finish(source_id: str, source_name: str) -> dict:
     st = status(source_id)
     if st["started_ts"] is None:
         with tx() as c:
-            c.execute("INSERT OR IGNORE INTO history_import_sources (source_id, source_name, started_ts, cutoffs_json) "
-                      "VALUES (?, ?, ?, '{}')", (source_id, source_name, time.time()))
+            c.execute("INSERT OR IGNORE INTO history_import_sources (source_id, source_name, started_ts) "
+                      "VALUES (?, ?, ?)", (source_id, source_name, time.time()))
     first = st["finished_ts"] is None
     now = time.time()
     with tx() as c:
-        # Lückenfüller ohne Grenze (Server hatte beim ersten Stapel noch nichts): ab jetzt
-        # ist der Server für diese Zeitreihen zuständig. Spätere Uploads desselben PCs
-        # (z. B. nach einer Zeit mit eigener Auswertung) füllen nur noch die Zeit davor.
-        src = c.execute("SELECT cutoffs_json FROM history_import_sources WHERE source_id = ?",
-                        (source_id,)).fetchone()
-        try:
-            cutoffs = json.loads(src["cutoffs_json"] or "{}") if src else {}
-        except ValueError:
-            cutoffs = {}
+        # Lückenfüller ohne Grenze (Server hatte vor dem ersten Import noch nichts): ab jetzt
+        # ist der Server für diese Zeitreihen zuständig. Spätere Uploads (dieser oder anderer
+        # PCs) füllen nur noch die Zeit davor.
         for spec in BY_NAME.values():
-            if spec.mode == "gapfill" and cutoffs.get(spec.name) is None:
-                cutoffs[spec.name] = now
-        c.execute("UPDATE history_import_sources SET finished_ts = ?, cutoffs_json = ? WHERE source_id = ?",
-                  (now, json.dumps(cutoffs), source_id))
+            if spec.mode == "gapfill" and _own_from(c, spec) is None:
+                c.execute("UPDATE history_gapfill_bounds SET own_from = ? WHERE tbl = ?", (now, spec.name))
+        c.execute("UPDATE history_import_sources SET finished_ts = ? WHERE source_id = ?", (now, source_id))
     if first:
         total = sum(t["imported"] for t in st["tables"].values())
         from nc.core.events import emit

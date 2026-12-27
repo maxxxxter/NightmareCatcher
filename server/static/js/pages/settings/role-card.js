@@ -69,7 +69,7 @@ export function createRoleCard({ admin }) {
     return h('div', { class: 'pg-settings-role' },
       h('p', { class: 'muted pg-settings-card__text' },
         'Wird ein anderer PC der Heimnetz-Server, lädt dieser PC seine bisherige Historie einmalig dorthin hoch und meldet danach als Agent. '
-        + 'Die eigene UniFi-Abfrage, Messung und Auswertung ruhen dann, damit nichts doppelt läuft. Die Daten auf diesem PC bleiben erhalten.'),
+        + 'Die Messung an diesem PC läuft weiter und meldet an den Server. Die eigene UniFi-Abfrage und Auswertung ruhen, damit nichts doppelt läuft. Die Daten auf diesem PC bleiben erhalten.'),
       h('div', { class: 'pg-settings-grid' },
         h('label', { class: 'pg-settings-field' }, h('span', { class: 'pg-settings-field__label' }, 'Adresse des Servers'), url),
         h('label', { class: 'pg-settings-field' }, h('span', { class: 'pg-settings-field__label' }, 'Agent-Token'), token)),
