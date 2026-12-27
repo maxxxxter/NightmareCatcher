@@ -21,10 +21,10 @@ Ein Programm, das ohne Einrichtung auf einem PC sofort nützt und mit einem Scha
 
 ## Regeln
 
-1. **Ein UniFi-Abfrager.** Ist ein Server im Netz aktiv, fragt nur er UniFi ab. Lokale Apps und Agenten holen Daten beim Server. Verhindert Rate-Limits und Login-Sperren am Controller.
+1. **Ein UniFi-Abfrager unter den NightmareCatcher-Instanzen.** Ist ein Server im Netz aktiv, fragt nur er UniFi ab; lokale NightmareCatcher-Apps und Agenten holen Daten beim Server. Der eigenständige Speed-Monitor fragt UniFi weiter selbst ab (für das WAN), die Zusage gilt also nur innerhalb von NightmareCatcher. Eine einzige UniFi-Sitzung für beide Apps gibt es erst mit dem gemeinsamen `unifi_core` (später, Einbau als Modul). *(nach Codex-Review)*
 2. **Rollenwechsel ohne Datenverlust.** Beim Einschalten des Server-Moduls bleibt die lokale Datenbank die Server-Datenbank (gleicher PC). Wird ein anderer PC Server, lädt der bisherige seine Historie einmalig hoch und wird Agent.
 3. **Kopplung statt URL-Eintippen.** Server zeigt einen 6-stelligen Code; Agent findet den Server per mDNS oder Eingabe der Adresse und erhält beim Koppeln sein Agent-Token.
-4. **Lokal = keine Angriffsfläche.** Stufe 1 bindet nur 127.0.0.1, braucht weder Passwort noch Token noch Firewall-Freigabe.
+4. **Lokal = kleine Angriffsfläche, aber nicht ohne Schutz.** Stufe 1 bindet nur 127.0.0.1 und braucht kein vom Nutzer getipptes Passwort und keine Firewall-Freigabe. Loopback ist aber nicht automatisch vertrauenswürdig (andere lokale Prozesse, fremde Webseiten im Browser). Deshalb auch lokal: Host-Allowlist (in PR 16 schon in `core/auth.py`), Origin-Prüfung für zustandsändernde Anfragen, ein beim Start erzeugtes Sitzungs-Token, das nur die eigene Oberfläche erhält, und der Klartext-Export von Zugangsdaten nur nach ausdrücklicher Bestätigung. *(nach Codex-Review)*
 5. **Speed-Monitor bleibt Herr über das WAN** (Option A unverändert).
 
 ## Zusammenspiel mit dem Speed-Monitor
@@ -38,12 +38,16 @@ Ein Programm, das ohne Einrichtung auf einem PC sofort nützt und mit einem Scha
 
 ## Umsetzung nach PR 16 (Pakete, konfliktfrei)
 - **P11 Rollen-Schalter:** `server_module_enabled` (ab Werk aus), Bindung 127.0.0.1 vs. LAN, Zugangsschutz nur in Stufe 2, Sperr- und Hinweis-Logik zentral (`core/capabilities.py`, Endpunkt `GET /api/v2/meta/capabilities`).
-- **P12 Lokale Messung im Prozess:** Agent-Messkern als Bibliothek (`ncommon/measure`), in Stufe 1 als Loop im Server-Prozess.
+- **P12 Lokale Messung im Prozess:** Agent-Messkern als Bibliothek (`ncommon/measure`), als Loop im Prozess **in Stufe 1 und Stufe 2**: Wird ein messender PC zum Server, misst er weiter (WLAN-Telemetrie, Traceroute). Schutz vor Doppelmeldungen über eine feste Geräte-ID, falls dort zusätzlich ein separater Agent läuft. *(nach Codex-Review)*
 - **P13 Kopplung und Agent schlank:** Kopplungscode, mDNS, Agent ohne eigene Auswertung.
 - **P14 Rollenwechsel/Migration:** Historie hochladen, ein UniFi-Abfrager.
+- **P16 Dauerdienst für Stufe 2:** Heute gibt es nur Autostart über HKCU-Run-Key und einen Tray-Prozess; das misst nach einem Neustart erst nach Anmeldung. Paket: Installation als Windows-Dienst (Dienstkonto, Start/Stopp, Wiederanlauf), Datenpfad unter `%ProgramData%\NightmareCatcher`, getrennte Startadapter für Desktop und Dienst über demselben Kern, Tray/Oberfläche sprechen den Dienst an. Abnahme: Neustart ohne Anmeldung, danach Messung und Alarm. *(nach Codex-Review)*
 - **P15 Oberfläche:** Hinweise „Volle Funktion mit Server-Modul“, Einrichtungsassistent beim ersten Start (Stufe wählen).
 - **Im Speed-Monitor-Projekt:** Karte „Heimnetz“ (dort zu entscheiden).
 
 ## Offene Fragen an Marc
 - Einverstanden mit den zwei Abweichungen?
 - Soll Stufe 1 ein eigenes Fenster bekommen (eingebettete Web-Ansicht) oder reicht der Browser?
+
+## Abstimmung mit Codex (27.12., PR 17)
+Codex hat vier Einwände erhoben, alle eingearbeitet: lokaler Zugriffsschutz trotz Loopback (Regel 4), Dauerdienst als eigenes Paket (P16), eigene Messung auch in Stufe 2 (P12), Abfrager-Regel nur innerhalb von NightmareCatcher (Regel 1). Keine Einwände gegen „ein Kern mit Rollen-Schalter“ und gegen die Grenze der drei hart gebundenen Funktionen.
