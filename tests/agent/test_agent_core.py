@@ -10,6 +10,7 @@ import agent as agent_mod
 from agent import AgentCore, build_targets
 from conftest import make_cfg
 from outbox import Outbox
+from ncommon.measure import core as measure_core
 
 WLAN = {"connection_type": "WLAN", "ssid": "Heimnetz", "bssid": "aa:bb:cc:dd:ee:01",
         "wlan_signal_percent": 80, "rssi_dbm": -60, "rssi_estimated": False, "wlan_channel": 36,
@@ -279,7 +280,7 @@ def test_wait_next_returns_early_on_wake(make_core):
 
 
 def test_poll_commands_between_reports(make_core, server, monkeypatch):
-    monkeypatch.setattr(agent_mod, "COMMAND_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(measure_core, "COMMAND_POLL_SECONDS", 0.05)
     core = make_core()
     core.cycle()
     server.next_commands = [{"id": 9, "kind": "measure_now", "payload": {}, "created_ts": 1.0}]

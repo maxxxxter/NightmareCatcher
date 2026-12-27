@@ -229,6 +229,7 @@ Jeder Admin-Endpunkt ist unter `/api/v2/admin/...` registriert. Die v1-Aliase
 | GET | `/api/v2/notify/log?limit=&channel=` | Admin | P5 | siehe 5.8 |
 | POST | `/api/v2/notify/test` | Admin | P5 | `ResultOut` |
 | POST | `/api/v2/notify/mqtt/publish` | Admin | P5 | `ResultOut` |
+| GET | `/api/v2/local/status` | offen | P12 | `LocalStatusOut`, siehe 5.9 |
 
 Ein Paket füllt einen Endpunkt, indem es ihn in seiner eigenen Router-Datei mit
 **derselben Methode und demselben Pfad** anlegt und das Modell aus `models.py` als
@@ -296,6 +297,15 @@ Verhalten:
   Quelle `agent`. Erlaubte Kategorien: `packet_loss`, `jitter`, `disconnect`,
   `wifi_signal`, `traceroute` (`AGENT_CATEGORIES`), alles andere → 422.
 - `agent_version` wird angenommen, aber derzeit nicht gespeichert.
+- `device_id` (ab 2.1, optional, ≤ 40 Zeichen): feste Geräte-ID des PCs
+  (`nc1-` + 24 Hex, `ncommon.measure.device_id`). Misst der Server denselben PC gerade
+  selbst (5.9) und deckt `ts` schon ab, antwortet er `{"status": "duplicate", "commands": []}`
+  und speichert **nichts**; der Agent zeigt dann „Server misst diesen PC“ und holt keine
+  Aufträge ab. Aufträge an den Namen dieses Agenten (z. B. ein Marker im Agent-Fenster)
+  arbeitet ab dann die Messung im Server-Prozess ab (bis 10 min nach dem letzten Report).
+  Reports mit `ts` vor dem ersten eigenen Durchlauf (nachgeliefert nach einem
+  Server-Ausfall) werden normal gespeichert.
+  Ohne `device_id` (Agenten bis 2.0) gibt es diese Prüfung nicht.
 - Antwort enthält offene Aufträge (siehe Abschnitt 4).
 
 Grenzen: `device_name` 1–80 Zeichen, `floor` ≤ 40, höchstens 50 Messungen und 50
@@ -370,6 +380,9 @@ Body `TracerouteIn`. `trigger`: `anomaly` (Standard) | `command` | `manual`. Hö
 Report (fehlend/Zukunft → Serverzeit). Der Server speichert die Traceroute, schließt
 bei `command_id` den Auftrag und erzeugt ein Ereignis (Quelle `agent`, Kategorie
 `traceroute`, Severity `info`, `detail = {"traceroute_id", "trigger"}`).
+`device_id` wie beim Report: Auffälligkeits-Traceroutes (ohne `command_id`) eines
+separaten Agenten auf dem selbst gemessenen Server-PC werden mit `{"id": 0}` angenommen,
+aber nicht gespeichert.
 
 ```json
 {
@@ -896,6 +909,41 @@ Verhalten des Versands (Einstellungen der Gruppe `notify`):
 - `mqtt_interval_seconds` (Standard 60, 10–3600): Takt, in dem der Zustand an
   `<prefix>/state` geht.
 
+### 5.9 Messung an diesem PC (P12)
+
+Der Server misst den PC, auf dem er läuft, selbst mit, mit demselben Messkern wie der
+Agent (`ncommon.measure`, siehe `docs/mess-bibliothek.md`): Ping/Jitter/Verlust zu
+Gateway (`ping_target_local`), optional Etagen-Switch (`local_floor_switch`) und
+Internet (`ping_target_internet`, optional `local_internet_extra`), WLAN-Telemetrie und
+bei Auffälligkeiten Traceroute. Das gilt in Stufe 1 (lokal) und Stufe 2 (Server-Modul).
+Die Werte landen wie ein Agent-Report unter `local_device_name` (leer = Computername)
+in `measurements`, `clients`, `events` und `traceroutes`; Aufträge an diesen
+Gerätenamen (Marker, `measure_now`, Traceroute von Hand) arbeitet der Messkern direkt
+ab. Ein- und ausschalten: `local_measure_enabled` (Standard an). Schwellen aus der Gruppe
+„Agenten“ (`loss_percent_warn`, `jitter_ms_warn`, `traceroute_auto`).
+
+#### `GET /api/v2/local/status`
+
+```json
+{
+  "enabled": true, "running": true,
+  "device_id": "nc1-3f9c0d2a7b1e4c5d6e7f8a9b", "device_name": "BUERO-PC", "floor": "EG",
+  "interval_seconds": 10,
+  "targets": [{"label": "Gateway", "target": "192.168.1.1"}, {"label": "Internet-1", "target": "1.1.1.1"}],
+  "last_cycle_ts": 1766800000.0, "connection_type": "WLAN",
+  "wlan": {"ssid": "Heimnetz", "bssid": "aa:bb:cc:dd:ee:01", "rssi_dbm": -61, "band": "5", "...": "..."},
+  "wlan_problem": null,
+  "measurements": [{"label": "Gateway", "ip": "192.168.1.1", "loss_percent": 0.0,
+                    "avg_latency_ms": 2.1, "jitter_ms": 0.4, "level": "ok"}],
+  "events_last_cycle": 0, "traces_running": 0,
+  "last_traceroute": null, "last_command": null,
+  "log": ["[02:41:10] Messung an diesem PC gestartet: 'BUERO-PC', Ziele Gateway, Internet-1"]
+}
+```
+
+`wlan_problem`: `location_permission` (Windows 11 24H2 ohne Ortungsfreigabe für
+Desktop-Apps) oder `no_adapter`. `log`: die letzten 50 Protokollzeilen.
+
 ---
 
 ## 6. Modell-Index (`server/nc/api/models.py`)
@@ -905,6 +953,7 @@ Verhalten des Versands (Einstellungen der Gruppe `notify`):
 | Allgemein | `NotImplementedOut`, `StatusOut`, `ResultOut`, `EventOut`, `EventWithRelatedOut` |
 | Admin | `UnifiTestPart`, `UnifiTestOut` |
 | Ingest | `MeasurementIn`, `EventIn`, `ReportIn`, `ReportOut`, `AgentCommand`, `AgentCommandsOut`, `AgentCommandCreateIn`, `AgentCommandCreateOut`, `AgentCommandResultIn`, `TracerouteHop`, `TracerouteIn`, `TracerouteOut`, `TracerouteCreatedOut` |
+| Messung an diesem PC (P12) | `LocalTarget`, `LocalStatusOut` |
 | Übersicht/Störungen (P3) | `Evidence`, `Diagnosis`, `AreaHealth`, `IncidentSummary`, `FloorTile`, `OverviewOut`, `IncidentListOut`, `IncidentDetailOut`, `MarkIn`, `MarkOut` |
 | Geräte (P7) | `ClientSummary`, `ClientListOut`, `ClientSample`, `RoamEntry`, `LatencyBucket`, `LatencyDistributionOut`, `ClientDetailOut` |
 | Netz (P7) | `UnifiDeviceOut`, `TopologyNode`, `TopologyOut` |

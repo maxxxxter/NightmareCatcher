@@ -53,15 +53,18 @@ geschätzt (dBm = Signal/2 − 100) und im Fenster mit „≈“ markiert.
 
 | Datei | Aufgabe |
 |---|---|
-| `agent.py` | Messkern `AgentCore`: Messung, Übertragung, Zwischenspeicher, Aufträge, Traceroute, Statusbild |
+| `agent.py` | `AgentCore` = Messkern `ncommon.measure.core.MeasureCore` + HTTP-Übertragung, Zwischenspeicher, Server-Status, Marker |
 | `agent_gui.py` | Fenster (Tk) mit Statusanzeige, Einstellungen, Tray |
 | `status_view.py` | Aufbereitung des Statusbilds für das Fenster (ohne Tk, testbar) |
-| `wlan_utils.py` | netsh-Auswertung (deutsch/englisch, alte/neue Formate) |
-| `tracer.py` | Traceroute ausführen, Ausgabe in Hops wandeln, Ziele prüfen |
+| `wlan_utils.py` | Verweis auf `ncommon.measure.wlan` (netsh-Auswertung) |
+| `tracer.py` | Verweis auf `ncommon.measure.tracer` (Traceroute, Hops, Zielprüfung) |
 | `outbox.py` | Zwischenspeicher mit Ziel-Pfad je Eintrag |
 | `agent_settings.py` | Einstellungen über `ncommon.settings_store` |
 | `theme.py` | Design-Tokens für das Fenster |
 | `_paths.py` | macht `ncommon` importierbar |
 
 Gemeinsam mit dem Server genutzt (`common/ncommon`): `ping`, `autostart`, `tray`, `settings_store`,
-`floors`, `version`.
+`floors`, `version` und ab 2.1 die Mess-Bibliothek `measure` (siehe `docs/mess-bibliothek.md`):
+Der Server misst seinen eigenen PC damit selbst. Läuft der Agent zusätzlich auf dem Server-PC,
+erkennt der Server das an der festen Geräte-ID und meldet „Server misst diesen PC“; der Agent ist
+dort dann überflüssig.

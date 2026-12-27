@@ -30,6 +30,7 @@ import status_view
 import theme
 from agent import CLOSE_WAIT_S, OUTBOX_PATH, AgentCore, build_targets
 from ncommon import autostart
+from ncommon.measure import device_id as device_id_mod
 from ncommon.version import APP_VERSION
 from outbox import Outbox
 
@@ -482,8 +483,9 @@ class AgentGUI:
 
         self.server_rows.set(status_view.server_lines(s))
         srv = s.get("server")
-        self.server_card.set_chip({"ok": "online", "offline": "offline", "auth": "Token"}.get(srv, ""),
-                                  {"ok": "ok"}.get(srv, "error"))
+        self.server_card.set_chip({"ok": "online", "offline": "offline", "auth": "Token",
+                                   "duplicate": "doppelt"}.get(srv, ""),
+                                  {"ok": "ok", "duplicate": "warning"}.get(srv, "error"))
 
         rows = status_view.target_rows(s)
         while len(self._target_widgets) < len(rows):
@@ -698,6 +700,7 @@ class AgentGUI:
         try:
             with httpx.Client(timeout=10.0) as client:
                 core = AgentCore(cfg, targets, client, outbox=outbox, log=self.log_queue.put,
+                                 device_id=device_id_mod.device_id(),
                                  on_status=self.status_queue.put)
                 self.core = core
                 ready.set()
